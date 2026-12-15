@@ -497,6 +497,30 @@ body {
   padding-right: 4px;
 }
 
+.rail-tools-group {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 10px 4px;
+}
+.rail-tools-group.collapsed .ropt-chev {
+  transform: rotate(-90deg);
+}
+.rail-tools-group.collapsed .rail-tools-sublist {
+  display: none;
+}
+.rail-tools-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 10px;
+  margin-bottom: 4px;
+  border-left: 2px solid rgba(56, 189, 248, 0.25);
+  margin-left: 10px;
+}
+.rail-tool-subitem {
+  padding: 6px 9px;
+}
+
 .top-expiry-select {
   border: 1px solid var(--border);
   background: var(--bg-app);

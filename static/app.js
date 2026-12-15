@@ -691,8 +691,9 @@ function switchMainView(view) {
   });
   const ocBtn = document.getElementById("railOptionChainBtn");
   if (ocBtn) ocBtn.classList.toggle("active", view === "optionchain");
-  const toolsBtn = document.getElementById("railToolsBtn");
-  if (toolsBtn) toolsBtn.classList.toggle("active", view === "tools");
+  document.querySelectorAll(".rail-tool-subitem").forEach((b) => {
+    b.classList.toggle("active", view === "tools" && b.dataset.subtool === state.toolsSubTab);
+  });
   document.querySelectorAll(".rail-menu-item[data-view]").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === view);
   });
@@ -1605,9 +1606,6 @@ function setupEventHandlers() {
   document.getElementById("railOptionChainBtn").addEventListener("click", () => {
     switchMainView("optionchain");
   });
-  document.getElementById("railToolsBtn").addEventListener("click", () => {
-    switchMainView("tools");
-  });
 
   const optGroup = document.getElementById("railOptAnalyticsGroup");
   const optBtn = document.getElementById("railOptAnalyticsBtn");
@@ -1622,6 +1620,29 @@ function setupEventHandlers() {
   optBtn?.addEventListener("click", () => {
     const isCollapsed = optGroup?.classList.contains("collapsed");
     setOptAnalyticsOpen(Boolean(isCollapsed));
+  });
+
+  const toolsGroup = document.getElementById("railToolsGroup");
+  const toolsGroupBtn = document.getElementById("railToolsGroupBtn");
+  const setToolsGroupOpen = (isOpen) => {
+    if (!toolsGroup || !toolsGroupBtn) return;
+    toolsGroup.classList.toggle("collapsed", !isOpen);
+    toolsGroupBtn.setAttribute("aria-expanded", String(Boolean(isOpen)));
+    localStorage.setItem("stratdesk_tools_group_open", isOpen ? "1" : "0");
+  };
+  const savedToolsOpen = localStorage.getItem("stratdesk_tools_group_open");
+  if (savedToolsOpen === "0") setToolsGroupOpen(false);
+  toolsGroupBtn?.addEventListener("click", () => {
+    const isCollapsed = toolsGroup?.classList.contains("collapsed");
+    setToolsGroupOpen(Boolean(isCollapsed));
+  });
+
+  document.querySelectorAll(".rail-tool-subitem").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sub = btn.dataset.subtool || "oc";
+      switchMainView("tools");
+      switchToolsSubTab(sub);
+    });
   });
   document.querySelectorAll(".rail-menu-item[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2801,6 +2822,9 @@ function switchToolsSubTab(tab) {
   state.toolsSubTab = tab;
   document.querySelectorAll("#toolsTabsBar .tools-tab").forEach((b) => {
     b.classList.toggle("active", b.dataset.subtool === tab);
+  });
+  document.querySelectorAll(".rail-tool-subitem").forEach((b) => {
+    b.classList.toggle("active", state.activeView === "tools" && b.dataset.subtool === tab);
   });
   document.querySelectorAll(".tools-pane").forEach((p) => {
     p.classList.toggle("active", p.id === `toolPane-${tab}`);
