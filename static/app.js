@@ -91,6 +91,8 @@ const state = {
   vsPitch: 0.44,
   vsHoverSlice: null,
   vsHoverStrikeIdx: null,
+  moversIndex: "NIFTY50",
+  moversData: null,
 };
 
 const EXCHANGE_MAP = {
@@ -696,6 +698,7 @@ function switchMainView(view) {
   if (view === "journal") loadJournal();
   if (view === "optionchain") loadFullOptionChain();
   if (view === "tools") loadToolsAnalytics();
+  if (view === "movers") loadIndexMovers();
   if (view === "watchlist") {
     if (state.tvChartOpen) requestAnimationFrame(() => loadTvChart());
   }
@@ -3439,6 +3442,195 @@ function setupToolsEventHandlers() {
   }
 }
 
+/* =====================================================================
+   INDEX MOVERS WORKSPACE (DONUT CONTRIBUTION + DRIVERS RANKED LIST)
+   ===================================================================== */
+async function loadIndexMovers() {
+  const res = await fetch(`/api/movers?index=${encodeURIComponent(state.moversIndex || "NIFTY50")}`);
+  if (!res.ok) return;
+  const data = await res.json();
+  state.moversData = data;
+  renderIndexMovers(data);
+}
+
+function renderIndexMovers(data) {
+  if (!data) return;
+  const netPts = Number(data.net_pts || 0);
+  const netPct = Number(data.net_pct || 0);
+  const isPos = netPts >= 0;
+  const dirWord = isPos ? "UP" : "DOWN";
+  const sign = netPts > 0 ? "+" : "";
+
+  const sumCard = document.getElementById("movSumCard");
+  if (sumCard) sumCard.classList.toggle("is-pos", isPos);
+
+  document.getElementById("movTitle").textContent = data.title || "NIFTY 50";
+  document.getElementById("movSpot").textContent = data.spot > 0 ? fmtNum(data.spot, 2) : "--";
+  const dLbl = document.getElementById("movDeltaLbl");
+  dLbl.textContent = `${dirWord} ${fmtNum(Math.abs(netPts), 2)} PTS`;
+  dLbl.className = `mov-delta-pts ${isPos ? "pos" : "neg"}`;
+  document.getElementById("movDeltaPct").textContent = `${sign}${fmtNum(netPct, 2)}%`;
+
+  const railBadge = document.getElementById("rmovPtsBadge");
+  if (railBadge) {
+    railBadge.textContent = `${sign}${fmtNum(netPts, 1)}`;
+    railBadge.className = `rm-badge ${isPos ? "pos" : "neg"}`;
+  }
+
+  // Subtle decorative gradient sparkline curve in header card
+  const spSvg = document.getElementById("movSparkSvg");
+  if (spSvg) {
+    const strokeCol = isPos ? "#16a34a" : "#e15249";
+    const fillCol = isPos ? "rgba(22,163,74,0.14)" : "rgba(225,82,73,0.14)";
+    const dLine = isPos
+      ? "M 5 36 Q 55 34, 95 22 T 175 10"
+      : "M 5 10 Q 55 14, 95 26 T 175 38";
+    const dArea = `${dLine} L 175 46 L 5 46 Z`;
+    spSvg.innerHTML = `<path d="${dArea}" fill="${fillCol}"/><path d="${dLine}" fill="none" stroke="${strokeCol}" stroke-width="1.8" stroke-linecap="round"/>`;
+  }
+
+  // Gainers / Losers bar
+  const gainers = Number(data.gainers || 0);
+  const losers = Number(data.losers || 0);
+  const totalGL = Math.max(1, gainers + losers);
+  document.getElementById("movGainFill").style.width = `${(gainers / totalGL) * 100}%`;
+  document.getElementById("movLoseFill").style.width = `${(losers / totalGL) * 100}%`;
+  document.getElementById("movGainersCnt").textContent = String(gainers);
+  document.getElementById("movLosersCnt").textContent = String(losers);
+
+  document.querySelectorAll("#movIndexPills .mov-pill").forEach((b) => {
+    b.classList.toggle("active", b.dataset.index === data.index_key);
+  });
+
+  // Drivers panel
+  const drvPts = document.getElementById("movDriversPts");
+  const dSum = Number(data.drivers_pts_sum ?? netPts);
+  drvPts.textContent = `${dSum > 0 ? "+" : ""}${fmtNum(dSum, 2)} pts`;
+  drvPts.className = `mono ${dSum >= 0 ? "pos" : "neg"}`;
+
+  const listEl = document.getElementById("movDriversList");
+  const drivers = data.drivers || [];
+  listEl.innerHTML = drivers
+    .map((d) => {
+      const p = Number(d.pts || 0);
+      const posCls = p >= 0 ? "pos" : "neg";
+      const pSign = p > 0 ? "+" : "";
+      const cSign = d.change > 0 ? "+" : "";
+      const pctSign = d.change_pct > 0 ? "+" : "";
+      const initials = String(d.label || "ST").replace(/[^A-Z0-9]/gi, "").slice(0, 2).toUpperCase();
+      const bg = wlBadgeColor(d.label);
+      return `
+        <div class="mov-drv-row" data-symbol="${d.symbol}" data-label="${d.label}" title="Click to open ${d.label} TradingView chart">
+          <span class="mov-drv-rank mono">${String(d.rank).padStart(2, "0")}</span>
+          <div class="mov-drv-stock">
+            <span class="mov-drv-avatar" style="background:${bg}">${initials}</span>
+            <div style="min-width:0;">
+              <div class="mov-drv-sym">${d.label}</div>
+              <div class="mov-drv-sub mono">${cSign}${fmtNum(d.change, 2)} ${pctSign}${fmtNum(d.change_pct, 2)}%</div>
+            </div>
+          </div>
+          <span class="mov-drv-wt mono">${fmtNum(d.weight, 1)}%</span>
+          <div class="mov-drv-bar-track">
+            <div class="mov-drv-bar-fill ${posCls}" style="width:${Math.max(2, d.bar_pct || 0)}%"></div>
+          </div>
+          <span class="mov-drv-pts ${posCls} mono">${pSign}${fmtNum(p, 2)}</span>
+        </div>
+      `;
+    })
+    .join("");
+
+  drawMoversDonutSvg(data);
+}
+
+function drawMoversDonutSvg(data) {
+  const svg = document.getElementById("movDonutSvg");
+  if (!svg) return;
+
+  const cx = 320;
+  const cy = 210;
+  const rOuter = 112;
+  const rInner = 64;
+  const netPts = Number(data.drivers_pts_sum ?? data.net_pts ?? 0);
+  const netSign = netPts > 0 ? "+" : "";
+  const centerColor = netPts >= 0 ? "#16a34a" : "#dc2626";
+
+  const slices = (data.donut || []).filter((s) => Number(s.abs_pts || 0) > 0);
+  const totalAbs = slices.reduce((acc, s) => acc + Number(s.abs_pts || 0), 0);
+
+  let html = "";
+  if (!slices.length || totalAbs <= 0) {
+    html += `<circle cx="${cx}" cy="${cy}" r="${(rOuter + rInner) / 2}" fill="none" stroke="#e2e8f0" stroke-width="${rOuter - rInner}"/>`;
+  } else {
+    let angle = -Math.PI / 2;
+    const gap = slices.length > 1 ? 0.025 : 0;
+
+    slices.forEach((sl) => {
+      const span = (Number(sl.abs_pts) / totalAbs) * (2 * Math.PI);
+      const a0 = angle + gap / 2;
+      const a1 = angle + span - gap / 2;
+      const mid = (a0 + a1) / 2;
+      angle += span;
+
+      const isPos = Number(sl.pts) >= 0;
+      const col = isPos ? "#16a34a" : "#e15249";
+
+      if (a1 > a0) {
+        const largeArc = a1 - a0 > Math.PI ? 1 : 0;
+        const x0o = cx + rOuter * Math.cos(a0);
+        const y0o = cy + rOuter * Math.sin(a0);
+        const x1o = cx + rOuter * Math.cos(a1);
+        const y1o = cy + rOuter * Math.sin(a1);
+        const x1i = cx + rInner * Math.cos(a1);
+        const y1i = cy + rInner * Math.sin(a1);
+        const x0i = cx + rInner * Math.cos(a0);
+        const y0i = cy + rInner * Math.sin(a0);
+        const dPath = `M ${x0o.toFixed(2)} ${y0o.toFixed(2)} A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${x1o.toFixed(2)} ${y1o.toFixed(2)} L ${x1i.toFixed(2)} ${y1i.toFixed(2)} A ${rInner} ${rInner} 0 ${largeArc} 0 ${x0i.toFixed(2)} ${y0i.toFixed(2)} Z`;
+        html += `<path d="${dPath}" fill="${col}" stroke="#ffffff" stroke-width="1.5" class="mov-slice" data-symbol="${sl.symbol || ""}" data-label="${sl.label}" style="cursor:${sl.symbol ? "pointer" : "default"}"/>`;
+      }
+
+      // Leader elbow line & label outside ring
+      const lx0 = cx + (rOuter + 2) * Math.cos(mid);
+      const ly0 = cy + (rOuter + 2) * Math.sin(mid);
+      const lx1 = cx + (rOuter + 26) * Math.cos(mid);
+      const ly1 = cy + (rOuter + 26) * Math.sin(mid);
+      const onRight = Math.cos(mid) >= 0;
+      const lx2 = lx1 + (onRight ? 26 : -26);
+      const tx = lx2 + (onRight ? 6 : -6);
+      const anchor = onRight ? "start" : "end";
+      const valStr = `${sl.pts > 0 ? "+" : ""}${fmtNum(sl.pts, 2)}`;
+      html += `<polyline points="${lx0.toFixed(1)},${ly0.toFixed(1)} ${lx1.toFixed(1)},${ly1.toFixed(1)} ${lx2.toFixed(1)},${ly1.toFixed(1)}" fill="none" stroke="${col}" stroke-width="1.2" opacity="0.85"/>`;
+      html += `<text x="${tx.toFixed(1)}" y="${(ly1 + 4).toFixed(1)}" text-anchor="${anchor}" font-size="11.5" font-weight="700" font-family="Inter, sans-serif" fill="${col}">${sl.label}: ${valStr}</text>`;
+    });
+  }
+
+  html += `<text x="${cx}" y="${cy - 6}" text-anchor="middle" font-size="13.5" font-weight="800" font-family="Inter, sans-serif" fill="currentColor">${data.tab_label || data.index_key}</text>`;
+  html += `<text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="16" font-weight="800" font-family="JetBrains Mono, monospace" fill="${centerColor}">${netSign}${fmtNum(netPts, 2)} pts</text>`;
+  svg.innerHTML = html;
+}
+
+function setupMoversEventHandlers() {
+  document.getElementById("movIndexPills")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".mov-pill");
+    if (!btn) return;
+    state.moversIndex = btn.dataset.index;
+    loadIndexMovers();
+  });
+
+  document.getElementById("movDriversList")?.addEventListener("click", (e) => {
+    const row = e.target.closest(".mov-drv-row");
+    if (!row || !row.dataset.symbol) return;
+    const url = `/chart?symbol=${encodeURIComponent(row.dataset.symbol)}&label=${encodeURIComponent(row.dataset.label)}&slot=${state.wlSlot}`;
+    window.open(url, "_blank", "noopener");
+  });
+
+  document.getElementById("movDonutSvg")?.addEventListener("click", (e) => {
+    const p = e.target.closest(".mov-slice");
+    if (!p || !p.dataset.symbol) return;
+    const url = `/chart?symbol=${encodeURIComponent(p.dataset.symbol)}&label=${encodeURIComponent(p.dataset.label)}&slot=${state.wlSlot}`;
+    window.open(url, "_blank", "noopener");
+  });
+}
+
 // Init
 (function init() {
   loadTvDrawings();
@@ -3449,6 +3641,7 @@ function setupToolsEventHandlers() {
   syncControlsUI();
   setupEventHandlers();
   setupToolsEventHandlers();
+  setupMoversEventHandlers();
   connectWebSocket();
 
   const urlParams = new URLSearchParams(location.search);

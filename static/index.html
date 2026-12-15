@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216j" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216k" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -68,6 +68,11 @@
           <span class="rm-icon" style="background:rgba(20,184,166,0.18);color:#2dd4bf;">📋</span>
           <span class="rm-label">Watchlist</span>
           <span id="rwlRailCount" class="rm-badge">WL 1</span>
+        </button>
+        <button id="railMoversBtn" class="rail-menu-item" data-view="movers" type="button">
+          <span class="rm-icon" style="background:rgba(14,165,233,0.18);color:#38bdf8;">⚖️</span>
+          <span class="rm-label">Index Movers</span>
+          <span id="rmovPtsBadge" class="rm-badge">--</span>
         </button>
         <button id="railFiiDiiCard" class="rail-menu-item" data-view="fiidii" type="button">
           <span class="rm-icon" style="background:rgba(59,130,246,0.18);color:#60a5fa;">📊</span>
@@ -1137,6 +1142,59 @@
           </div>
         </div>
       </section>
+
+      <!-- VIEW 9: INDEX MOVERS (NIFTY50, BANKNIFTY, FINNIFTY, MIDCPNIFTY, SENSEX, NIFTY IT) -->
+      <section id="view-movers" class="view-panel movers-shell">
+        <div class="mov-top-grid">
+          <div class="mov-card mov-sum-card" id="movSumCard">
+            <div class="mov-sum-left">
+              <h2 id="movTitle" class="mov-idx-title">NIFTY 50</h2>
+              <div id="movSpot" class="mov-spot mono">--</div>
+            </div>
+            <svg id="movSparkSvg" class="mov-spark" viewBox="0 0 180 46" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <div class="mov-sum-right">
+              <div id="movDeltaLbl" class="mov-delta-pts">--</div>
+              <div id="movDeltaPct" class="mov-delta-pct mono">--</div>
+            </div>
+          </div>
+
+          <div class="mov-card mov-breadth-card">
+            <div class="mov-breadth-title">Gainers / Losers</div>
+            <div class="mov-breadth-bar">
+              <div id="movGainFill" class="mov-gain-fill" style="width:50%"></div>
+              <div id="movLoseFill" class="mov-lose-fill" style="width:50%"></div>
+            </div>
+            <div class="mov-breadth-meta">
+              <span class="mov-b-pos"><span class="mov-b-dot pos"></span>Gainer : <strong id="movGainersCnt">0</strong></span>
+              <span class="mov-b-neg">Losers : <strong id="movLosersCnt">0</strong><span class="mov-b-dot neg"></span></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="mov-main-grid">
+          <div class="mov-card mov-donut-card">
+            <div class="mov-pills-bar" id="movIndexPills">
+              <button class="mov-pill active" data-index="NIFTY50" type="button"><span class="mov-pill-ico">50</span>NIFTY50</button>
+              <button class="mov-pill" data-index="BANKNIFTY" type="button"><span class="mov-pill-ico">BN</span>BANKNIFTY</button>
+              <button class="mov-pill" data-index="FINNIFTY" type="button"><span class="mov-pill-ico">FN</span>FINNIFTY</button>
+              <button class="mov-pill" data-index="MIDCPNIFTY" type="button"><span class="mov-pill-ico">MC</span>MIDCPNIFTY</button>
+              <button class="mov-pill" data-index="SENSEX" type="button"><span class="mov-pill-ico">SX</span>SENSEX</button>
+              <button class="mov-pill" data-index="NIFTYIT" type="button"><span class="mov-pill-ico">IT</span>NIFTY IT</button>
+            </div>
+            <div class="mov-donut-wrap">
+              <svg id="movDonutSvg" viewBox="0 0 640 420" role="img" aria-label="Index Point Contribution Donut Chart"></svg>
+            </div>
+          </div>
+
+          <div class="mov-card mov-drivers-card">
+            <div class="mov-drivers-head">
+              <div class="mov-drivers-title">Drivers <span id="movDriversPts" class="mono">-- pts</span></div>
+              <div class="mov-drivers-sub">Ranked by contribution · bar width is point share</div>
+            </div>
+            <div id="movDriversList" class="mov-drivers-list"></div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1292,6 +1350,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216j"></script>
+  <script src="/static/app.js?v=20261216k"></script>
 </body>
 </html>

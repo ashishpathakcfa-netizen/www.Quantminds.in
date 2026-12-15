@@ -19,6 +19,7 @@ from app.charting import fetch_ohlcv
 from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
 from app.data_hub import DataHub
 from app.journal import TradingJournalStore
+from app.movers import INDEX_MOVERS_META, build_index_movers_payload, get_mover_symbols
 from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
 from app.tools import compute_tools_payload
@@ -596,6 +597,35 @@ async def get_fii_dii(refresh: bool = Query(False)) -> dict[str, Any]:
 @app.get("/api/sectors")
 async def get_sectors() -> dict[str, Any]:
     return await hub.get_sectors_data()
+
+
+@app.get("/api/movers")
+async def get_index_movers(index: str = Query("NIFTY50")) -> dict[str, Any]:
+    key_u = index.strip().upper()
+    if key_u == "NIFTY":
+        key_u = "NIFTY50"
+    elif key_u == "MIDCAP":
+        key_u = "MIDCPNIFTY"
+    meta = INDEX_MOVERS_META.get(key_u, INDEX_MOVERS_META["NIFTY50"])
+    syms = get_mover_symbols(key_u)
+    quotes = await hub.get_watchlist_quotes(syms)
+    snap_key = meta.get("snapshot_key")
+    spot_ov = None
+    chg_ov = None
+    pct_ov = None
+    if snap_key:
+        snap = hub.get_snapshot(snap_key)
+        if snap and snap.spot > 0:
+            spot_ov = snap.spot
+            chg_ov = snap.change
+            pct_ov = snap.change_pct
+    return build_index_movers_payload(
+        key_u,
+        quotes,
+        spot_override=spot_ov,
+        change_override=chg_ov,
+        change_pct_override=pct_ov,
+    )
 
 
 @app.get("/api/journal")
