@@ -883,17 +883,21 @@ function drawChart() {
     drawLineAbs(ctx, bb.dn, visStart, visEnd, xAtAbs, yPrice, "#60a5fa", 1.1);
   }
 
-  // Candles / Order Flow Footprint / Bars / Line / Area
-  const cw = Math.max(0.8, Math.min(13, stepX * 0.72));
+  // Candles / Order Flow Footprint / Bars / Line / Area (bucket-downsample at extreme zoom for 60fps MAX view)
+  const drawStride = Math.max(1, Math.floor((visEnd - visStart) / Math.max(450, Math.floor(plotW * 1.35))));
+  const cw = Math.max(0.8, Math.min(13, stepX * drawStride * 0.72));
   if (ct.orderFlow && ofSeries) {
     drawOrderFlowFootprints(ctx, dispCandles, ofSeries, visStart, visEnd, xAtAbs, yPrice, stepX, isLight, upCol, dnCol);
   } else if (ct.chartType === "line" || ct.chartType === "area") {
     ctx.beginPath();
     let st = false;
-    for (let i = visStart; i < visEnd; i += 1) {
+    for (let i = visStart; i < visEnd; i += drawStride) {
       const c = dispCandles[i];
       if (!st) { ctx.moveTo(xAtAbs(i), yPrice(c.close)); st = true; }
       else ctx.lineTo(xAtAbs(i), yPrice(c.close));
+    }
+    if (drawStride > 1 && visEnd > visStart) {
+      ctx.lineTo(xAtAbs(visEnd - 1), yPrice(dispCandles[visEnd - 1].close));
     }
     ctx.strokeStyle = "#2962ff";
     ctx.lineWidth = 2;
@@ -910,33 +914,47 @@ function drawChart() {
     }
   } else if (ct.chartType === "bars") {
     ctx.lineWidth = 1.4;
-    for (let i = visStart; i < visEnd; i += 1) {
-      const c = dispCandles[i];
-      const x = xAtAbs(i);
-      const col = c.close >= c.open ? upCol : dnCol;
+    for (let i = visStart; i < visEnd; i += drawStride) {
+      const end = Math.min(visEnd, i + drawStride);
+      let hi = -Infinity, lo = Infinity;
+      for (let k = i; k < end; k += 1) {
+        if (dispCandles[k].high > hi) hi = dispCandles[k].high;
+        if (dispCandles[k].low < lo) lo = dispCandles[k].low;
+      }
+      const op = dispCandles[i].open;
+      const cl = dispCandles[end - 1].close;
+      const x = xAtAbs((i + end - 1) * 0.5);
+      const col = cl >= op ? upCol : dnCol;
       ctx.strokeStyle = col;
       ctx.beginPath();
-      ctx.moveTo(x, yPrice(c.high));
-      ctx.lineTo(x, yPrice(c.low));
-      ctx.moveTo(x - cw / 2, yPrice(c.open));
-      ctx.lineTo(x, yPrice(c.open));
-      ctx.moveTo(x, yPrice(c.close));
-      ctx.lineTo(x + cw / 2, yPrice(c.close));
+      ctx.moveTo(x, yPrice(hi));
+      ctx.lineTo(x, yPrice(lo));
+      ctx.moveTo(x - cw / 2, yPrice(op));
+      ctx.lineTo(x, yPrice(op));
+      ctx.moveTo(x, yPrice(cl));
+      ctx.lineTo(x + cw / 2, yPrice(cl));
       ctx.stroke();
     }
   } else {
-    for (let i = visStart; i < visEnd; i += 1) {
-      const c = dispCandles[i];
-      const x = xAtAbs(i);
-      const isUp = c.close >= c.open;
+    for (let i = visStart; i < visEnd; i += drawStride) {
+      const end = Math.min(visEnd, i + drawStride);
+      let hi = -Infinity, lo = Infinity;
+      for (let k = i; k < end; k += 1) {
+        if (dispCandles[k].high > hi) hi = dispCandles[k].high;
+        if (dispCandles[k].low < lo) lo = dispCandles[k].low;
+      }
+      const op = dispCandles[i].open;
+      const cl = dispCandles[end - 1].close;
+      const x = xAtAbs((i + end - 1) * 0.5);
+      const isUp = cl >= op;
       const col = isUp ? upCol : dnCol;
-      const yO = yPrice(c.open);
-      const yC = yPrice(c.close);
+      const yO = yPrice(op);
+      const yC = yPrice(cl);
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.moveTo(x, yPrice(c.high));
-      ctx.lineTo(x, yPrice(c.low));
+      ctx.moveTo(x, yPrice(hi));
+      ctx.lineTo(x, yPrice(lo));
       ctx.stroke();
       const top = Math.min(yO, yC);
       const bh = Math.max(1.5, Math.abs(yC - yO));
@@ -1014,11 +1032,13 @@ function drawChart() {
     if (paneName === "vol") {
       let maxV = 1;
       for (let i = visStart; i < visEnd; i += 1) if (dispCandles[i].volume > maxV) maxV = dispCandles[i].volume;
-      for (let i = visStart; i < visEnd; i += 1) {
-        const c = dispCandles[i];
-        const vh = (c.volume / maxV) * (subH - 18);
-        ctx.fillStyle = c.close >= c.open ? "rgba(8,153,129,0.42)" : "rgba(242,54,69,0.42)";
-        ctx.fillRect(xAtAbs(i) - cw / 2, pTop + subH - 2 - vh, cw, vh);
+      for (let i = visStart; i < visEnd; i += drawStride) {
+        const end = Math.min(visEnd, i + drawStride);
+        let bVol = 0;
+        for (let k = i; k < end; k += 1) if (dispCandles[k].volume > bVol) bVol = dispCandles[k].volume;
+        const vh = (bVol / maxV) * (subH - 18);
+        ctx.fillStyle = dispCandles[end - 1].close >= dispCandles[i].open ? "rgba(8,153,129,0.42)" : "rgba(242,54,69,0.42)";
+        ctx.fillRect(xAtAbs((i + end - 1) * 0.5) - cw / 2, pTop + subH - 2 - vh, cw, vh);
       }
       drawPaneLabel(ctx, padL + 8, pTop + 12, "Volume", textCol);
     } else if (paneName === "rsi" && rsiArr) {
@@ -1567,7 +1587,7 @@ function init() {
       await loadChartData();
     }
     if (rangeTag === "ALL" || bars >= 9999) {
-      bars = Math.max(240, ct.candles.length || 2600);
+      bars = Math.max(240, ct.candles.length || 5000);
     }
     ct.barsLimit = Math.min(Math.max(30, bars), Math.max(320, ct.candles.length || 2600));
     ct.viewOffset = -14;

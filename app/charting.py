@@ -28,9 +28,9 @@ INTERVAL_CONFIG: dict[str, dict[str, Any]] = {
     "30m": {"fyers": "30", "yahoo": "30m", "range": "1mo", "binance": "30m", "secs": 1800, "count": 200},
     "1h": {"fyers": "60", "yahoo": "60m", "range": "3mo", "binance": "1h", "secs": 3600, "count": 200},
     "4h": {"fyers": "240", "yahoo": "60m", "range": "6mo", "binance": "4h", "secs": 14400, "count": 200},
-    "1D": {"fyers": "D", "yahoo": "1d", "range": "10y", "binance": "1d", "secs": 86400, "count": 2600},
-    "1W": {"fyers": "W", "yahoo": "1wk", "range": "10y", "binance": "1w", "secs": 604800, "count": 520},
-    "1M": {"fyers": "M", "yahoo": "1mo", "range": "10y", "binance": "1M", "secs": 2592000, "count": 120},
+    "1D": {"fyers": "D", "yahoo": "1d", "range": "max", "binance": "1d", "secs": 86400, "count": 5000},
+    "1W": {"fyers": "W", "yahoo": "1wk", "range": "max", "binance": "1w", "secs": 604800, "count": 1500},
+    "1M": {"fyers": "M", "yahoo": "1mo", "range": "max", "binance": "1M", "secs": 2592000, "count": 400},
 }
 
 
@@ -41,7 +41,7 @@ def _synth_ohlcv(symbol: str, base_price: float, interval: str) -> list[dict[str
     rng = random.Random(sum(ord(c) for c in symbol.upper()) * 131 + secs)
 
     now = datetime.now(IST)
-    # Build timestamps: for 1D use trading weekdays so 2600 bars spans ~10 calendar years
+    # Build timestamps: for 1D use trading weekdays so 5000 bars spans ~20 calendar years
     timestamps: list[datetime] = []
     if secs == 86400:
         cur = now
@@ -49,6 +49,11 @@ def _synth_ohlcv(symbol: str, base_price: float, interval: str) -> list[dict[str
             if cur.weekday() < 5:
                 timestamps.append(cur)
             cur -= timedelta(days=1)
+        timestamps.reverse()
+    elif secs >= 2592000:
+        cur = now
+        for i in range(count):
+            timestamps.append(cur - timedelta(days=30 * i))
         timestamps.reverse()
     else:
         timestamps = [now - timedelta(seconds=(count - 1 - i) * secs) for i in range(count)]
@@ -116,11 +121,12 @@ def _fetch_fyers_chunks(
     total_days: int,
     chunk_days: int,
 ) -> list[dict[str, Any]]:
-    """Fetch up to `total_days` of Fyers history in `chunk_days` windows (Fyers caps ~366d/req)."""
+    """Fetch maximum Fyers history in `chunk_days` windows (Fyers caps ~366d/req)."""
     now_d = datetime.now(IST).date()
     by_ts: dict[int, dict[str, Any]] = {}
     end_d = now_d
     earliest_d = now_d - timedelta(days=total_days)
+    empty_streak = 0
 
     while end_d > earliest_d:
         start_d = max(earliest_d, end_d - timedelta(days=chunk_days))
@@ -135,19 +141,25 @@ def _fetch_fyers_chunks(
             }
         )
         if not (isinstance(res, dict) and res.get("s") == "ok" and res.get("candles")):
-            break
-        for row in res["candles"]:
-            t_i = int(row[0])
-            ts = datetime.fromtimestamp(t_i, tz=IST)
-            by_ts[t_i] = {
-                "ts": t_i,
-                "time": ts.strftime("%d %b %y") if secs >= 86400 else ts.strftime("%d %b %H:%M"),
-                "open": float(row[1]),
-                "high": float(row[2]),
-                "low": float(row[3]),
-                "close": float(row[4]),
-                "volume": int(row[5]),
-            }
+            empty_streak += 1
+            if by_ts and empty_streak >= 2:
+                break
+            if not by_ts:
+                break
+        else:
+            empty_streak = 0
+            for row in res["candles"]:
+                t_i = int(row[0])
+                ts = datetime.fromtimestamp(t_i, tz=IST)
+                by_ts[t_i] = {
+                    "ts": t_i,
+                    "time": ts.strftime("%d %b %y") if secs >= 86400 else ts.strftime("%d %b %H:%M"),
+                    "open": float(row[1]),
+                    "high": float(row[2]),
+                    "low": float(row[3]),
+                    "close": float(row[4]),
+                    "volume": int(row[5]),
+                }
         end_d = start_d - timedelta(days=1)
 
     return [by_ts[k] for k in sorted(by_ts.keys())]
@@ -176,11 +188,13 @@ async def fetch_ohlcv(
         candles = [dict(c) for c in cached[1]]
         source = cached[2]
 
-    # 1. Fyers historical API (chunked up to 10 years = 3650 days on D/W/M)
+    is_htf = cfg["range"] == "max"
+
+    # 1. Fyers historical API (up to ~30 years = 10950 days on D/W/M)
     fyers_sym = INDICES[sym_u].fyers_symbol if sym_u in INDICES else sym_u
     if not candles and fyers_client is not None and (fyers_sym.startswith("NSE:") or fyers_sym.startswith("BSE:")):
         try:
-            total_days = 3650 if cfg["fyers"] in ("D", "W", "M") else 30
+            total_days = 10950 if cfg["fyers"] in ("D", "W", "M") else 30
             chunk_days = 360 if cfg["fyers"] in ("D", "W", "M") else 30
             candles = await asyncio.to_thread(
                 _fetch_fyers_chunks,
@@ -192,18 +206,19 @@ async def fetch_ohlcv(
                 chunk_days,
             )
             if candles:
-                candles = candles[-int(cfg["count"]):]
+                if not is_htf:
+                    candles = candles[-int(cfg["count"]):]
                 source = "fyers"
         except Exception:
             candles = []
 
-    # 2. Binance for Crypto (*USDT) - paginate backwards up to cfg["count"] bars (up to 10y daily)
+    # 2. Binance for Crypto (*USDT) - paginate backwards up to full listing history on D/W/M
     if not candles and sym_u.endswith("USDT"):
         try:
             by_ts: dict[int, dict[str, Any]] = {}
             end_ms: int | None = None
-            target = int(cfg["count"])
-            async with httpx.AsyncClient(timeout=4.5) as client:
+            target = max(int(cfg["count"]), 6000) if is_htf else int(cfg["count"])
+            async with httpx.AsyncClient(timeout=6.0) as client:
                 while len(by_ts) < target:
                     params: dict[str, Any] = {
                         "symbol": sym_u,
@@ -234,22 +249,29 @@ async def fetch_ohlcv(
                         break
                     end_ms = int(rows[0][0]) - 1
             if by_ts:
-                candles = [by_ts[k] for k in sorted(by_ts.keys())][-target:]
+                candles = [by_ts[k] for k in sorted(by_ts.keys())]
+                if not is_htf:
+                    candles = candles[-target:]
                 source = "binance"
         except Exception:
             candles = []
 
-    # 3. Yahoo Finance for Global Indices, Global Stocks, Commodities, Forex, Indian Fallback (up to 10y)
+    # 3. Yahoo Finance for Global Indices, Global Stocks, Commodities, Forex, Indian Fallback (range=max on D/W/M)
     if not candles:
         y_sym = _yahoo_symbol(sym_u)
         if y_sym:
             try:
+                y_params = (
+                    {"interval": cfg["yahoo"], "period1": 0, "period2": int(time.time())}
+                    if is_htf
+                    else {"interval": cfg["yahoo"], "range": cfg["range"]}
+                )
                 async with httpx.AsyncClient(
-                    timeout=5.5, headers={"User-Agent": "Mozilla/5.0"}
+                    timeout=9.0, headers={"User-Agent": "Mozilla/5.0"}
                 ) as client:
                     r = await client.get(
                         f"https://query1.finance.yahoo.com/v8/finance/chart/{y_sym}",
-                        params={"interval": cfg["yahoo"], "range": cfg["range"]},
+                        params=y_params,
                     )
                     if r.status_code == 200:
                         result = (r.json().get("chart", {}).get("result") or [None])[0]
@@ -276,7 +298,8 @@ async def fetch_ohlcv(
                                         "volume": int(vols[i] or 0) if i < len(vols) else 0,
                                     }
                                 )
-                            candles = candles[-int(cfg["count"]):]
+                            if not is_htf:
+                                candles = candles[-int(cfg["count"]):]
                             if candles:
                                 source = "yahoo"
             except Exception:

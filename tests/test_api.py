@@ -209,6 +209,7 @@ def test_chart_ohlcv_endpoint():
         assert len(body["candles"]) >= 2000
         assert "open" in body["candles"][0] and "close" in body["candles"][0]
 
-    res30 = client.get("/api/chart/ohlcv?symbol=NSE:RELIANCE-EQ&interval=30m")
-    assert res30.status_code == 200
-    assert len(res30.json()["candles"]) >= 50
+    for tf, min_bars in (("1W", 400), ("1M", 100), ("30m", 50)):
+        r_tf = client.get(f"/api/chart/ohlcv?symbol=NSE:RELIANCE-EQ&interval={tf}")
+        assert r_tf.status_code == 200
+        assert len(r_tf.json()["candles"]) >= min_bars
