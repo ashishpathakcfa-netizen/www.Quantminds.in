@@ -1,6 +1,14 @@
-/* Quantlabs Standalone Full-Screen TradingView Charting Engine */
+/* Quantlabs Standalone TradingView Charting Platform + Custom Watchlist Breadth */
 
 const qs = new URLSearchParams(window.location.search);
+const WL_COLORS = ["#2962ff", "#089981", "#f59e0b", "#7c3aed", "#e11d48", "#0284c7", "#059669", "#db2777"];
+
+function avatarColor(name) {
+  const s = String(name || "");
+  let h = 0;
+  for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return WL_COLORS[h % WL_COLORS.length];
+}
 
 const ct = {
   symbol: qs.get("symbol") || "NSE:RELIANCE-EQ",
@@ -9,15 +17,24 @@ const ct = {
   interval: qs.get("interval") || "1D",
   chartType: "candles",
   barsLimit: 240,
-  viewOffset: 0,
+  viewOffset: -16, // Default right-side whitespace margin for future projections
   logScale: false,
   autoScale: true,
+  yManualSpan: null, // [lo, hi] when user manually drags Y price axis
   magnet: false,
+  locked: false,
+  hideDrawings: false,
   tool: "crosshair",
   pendingPt: null,
+  brushDraft: null,
   hover: null,
   wlVisible: localStorage.getItem("ql_chart_wl") !== "0",
+  wlWidth: Math.max(220, Math.min(540, Number(localStorage.getItem("ql_chart_wl_width") || 295))),
   candles: [],
+  replayCutIdx: null, // Index into candles when replay mode is active
+  replayTimer: null,
+  alerts: {},
+  redoStack: [],
   source: "simulated",
   last: 0,
   change: 0,
@@ -26,6 +43,7 @@ const ct = {
   wlData: null,
   drawings: {},
   indicators: {
+    ema5: false,
     ema9: true,
     ema21: true,
     ema50: false,
@@ -47,12 +65,12 @@ const ct = {
 
 try {
   const savedInd = JSON.parse(localStorage.getItem("ql_chart_inds") || "null");
-  if (savedInd && typeof savedInd === "object") {
-    ct.indicators = { ...ct.indicators, ...savedInd };
-  }
+  if (savedInd && typeof savedInd === "object") ct.indicators = { ...ct.indicators, ...savedInd };
   ct.drawings = JSON.parse(localStorage.getItem("ql_chart_drawings") || "{}");
+  ct.alerts = JSON.parse(localStorage.getItem("ql_chart_alerts") || "{}");
 } catch {
   ct.drawings = {};
+  ct.alerts = {};
 }
 
 function saveInds() {
@@ -64,9 +82,23 @@ function saveDrawings() {
   localStorage.setItem("ql_chart_drawings", JSON.stringify(ct.drawings));
 }
 
+function saveAlerts() {
+  localStorage.setItem("ql_chart_alerts", JSON.stringify(ct.alerts));
+}
+
 function fmtNum(v, dec = 2) {
   if (v === null || v === undefined || Number.isNaN(v)) return "--";
   return Number(v).toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+
+function setWatchlistBreadth(px) {
+  const clamped = Math.max(210, Math.min(560, Math.round(px)));
+  ct.wlWidth = clamped;
+  document.documentElement.style.setProperty("--wl-width", `${clamped}px`);
+  const lbl = document.getElementById("ctWlWidthLbl");
+  if (lbl) lbl.textContent = String(clamped);
+  localStorage.setItem("ql_chart_wl_width", String(clamped));
+  requestAnimationFrame(() => drawChart());
 }
 
 function updateIndBadge() {
@@ -265,32 +297,42 @@ async function loadChartData(preserveOffset = false) {
   ct.last = Number(data.last || 0);
   ct.change = Number(data.change || 0);
   ct.changePct = Number(data.change_pct || 0);
-  if (!ct.label || ct.label === ct.symbol) {
-    ct.label = data.label || ct.symbol;
+  if (!ct.label || ct.label === ct.symbol) ct.label = data.label || ct.symbol;
+  if (!preserveOffset) {
+    ct.viewOffset = -14;
+    ct.yManualSpan = null;
   }
-  if (!preserveOffset) ct.viewOffset = 0;
 
   document.title = `${ct.label} (${fmtNum(ct.last, ct.last < 10 ? 4 : 2)}) — Quantlabs Charts`;
   document.getElementById("ctActiveLabel").textContent = ct.label;
   document.getElementById("ctActiveSym").textContent = ct.symbol;
-  document.getElementById("ctLegendTitle").textContent = `${ct.label} · ${ct.interval}`;
-  updateLiveHeaderStats();
+  document.getElementById("ctLegendTitle").textContent = `${ct.label} · ${ct.interval} · Quantlabs`;
+  updateSpreadAndStats();
   drawChart();
 }
 
-function updateLiveHeaderStats() {
+function updateSpreadAndStats() {
   const dec = ct.last > 0 && ct.last < 10 ? 4 : 2;
   const isPos = ct.change >= 0;
   const sign = isPos ? "+" : "";
-  const ltpEl = document.getElementById("ctLiveLtp");
-  const dEl = document.getElementById("ctLiveDelta");
+  const dEl = document.getElementById("ctLegDelta");
   const srcEl = document.getElementById("ctFeedBadge");
-  if (ltpEl) ltpEl.textContent = fmtNum(ct.last, dec);
   if (dEl) {
     dEl.textContent = `${sign}${fmtNum(ct.change, dec)} (${sign}${fmtNum(ct.changePct, 2)}%)`;
     dEl.className = `ct-delta mono ${isPos ? "pos" : "neg"}`;
   }
   if (srcEl) srcEl.textContent = ct.source === "fyers" ? "FYERS LIVE" : ct.source.toUpperCase();
+
+  // Compute crisp Bid / Ask spread pill matching TradingView top-left box
+  const spread = ct.last < 10 ? 0.002 : ct.last < 500 ? 0.2 : ct.last < 3000 ? 0.5 : 1.0;
+  const bid = Math.max(0, ct.last - spread / 2);
+  const ask = ct.last + spread / 2;
+  const bidEl = document.getElementById("ctBidPx");
+  const askEl = document.getElementById("ctAskPx");
+  const sprEl = document.getElementById("ctSpreadVal");
+  if (bidEl) bidEl.textContent = fmtNum(bid, dec);
+  if (askEl) askEl.textContent = fmtNum(ask, dec);
+  if (sprEl) sprEl.textContent = fmtNum(spread, ct.last < 10 ? 3 : 1);
 }
 
 async function loadWatchlistSidebar() {
@@ -302,7 +344,7 @@ async function loadWatchlistSidebar() {
   renderWatchlistSidebar(wl);
 
   const match = (wl.items || []).find((x) => x.symbol.toUpperCase() === ct.symbol.toUpperCase());
-  if (match && match.ltp > 0 && ct.candles.length) {
+  if (match && match.ltp > 0 && ct.candles.length && ct.replayCutIdx === null) {
     ct.last = match.ltp;
     ct.change = match.change;
     ct.changePct = match.change_pct;
@@ -310,7 +352,7 @@ async function loadWatchlistSidebar() {
     lc.close = match.ltp;
     lc.high = Math.max(lc.high, match.ltp);
     lc.low = Math.min(lc.low, match.ltp);
-    updateLiveHeaderStats();
+    updateSpreadAndStats();
     drawChart();
   }
 }
@@ -327,15 +369,30 @@ function renderWatchlistSidebar(wl) {
       const sign = it.change >= 0 ? "+" : "";
       const dec = it.ltp > 0 && it.ltp < 10 ? 4 : 2;
       const act = it.symbol.toUpperCase() === ct.symbol.toUpperCase() ? "active" : "";
+      const bg = avatarColor(it.label || it.symbol);
+      const init = String(it.label || "ST").replace(/[^A-Z0-9]/gi, "").slice(0, 2).toUpperCase();
       return `
         <div class="ct-wl-row ${act}" data-symbol="${it.symbol}" data-label="${it.label}">
-          <div class="ct-wl-row-sym">${it.label}<span class="ct-wl-row-sub">${it.full_name || it.symbol}</span></div>
+          <div class="ct-wl-row-sym"><span class="ct-wl-avatar" style="background:${bg}">${init}</span><span class="ct-wl-symtxt">${it.label}</span></div>
           <div class="mono">${fmtNum(it.ltp, dec)}</div>
+          <div class="${cls} mono">${sign}${fmtNum(it.change, dec)}</div>
           <div class="${cls} mono">${sign}${fmtNum(it.change_pct, 2)}%</div>
         </div>
       `;
     })
     .join("");
+}
+
+function barCountdownText() {
+  const secMap = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1D": 86400, "1W": 604800, "1M": 2592000 };
+  const period = secMap[ct.interval] || 86400;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rem = period - (nowSec % period);
+  const h = Math.floor(rem / 3600);
+  const m = Math.floor((rem % 3600) / 60);
+  const s = rem % 60;
+  if (h > 0) return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 /* ================= MAIN CHART RENDERER ================= */
@@ -356,33 +413,31 @@ function drawChart() {
   const W = rect.width;
   const H = rect.height;
   const isLight = document.documentElement.dataset.theme === "light";
-  const gridCol = isLight ? "rgba(15,23,42,0.07)" : "rgba(255,255,255,0.055)";
-  const textCol = isLight ? "#475569" : "#848e9c";
-  const borderCol = isLight ? "#dbe2ec" : "#2a2e39";
-  const upCol = isLight ? "#059669" : "#089981";
-  const dnCol = isLight ? "#dc2626" : "#f23645";
+  const gridCol = isLight ? "rgba(19,23,34,0.06)" : "rgba(255,255,255,0.055)";
+  const textCol = isLight ? "#787b86" : "#868993";
+  const borderCol = isLight ? "#e0e3eb" : "#2a2e39";
+  const upCol = "#089981";
+  const dnCol = "#f23645";
 
   ctx.clearRect(0, 0, W, H);
 
-  const rawCandles = ct.candles;
-  if (!rawCandles.length) return;
+  const sourceSeries = ct.replayCutIdx !== null ? ct.candles.slice(0, ct.replayCutIdx + 1) : ct.candles;
+  if (!sourceSeries.length) return;
 
-  const dispCandles = ct.chartType === "heikin_ashi" ? toHeikinAshi(rawCandles) : rawCandles;
+  const dispCandles = ct.chartType === "heikin_ashi" ? toHeikinAshi(sourceSeries) : sourceSeries;
   const total = dispCandles.length;
-  const visCount = Math.min(total, Math.max(18, ct.barsLimit));
-  const maxOffset = Math.max(0, total - visCount);
-  ct.viewOffset = Math.max(0, Math.min(maxOffset, ct.viewOffset));
-  const start = Math.max(0, total - visCount - ct.viewOffset);
-  const end = Math.min(total, start + visCount);
-  const vis = dispCandles.slice(start, end);
+  const visCount = Math.max(18, ct.barsLimit);
+  // Allow panning into future right whitespace (-40..total-10)
+  ct.viewOffset = Math.max(-55, Math.min(Math.max(0, total - 12), ct.viewOffset));
+  const rawStart = total - visCount - ct.viewOffset;
+  const rawEnd = rawStart + visCount; // May exceed total -> empty right future whitespace
 
-  const padL = 10;
-  const padR = 72;
-  const padT = 36;
+  const padL = 8;
+  const padR = 74;
+  const padT = 16;
   const padB = 26;
   const plotW = Math.max(40, W - padL - padR);
 
-  // Stack active lower panes dynamically
   const subPanes = [];
   if (ct.indicators.vol) subPanes.push("vol");
   if (ct.indicators.rsi) subPanes.push("rsi");
@@ -391,11 +446,12 @@ function drawChart() {
   if (ct.indicators.atr) subPanes.push("atr");
 
   const availH = Math.max(180, H - padT - padB);
-  const subH = subPanes.length ? Math.min(92, Math.floor((availH * 0.42) / subPanes.length)) : 0;
+  const subH = subPanes.length ? Math.min(92, Math.floor((availH * 0.40) / subPanes.length)) : 0;
   const priceH = availH - subH * subPanes.length;
 
-  // Compute indicators across full series
-  const closes = rawCandles.map((c) => c.close);
+  // Compute indicators on full sourceSeries
+  const closes = sourceSeries.map((c) => c.close);
+  const ema5 = ct.indicators.ema5 ? calcEMA(closes, 5) : null;
   const ema9 = ct.indicators.ema9 ? calcEMA(closes, 9) : null;
   const ema21 = ct.indicators.ema21 ? calcEMA(closes, 21) : null;
   const ema50 = ct.indicators.ema50 ? calcEMA(closes, 50) : null;
@@ -404,31 +460,42 @@ function drawChart() {
   const sma50 = ct.indicators.sma50 ? calcSMA(closes, 50) : null;
   const sma200 = ct.indicators.sma200 ? calcSMA(closes, 200) : null;
   const bb = ct.indicators.bb ? calcBB(closes, 20, 2) : null;
-  const vwap = ct.indicators.vwap ? calcVWAP(rawCandles) : null;
-  const supertrend = ct.indicators.supertrend ? calcSupertrend(rawCandles, 10, 3) : null;
+  const vwap = ct.indicators.vwap ? calcVWAP(sourceSeries) : null;
+  const supertrend = ct.indicators.supertrend ? calcSupertrend(sourceSeries, 10, 3) : null;
   const rsiArr = ct.indicators.rsi ? calcRSI(closes, 14) : null;
   const macdObj = ct.indicators.macd ? calcMACD(closes) : null;
-  const stochObj = ct.indicators.stoch ? calcStoch(rawCandles, 14, 3) : null;
-  const atrArr = ct.indicators.atr ? calcATR(rawCandles, 14) : null;
+  const stochObj = ct.indicators.stoch ? calcStoch(sourceSeries, 14, 3) : null;
+  const atrArr = ct.indicators.atr ? calcATR(sourceSeries, 14) : null;
+
+  const visStart = Math.max(0, rawStart);
+  const visEnd = Math.min(total, rawEnd);
 
   let hiP = -Infinity;
   let loP = Infinity;
-  for (let idx = start; idx < end; idx += 1) {
-    const c = dispCandles[idx];
-    if (c.high > hiP) hiP = c.high;
-    if (c.low < loP) loP = c.low;
-    if (bb && bb.up[idx] !== null) {
-      hiP = Math.max(hiP, bb.up[idx]);
-      loP = Math.min(loP, bb.dn[idx]);
+  if (!ct.autoScale && ct.yManualSpan) {
+    [loP, hiP] = ct.yManualSpan;
+  } else {
+    for (let idx = visStart; idx < visEnd; idx += 1) {
+      const c = dispCandles[idx];
+      if (c.high > hiP) hiP = c.high;
+      if (c.low < loP) loP = c.low;
+      if (bb && bb.up[idx] !== null) {
+        hiP = Math.max(hiP, bb.up[idx]);
+        loP = Math.min(loP, bb.dn[idx]);
+      }
+      if (supertrend && supertrend.line[idx] !== null) {
+        hiP = Math.max(hiP, supertrend.line[idx]);
+        loP = Math.min(loP, supertrend.line[idx]);
+      }
     }
-    if (supertrend && supertrend.line[idx] !== null) {
-      hiP = Math.max(hiP, supertrend.line[idx]);
-      loP = Math.min(loP, supertrend.line[idx]);
+    if (!Number.isFinite(hiP) || !Number.isFinite(loP)) {
+      hiP = ct.last * 1.02 || 100;
+      loP = ct.last * 0.98 || 90;
     }
+    const padRange = Math.max((hiP - loP) * 0.12, loP * 0.002);
+    hiP += padRange;
+    loP = Math.max(0.0001, loP - padRange);
   }
-  const padRange = Math.max((hiP - loP) * 0.08, loP * 0.002);
-  hiP += padRange;
-  loP = Math.max(0.0001, loP - padRange);
 
   const mapP = (p) => {
     if (ct.logScale) {
@@ -445,10 +512,10 @@ function drawChart() {
 
   const yPrice = (p) => padT + priceH - mapP(p) * priceH;
   const yToPrice = (y) => invMapP((padT + priceH - y) / priceH);
-  const stepX = plotW / vis.length;
-  const xAt = (localIdx) => padL + (localIdx + 0.5) * stepX;
+  const stepX = plotW / visCount;
+  const xAtAbs = (absIdx) => padL + (absIdx - rawStart + 0.5) * stepX;
 
-  ct._geo = { start, end, padL, padT, plotW, priceH, H, W, stepX, loP, hiP, xAt, yPrice, yToPrice, vis };
+  ct._geo = { rawStart, rawEnd, padL, padR, padT, plotW, priceH, H, W, stepX, loP, hiP, xAtAbs, yPrice, yToPrice, total, sourceSeries };
 
   // Price Grid Lines + Right Y-Axis
   ctx.strokeStyle = gridCol;
@@ -457,8 +524,8 @@ function drawChart() {
   ctx.textAlign = "left";
   const dec = hiP < 10 ? 4 : 2;
 
-  for (let g = 0; g <= 6; g += 1) {
-    const frac = g / 6;
+  for (let g = 0; g <= 7; g += 1) {
+    const frac = g / 7;
     const y = padT + priceH - frac * priceH;
     const pVal = invMapP(frac);
     ctx.beginPath();
@@ -468,19 +535,19 @@ function drawChart() {
     ctx.fillText(fmtNum(pVal, dec), W - padR + 6, y + 3.5);
   }
 
-  // Time Axis vertical lines & bottom labels
-  const xTickStep = Math.max(1, Math.floor(vis.length / 8));
+  // Time Axis grid lines & bottom labels
+  const xTickStep = Math.max(1, Math.floor(visCount / 9));
   ctx.textAlign = "center";
-  for (let i = 0; i < vis.length; i += xTickStep) {
-    const x = xAt(i);
+  for (let abs = Math.max(0, rawStart); abs < Math.min(total, rawEnd); abs += xTickStep) {
+    const x = xAtAbs(abs);
     ctx.beginPath();
     ctx.moveTo(x, padT);
     ctx.lineTo(x, H - padB);
     ctx.stroke();
-    ctx.fillText(vis[i].time, x, H - 8);
+    ctx.fillText(dispCandles[abs].time, x, H - 8);
   }
 
-  // Axis separator lines
+  // Axis separator borders
   ctx.strokeStyle = borderCol;
   ctx.beginPath();
   ctx.moveTo(W - padR, 0);
@@ -489,22 +556,30 @@ function drawChart() {
   ctx.lineTo(W, H - padB);
   ctx.stroke();
 
+  // Subtle TradingView Watermark in bottom-left
+  ctx.save();
+  ctx.fillStyle = isLight ? "rgba(19, 23, 34, 0.16)" : "rgba(255, 255, 255, 0.14)";
+  ctx.font = 'bold 12px "Inter", sans-serif';
+  ctx.textAlign = "left";
+  ctx.fillText("Quantlabs Charting", padL + 12, padT + priceH - 12);
+  ctx.restore();
+
   // Clip main price region
   ctx.save();
   ctx.beginPath();
   ctx.rect(padL, padT, plotW, priceH);
   ctx.clip();
 
-  // Standard Pivot Points
-  if (ct.indicators.pivots && rawCandles.length >= 2) {
-    const ref = rawCandles[Math.max(0, start > 0 ? start : rawCandles.length - 2)];
+  // Pivot Points
+  if (ct.indicators.pivots && sourceSeries.length >= 2) {
+    const ref = sourceSeries[Math.max(0, sourceSeries.length - 2)];
     const pp = (ref.high + ref.low + ref.close) / 3;
     const levels = [
       { lbl: "R2", v: pp + (ref.high - ref.low), col: "#ef4444" },
       { lbl: "R1", v: 2 * pp - ref.low, col: "#f87171" },
-      { lbl: "PP", v: pp, col: "#94a3b8" },
-      { lbl: "S1", v: 2 * pp - ref.high, col: "#4ade80" },
-      { lbl: "S2", v: pp - (ref.high - ref.low), col: "#22c55e" },
+      { lbl: "PP", v: pp, col: "#64748b" },
+      { lbl: "S1", v: 2 * pp - ref.high, col: "#16a34a" },
+      { lbl: "S2", v: pp - (ref.high - ref.low), col: "#15803d" },
     ];
     ctx.setLineDash([3, 3]);
     ctx.font = '9.5px "JetBrains Mono", monospace';
@@ -517,58 +592,81 @@ function drawChart() {
       ctx.lineTo(padL + plotW, y);
       ctx.stroke();
       ctx.fillStyle = lv.col;
-      ctx.fillText(`${lv.lbl} ${fmtNum(lv.v, dec)}`, padL + 6, y - 3);
+      ctx.fillText(`${lv.lbl} ${fmtNum(lv.v, dec)}`, padL + 8, y - 3);
     }
     ctx.setLineDash([]);
   }
 
+  // Price Alerts Lines
+  const symAlerts = ct.alerts[ct.symbol] || [];
+  for (const ap of symAlerts) {
+    const ya = yPrice(ap);
+    ctx.save();
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(padL, ya);
+    ctx.lineTo(padL + plotW, ya);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#f59e0b";
+    ctx.font = 'bold 10px "JetBrains Mono", monospace';
+    ctx.textAlign = "left";
+    ctx.fillText(`🔔 Alert ${fmtNum(ap, dec)}`, padL + 8, ya - 4);
+    ctx.restore();
+  }
+
   // Bollinger Bands
   if (bb) {
-    ctx.fillStyle = "rgba(96, 165, 250, 0.08)";
+    ctx.fillStyle = "rgba(41, 98, 255, 0.06)";
     ctx.beginPath();
     let started = false;
-    for (let i = 0; i < vis.length; i += 1) {
-      const u = bb.up[start + i];
-      if (u === null) continue;
+    for (let i = visStart; i < visEnd; i += 1) {
+      if (bb.up[i] === null) continue;
       if (!started) {
-        ctx.moveTo(xAt(i), yPrice(u));
+        ctx.moveTo(xAtAbs(i), yPrice(bb.up[i]));
         started = true;
-      } else ctx.lineTo(xAt(i), yPrice(u));
+      } else ctx.lineTo(xAtAbs(i), yPrice(bb.up[i]));
     }
-    for (let i = vis.length - 1; i >= 0; i -= 1) {
-      const d = bb.dn[start + i];
-      if (d !== null) ctx.lineTo(xAt(i), yPrice(d));
+    for (let i = visEnd - 1; i >= visStart; i -= 1) {
+      if (bb.dn[i] !== null) ctx.lineTo(xAtAbs(i), yPrice(bb.dn[i]));
     }
     ctx.closePath();
     ctx.fill();
-    drawLineArr(ctx, bb.up, start, vis.length, xAt, yPrice, "#60a5fa", 1.1);
-    drawLineArr(ctx, bb.mid, start, vis.length, xAt, yPrice, "#93c5fd", 1, [3, 3]);
-    drawLineArr(ctx, bb.dn, start, vis.length, xAt, yPrice, "#60a5fa", 1.1);
+    drawLineAbs(ctx, bb.up, visStart, visEnd, xAtAbs, yPrice, "#60a5fa", 1.1);
+    drawLineAbs(ctx, bb.mid, visStart, visEnd, xAtAbs, yPrice, "#93c5fd", 1, [3, 3]);
+    drawLineAbs(ctx, bb.dn, visStart, visEnd, xAtAbs, yPrice, "#60a5fa", 1.1);
   }
 
-  // Candles / OHLC Bars / Line / Area
-  const cw = Math.max(2, Math.min(14, stepX * 0.66));
+  // Candles / Bars / Line / Area
+  const cw = Math.max(1.8, Math.min(13, stepX * 0.68));
   if (ct.chartType === "line" || ct.chartType === "area") {
     ctx.beginPath();
-    vis.forEach((c, i) => (i === 0 ? ctx.moveTo(xAt(i), yPrice(c.close)) : ctx.lineTo(xAt(i), yPrice(c.close))));
+    let st = false;
+    for (let i = visStart; i < visEnd; i += 1) {
+      const c = dispCandles[i];
+      if (!st) { ctx.moveTo(xAtAbs(i), yPrice(c.close)); st = true; }
+      else ctx.lineTo(xAtAbs(i), yPrice(c.close));
+    }
     ctx.strokeStyle = "#2962ff";
     ctx.lineWidth = 2;
     ctx.stroke();
-    if (ct.chartType === "area") {
-      ctx.lineTo(xAt(vis.length - 1), padT + priceH);
-      ctx.lineTo(xAt(0), padT + priceH);
+    if (ct.chartType === "area" && visEnd > visStart) {
+      ctx.lineTo(xAtAbs(visEnd - 1), padT + priceH);
+      ctx.lineTo(xAtAbs(visStart), padT + priceH);
       ctx.closePath();
       const grad = ctx.createLinearGradient(0, padT, 0, padT + priceH);
-      grad.addColorStop(0, "rgba(41, 98, 255, 0.34)");
+      grad.addColorStop(0, "rgba(41, 98, 255, 0.28)");
       grad.addColorStop(1, "rgba(41, 98, 255, 0.0)");
       ctx.fillStyle = grad;
       ctx.fill();
     }
   } else if (ct.chartType === "bars") {
     ctx.lineWidth = 1.4;
-    for (let i = 0; i < vis.length; i += 1) {
-      const c = vis[i];
-      const x = xAt(i);
+    for (let i = visStart; i < visEnd; i += 1) {
+      const c = dispCandles[i];
+      const x = xAtAbs(i);
       const col = c.close >= c.open ? upCol : dnCol;
       ctx.strokeStyle = col;
       ctx.beginPath();
@@ -581,23 +679,21 @@ function drawChart() {
       ctx.stroke();
     }
   } else {
-    for (let i = 0; i < vis.length; i += 1) {
-      const c = vis[i];
-      const x = xAt(i);
+    for (let i = visStart; i < visEnd; i += 1) {
+      const c = dispCandles[i];
+      const x = xAtAbs(i);
       const isUp = c.close >= c.open;
       const col = isUp ? upCol : dnCol;
       const yO = yPrice(c.open);
       const yC = yPrice(c.close);
-      const yH = yPrice(c.high);
-      const yL = yPrice(c.low);
       ctx.strokeStyle = col;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.moveTo(x, yH);
-      ctx.lineTo(x, yL);
+      ctx.moveTo(x, yPrice(c.high));
+      ctx.lineTo(x, yPrice(c.low));
       ctx.stroke();
       const top = Math.min(yO, yC);
-      const bh = Math.max(1.6, Math.abs(yC - yO));
+      const bh = Math.max(1.5, Math.abs(yC - yO));
       if (ct.chartType === "hollow" && isUp) {
         ctx.strokeRect(x - cw / 2, top, cw, bh);
       } else {
@@ -607,57 +703,60 @@ function drawChart() {
     }
   }
 
-  // Price Overlays
-  if (ema9) drawLineArr(ctx, ema9, start, vis.length, xAt, yPrice, "#38bdf8", 1.35);
-  if (ema21) drawLineArr(ctx, ema21, start, vis.length, xAt, yPrice, "#f59e0b", 1.35);
-  if (ema50) drawLineArr(ctx, ema50, start, vis.length, xAt, yPrice, "#a855f7", 1.35);
-  if (ema200) drawLineArr(ctx, ema200, start, vis.length, xAt, yPrice, "#ec4899", 1.5);
-  if (sma20) drawLineArr(ctx, sma20, start, vis.length, xAt, yPrice, "#14b8a6", 1.3);
-  if (sma50) drawLineArr(ctx, sma50, start, vis.length, xAt, yPrice, "#eab308", 1.3);
-  if (sma200) drawLineArr(ctx, sma200, start, vis.length, xAt, yPrice, "#ef4444", 1.45);
-  if (vwap) drawLineArr(ctx, vwap, start, vis.length, xAt, yPrice, "#fb923c", 1.4, [4, 2]);
+  // Overlays
+  if (ema5) drawLineAbs(ctx, ema5, visStart, visEnd, xAtAbs, yPrice, "#2962ff", 1.35);
+  if (ema9) drawLineAbs(ctx, ema9, visStart, visEnd, xAtAbs, yPrice, "#0ea5e9", 1.35);
+  if (ema21) drawLineAbs(ctx, ema21, visStart, visEnd, xAtAbs, yPrice, "#f59e0b", 1.35);
+  if (ema50) drawLineAbs(ctx, ema50, visStart, visEnd, xAtAbs, yPrice, "#a855f7", 1.35);
+  if (ema200) drawLineAbs(ctx, ema200, visStart, visEnd, xAtAbs, yPrice, "#ec4899", 1.5);
+  if (sma20) drawLineAbs(ctx, sma20, visStart, visEnd, xAtAbs, yPrice, "#14b8a6", 1.3);
+  if (sma50) drawLineAbs(ctx, sma50, visStart, visEnd, xAtAbs, yPrice, "#eab308", 1.3);
+  if (sma200) drawLineAbs(ctx, sma200, visStart, visEnd, xAtAbs, yPrice, "#ef4444", 1.45);
+  if (vwap) drawLineAbs(ctx, vwap, visStart, visEnd, xAtAbs, yPrice, "#fb923c", 1.4, [4, 2]);
 
-  // Supertrend overlay
   if (supertrend) {
-    for (let i = 1; i < vis.length; i += 1) {
-      const v0 = supertrend.line[start + i - 1];
-      const v1 = supertrend.line[start + i];
+    for (let i = Math.max(1, visStart); i < visEnd; i += 1) {
+      const v0 = supertrend.line[i - 1];
+      const v1 = supertrend.line[i];
       if (v0 === null || v1 === null) continue;
-      const d = supertrend.dir[start + i];
-      ctx.strokeStyle = d === 1 ? "#22c55e" : "#ef4444";
+      ctx.strokeStyle = supertrend.dir[i] === 1 ? "#16a34a" : "#ef4444";
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.moveTo(xAt(i - 1), yPrice(v0));
-      ctx.lineTo(xAt(i), yPrice(v1));
+      ctx.moveTo(xAtAbs(i - 1), yPrice(v0));
+      ctx.lineTo(xAtAbs(i), yPrice(v1));
       ctx.stroke();
     }
   }
 
-  // Drawings in price pane
-  renderDrawings(ctx, start, xAt, yPrice, padL, plotW, padT, priceH, dec);
+  if (!ct.hideDrawings) {
+    renderDrawings(ctx, xAtAbs, yPrice, padL, plotW, padT, priceH, dec, rawEnd);
+  }
   ctx.restore();
 
-  // Last Price Dashed Line + Axis Pill
+  // Last Price Dashed Line + Axis Pill with Countdown Timer
   const lastC = dispCandles[total - 1];
-  const yLast = Math.max(padT + 8, Math.min(padT + priceH - 8, yPrice(lastC.close)));
+  const yLast = Math.max(padT + 12, Math.min(padT + priceH - 12, yPrice(lastC.close)));
   const lastCol = lastC.close >= lastC.open ? upCol : dnCol;
   ctx.save();
   ctx.strokeStyle = lastCol;
-  ctx.setLineDash([4, 4]);
+  ctx.setLineDash([3, 3]);
   ctx.beginPath();
   ctx.moveTo(padL, yLast);
   ctx.lineTo(W - padR, yLast);
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.fillStyle = lastCol;
-  ctx.fillRect(W - padR, yLast - 9, padR - 2, 18);
+  ctx.fillRect(W - padR, yLast - 13, padR - 2, 26);
   ctx.fillStyle = "#ffffff";
   ctx.font = 'bold 10.5px "JetBrains Mono", monospace';
   ctx.textAlign = "left";
-  ctx.fillText(fmtNum(lastC.close, dec), W - padR + 5, yLast + 3.5);
+  ctx.fillText(fmtNum(lastC.close, dec), W - padR + 5, yLast - 1);
+  ctx.font = '9px "JetBrains Mono", monospace';
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  ctx.fillText(barCountdownText(), W - padR + 5, yLast + 10);
   ctx.restore();
 
-  // Render Lower Oscillator Sub-Panes
+  // Lower Oscillator Sub-Panes
   subPanes.forEach((paneName, idx) => {
     const pTop = padT + priceH + idx * subH;
     ctx.strokeStyle = borderCol;
@@ -668,81 +767,80 @@ function drawChart() {
 
     if (paneName === "vol") {
       let maxV = 1;
-      for (const c of vis) if (c.volume > maxV) maxV = c.volume;
-      for (let i = 0; i < vis.length; i += 1) {
-        const c = vis[i];
+      for (let i = visStart; i < visEnd; i += 1) if (dispCandles[i].volume > maxV) maxV = dispCandles[i].volume;
+      for (let i = visStart; i < visEnd; i += 1) {
+        const c = dispCandles[i];
         const vh = (c.volume / maxV) * (subH - 18);
-        ctx.fillStyle = c.close >= c.open ? "rgba(8,153,129,0.48)" : "rgba(242,54,69,0.48)";
-        ctx.fillRect(xAt(i) - cw / 2, pTop + subH - 2 - vh, cw, vh);
+        ctx.fillStyle = c.close >= c.open ? "rgba(8,153,129,0.42)" : "rgba(242,54,69,0.42)";
+        ctx.fillRect(xAtAbs(i) - cw / 2, pTop + subH - 2 - vh, cw, vh);
       }
       drawPaneLabel(ctx, padL + 8, pTop + 12, "Volume", textCol);
     } else if (paneName === "rsi" && rsiArr) {
       drawOscBounds(ctx, pTop, subH, padL, W - padR, 0, 100, [70, 30], borderCol, textCol);
-      drawLineArr(ctx, rsiArr, start, vis.length, xAt, (v) => pTop + subH - 6 - ((v / 100) * (subH - 16)), "#a855f7", 1.5);
-      const lastRsi = rsiArr[end - 1];
-      drawPaneLabel(ctx, padL + 8, pTop + 12, `RSI(14) ${lastRsi !== null ? lastRsi.toFixed(1) : "--"}`, "#a855f7");
+      drawLineAbs(ctx, rsiArr, visStart, visEnd, xAtAbs, (v) => pTop + subH - 6 - ((v / 100) * (subH - 16)), "#7c3aed", 1.5);
+      const lastRsi = rsiArr[total - 1];
+      drawPaneLabel(ctx, padL + 8, pTop + 12, `RSI(14) ${lastRsi !== null ? lastRsi.toFixed(1) : "--"}`, "#7c3aed");
     } else if (paneName === "macd" && macdObj) {
       let mMax = 0.01;
-      for (let i = start; i < end; i += 1) {
+      for (let i = visStart; i < visEnd; i += 1) {
         mMax = Math.max(mMax, Math.abs(macdObj.macd[i] || 0), Math.abs(macdObj.sig[i] || 0), Math.abs(macdObj.hist[i] || 0));
       }
       const midY = pTop + subH / 2;
       const yM = (v) => midY - (v / mMax) * (subH * 0.38);
-      for (let i = 0; i < vis.length; i += 1) {
-        const h = macdObj.hist[start + i];
+      for (let i = visStart; i < visEnd; i += 1) {
+        const h = macdObj.hist[i];
         if (h === null) continue;
-        ctx.fillStyle = h >= 0 ? "rgba(8,153,129,0.65)" : "rgba(242,54,69,0.65)";
+        ctx.fillStyle = h >= 0 ? "rgba(8,153,129,0.6)" : "rgba(242,54,69,0.6)";
         const yh = yM(h);
-        ctx.fillRect(xAt(i) - cw / 2, Math.min(midY, yh), cw, Math.max(1, Math.abs(yh - midY)));
+        ctx.fillRect(xAtAbs(i) - cw / 2, Math.min(midY, yh), cw, Math.max(1, Math.abs(yh - midY)));
       }
-      drawLineArr(ctx, macdObj.macd, start, vis.length, xAt, yM, "#38bdf8", 1.3);
-      drawLineArr(ctx, macdObj.sig, start, vis.length, xAt, yM, "#f97316", 1.3);
-      drawPaneLabel(ctx, padL + 8, pTop + 12, "MACD(12,26,9)", "#38bdf8");
+      drawLineAbs(ctx, macdObj.macd, visStart, visEnd, xAtAbs, yM, "#2962ff", 1.3);
+      drawLineAbs(ctx, macdObj.sig, visStart, visEnd, xAtAbs, yM, "#f97316", 1.3);
+      drawPaneLabel(ctx, padL + 8, pTop + 12, "MACD(12,26,9)", "#2962ff");
     } else if (paneName === "stoch" && stochObj) {
       drawOscBounds(ctx, pTop, subH, padL, W - padR, 0, 100, [80, 20], borderCol, textCol);
       const yS = (v) => pTop + subH - 6 - ((v / 100) * (subH - 16));
-      drawLineArr(ctx, stochObj.k, start, vis.length, xAt, yS, "#38bdf8", 1.35);
-      drawLineArr(ctx, stochObj.d, start, vis.length, xAt, yS, "#f59e0b", 1.35);
-      drawPaneLabel(ctx, padL + 8, pTop + 12, "Stoch(14,3)", "#38bdf8");
+      drawLineAbs(ctx, stochObj.k, visStart, visEnd, xAtAbs, yS, "#2962ff", 1.35);
+      drawLineAbs(ctx, stochObj.d, visStart, visEnd, xAtAbs, yS, "#f59e0b", 1.35);
+      drawPaneLabel(ctx, padL + 8, pTop + 12, "Stoch(14,3)", "#2962ff");
     } else if (paneName === "atr" && atrArr) {
       let aMax = 0.001;
-      for (let i = start; i < end; i += 1) if (atrArr[i] !== null) aMax = Math.max(aMax, atrArr[i]);
-      drawLineArr(ctx, atrArr, start, vis.length, xAt, (v) => pTop + subH - 6 - ((v / aMax) * (subH - 20)), "#fb923c", 1.5);
-      const la = atrArr[end - 1];
-      drawPaneLabel(ctx, padL + 8, pTop + 12, `ATR(14) ${la !== null ? fmtNum(la, dec) : "--"}`, "#fb923c");
+      for (let i = visStart; i < visEnd; i += 1) if (atrArr[i] !== null) aMax = Math.max(aMax, atrArr[i]);
+      drawLineAbs(ctx, atrArr, visStart, visEnd, xAtAbs, (v) => pTop + subH - 6 - ((v / aMax) * (subH - 20)), "#ea580c", 1.5);
+      const la = atrArr[total - 1];
+      drawPaneLabel(ctx, padL + 8, pTop + 12, `ATR(14) ${la !== null ? fmtNum(la, dec) : "--"}`, "#ea580c");
     }
   });
 
-  // Crosshair & Legend
-  const refIdx = ct.hover && ct.hover.idx >= 0 && ct.hover.idx < vis.length ? start + ct.hover.idx : end - 1;
-  const hc = dispCandles[refIdx];
+  // Update OHLC & Indicator Chips
+  const refAbs = ct.hover && ct.hover.absIdx >= 0 && ct.hover.absIdx < total ? ct.hover.absIdx : total - 1;
+  const hc = dispCandles[refAbs];
   const ohlcEl = document.getElementById("ctOhlcLine");
   if (ohlcEl && hc) {
-    ohlcEl.textContent = `O ${fmtNum(hc.open, dec)}   H ${fmtNum(hc.high, dec)}   L ${fmtNum(hc.low, dec)}   C ${fmtNum(hc.close, dec)}   Vol ${Number(hc.volume || 0).toLocaleString("en-IN")}`;
+    ohlcEl.textContent = `O${fmtNum(hc.open, dec)} H${fmtNum(hc.high, dec)} L${fmtNum(hc.low, dec)} C${fmtNum(hc.close, dec)}`;
     ohlcEl.style.color = hc.close >= hc.open ? upCol : dnCol;
   }
 
-  // Active Overlay Chip Readouts
   const chipBox = document.getElementById("ctIndLegend");
   if (chipBox) {
     const chips = [];
-    if (ema9 && ema9[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:#38bdf8">EMA9 ${fmtNum(ema9[refIdx], dec)}</span>`);
-    if (ema21 && ema21[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:#f59e0b">EMA21 ${fmtNum(ema21[refIdx], dec)}</span>`);
-    if (ema50 && ema50[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:#a855f7">EMA50 ${fmtNum(ema50[refIdx], dec)}</span>`);
-    if (ema200 && ema200[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:#ec4899">EMA200 ${fmtNum(ema200[refIdx], dec)}</span>`);
-    if (sma20 && sma20[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:#14b8a6">SMA20 ${fmtNum(sma20[refIdx], dec)}</span>`);
-    if (sma50 && sma50[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:#eab308">SMA50 ${fmtNum(sma50[refIdx], dec)}</span>`);
-    if (sma200 && sma200[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:#ef4444">SMA200 ${fmtNum(sma200[refIdx], dec)}</span>`);
-    if (vwap && vwap[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:#fb923c">VWAP ${fmtNum(vwap[refIdx], dec)}</span>`);
-    if (supertrend && supertrend.line[refIdx] !== null) chips.push(`<span class="ct-ind-chip" style="color:${supertrend.dir[refIdx] === 1 ? "#22c55e" : "#ef4444"}">ST ${fmtNum(supertrend.line[refIdx], dec)}</span>`);
+    if (ema5 && ema5[refAbs] !== null) chips.push(`<span class="ct-ind-chip" style="color:#2962ff">EMA 5 close ${fmtNum(ema5[refAbs], dec)}</span>`);
+    if (ema9 && ema9[refAbs] !== null) chips.push(`<span class="ct-ind-chip" style="color:#0ea5e9">EMA 9 ${fmtNum(ema9[refAbs], dec)}</span>`);
+    if (ema21 && ema21[refAbs] !== null) chips.push(`<span class="ct-ind-chip" style="color:#f59e0b">EMA 21 ${fmtNum(ema21[refAbs], dec)}</span>`);
+    if (ema50 && ema50[refAbs] !== null) chips.push(`<span class="ct-ind-chip" style="color:#a855f7">EMA 50 ${fmtNum(ema50[refAbs], dec)}</span>`);
+    if (ema200 && ema200[refAbs] !== null) chips.push(`<span class="ct-ind-chip" style="color:#ec4899">EMA 200 ${fmtNum(ema200[refAbs], dec)}</span>`);
+    if (sma20 && sma20[refAbs] !== null) chips.push(`<span class="ct-ind-chip" style="color:#14b8a6">SMA 20 ${fmtNum(sma20[refAbs], dec)}</span>`);
+    if (vwap && vwap[refAbs] !== null) chips.push(`<span class="ct-ind-chip" style="color:#fb923c">VWAP ${fmtNum(vwap[refAbs], dec)}</span>`);
+    if (supertrend && supertrend.line[refAbs] !== null) chips.push(`<span class="ct-ind-chip" style="color:${supertrend.dir[refAbs] === 1 ? "#16a34a" : "#ef4444"}">ST ${fmtNum(supertrend.line[refAbs], dec)}</span>`);
     chipBox.innerHTML = chips.join("");
   }
 
+  // Crosshair
   if (ct.hover) {
-    const { x, y, idx } = ct.hover;
+    const { x, y, absIdx } = ct.hover;
     if (x >= padL && x <= W - padR && y >= padT && y <= H - padB) {
       ctx.save();
-      ctx.strokeStyle = isLight ? "rgba(15,23,42,0.35)" : "rgba(255,255,255,0.35)";
+      ctx.strokeStyle = isLight ? "rgba(19,23,34,0.35)" : "rgba(255,255,255,0.35)";
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(x, padT);
@@ -754,20 +852,20 @@ function drawChart() {
 
       if (y <= padT + priceH) {
         const hp = yToPrice(y);
-        ctx.fillStyle = "#2962ff";
+        ctx.fillStyle = isLight ? "#131722" : "#2962ff";
         ctx.fillRect(W - padR, y - 9, padR - 2, 18);
         ctx.fillStyle = "#fff";
         ctx.font = 'bold 10px "JetBrains Mono", monospace';
         ctx.textAlign = "left";
         ctx.fillText(fmtNum(hp, dec), W - padR + 5, y + 3.5);
       }
-      if (idx >= 0 && idx < vis.length) {
-        ctx.fillStyle = "#2962ff";
+      if (absIdx >= 0 && absIdx < total) {
+        ctx.fillStyle = isLight ? "#131722" : "#2962ff";
         ctx.fillRect(x - 42, H - padB, 84, 20);
         ctx.fillStyle = "#fff";
         ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
         ctx.textAlign = "center";
-        ctx.fillText(vis[idx].time, x, H - padB + 13);
+        ctx.fillText(dispCandles[absIdx].time, x, H - padB + 13);
       }
       ctx.restore();
     }
@@ -801,47 +899,54 @@ function drawOscBounds(ctx, pTop, subH, x1, x2, minV, maxV, levels, borderCol, t
   ctx.restore();
 }
 
-function drawLineArr(ctx, arr, start, len, xAt, yMap, color, width = 1.4, dash = null) {
+function drawLineAbs(ctx, arr, visStart, visEnd, xAtAbs, yMap, color, width = 1.4, dash = null) {
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   if (dash) ctx.setLineDash(dash);
   ctx.beginPath();
   let started = false;
-  for (let i = 0; i < len; i += 1) {
-    const v = arr[start + i];
+  for (let i = visStart; i < visEnd; i += 1) {
+    const v = arr[i];
     if (v === null || v === undefined) continue;
-    const x = xAt(i);
+    const x = xAtAbs(i);
     const y = yMap(v);
-    if (!started) {
-      ctx.moveTo(x, y);
-      started = true;
-    } else ctx.lineTo(x, y);
+    if (!started) { ctx.moveTo(x, y); started = true; }
+    else ctx.lineTo(x, y);
   }
   ctx.stroke();
   ctx.restore();
 }
 
-function renderDrawings(ctx, start, xAt, yPrice, padL, plotW, padT, priceH, dec) {
+function renderDrawings(ctx, xAtAbs, yPrice, padL, plotW, padT, priceH, dec, rawEnd) {
   const list = ct.drawings[ct.symbol] || [];
-  const allItems = ct.pendingPt ? [...list, { ...ct.pendingPt, _preview: true }] : list;
+  const allItems = [];
+  allItems.push(...list);
+  if (ct.pendingPt) allItems.push({ ...ct.pendingPt });
+  if (ct.brushDraft) allItems.push(ct.brushDraft);
+
   for (const d of allItems) {
-    if (d.type === "hline") {
+    if (d.type === "brush" && d.pts?.length) {
+      ctx.strokeStyle = "#2962ff";
+      ctx.lineWidth = 2;
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      d.pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(xAtAbs(pt.i), yPrice(pt.p)) : ctx.lineTo(xAtAbs(pt.i), yPrice(pt.p))));
+      ctx.stroke();
+    } else if (d.type === "hline") {
       const y = yPrice(d.p1);
-      ctx.strokeStyle = "#f59e0b";
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([5, 3]);
+      ctx.strokeStyle = "#2962ff";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(padL + plotW, y);
       ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = "#f59e0b";
+      ctx.fillStyle = "#2962ff";
       ctx.font = 'bold 10px "JetBrains Mono", monospace';
       ctx.fillText(fmtNum(d.p1, dec), padL + 8, y - 4);
     } else if (d.type === "vline") {
-      const x = xAt(d.i1 - start);
-      ctx.strokeStyle = "#38bdf8";
+      const x = xAtAbs(d.i1);
+      ctx.strokeStyle = "#2962ff";
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(x, padT);
@@ -849,27 +954,36 @@ function renderDrawings(ctx, start, xAt, yPrice, padL, plotW, padT, priceH, dec)
       ctx.stroke();
       ctx.setLineDash([]);
     } else if (d.type === "text") {
-      const x = xAt(d.i1 - start);
-      const y = yPrice(d.p1);
-      ctx.fillStyle = "#fbbf24";
+      ctx.fillStyle = "#2962ff";
       ctx.font = 'bold 12px "Inter", sans-serif';
-      ctx.fillText(d.text || "Note", x, y);
+      ctx.fillText(d.text || "Note", xAtAbs(d.i1), yPrice(d.p1));
     } else if (d.i2 !== undefined) {
-      const x1 = xAt(d.i1 - start);
-      const x2 = xAt(d.i2 - start);
+      const x1 = xAtAbs(d.i1);
+      const x2 = xAtAbs(d.i2);
       const y1 = yPrice(d.p1);
       const y2 = yPrice(d.p2);
       if (d.type === "trendline") {
-        ctx.strokeStyle = "#38bdf8";
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = "#2962ff";
+        ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
         ctx.stroke();
-      } else if (d.type === "box") {
-        ctx.fillStyle = "rgba(41, 98, 255, 0.16)";
+      } else if (d.type === "ray") {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const xEnd = xAtAbs(rawEnd + 20);
+        const yEnd = Math.abs(dx) > 1 ? y1 + (dy / dx) * (xEnd - x1) : y2;
         ctx.strokeStyle = "#2962ff";
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(xEnd, yEnd);
+        ctx.stroke();
+      } else if (d.type === "box") {
+        ctx.fillStyle = "rgba(41, 98, 255, 0.14)";
+        ctx.strokeStyle = "#2962ff";
+        ctx.lineWidth = 1.3;
         ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
         ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
       } else if (d.type === "longpos") {
@@ -879,11 +993,11 @@ function renderDrawings(ctx, start, xAt, yPrice, padL, plotW, padT, priceH, dec)
         const yTgt = Math.min(y1, y2);
         const slPts = Math.abs(d.p2 - d.p1) * 0.5;
         const ySl = yPrice(d.p1 - slPts);
-        ctx.fillStyle = "rgba(8, 153, 129, 0.25)";
+        ctx.fillStyle = "rgba(8, 153, 129, 0.22)";
         ctx.fillRect(lx, yTgt, wBox, Math.abs(yEntry - yTgt));
-        ctx.fillStyle = "rgba(242, 54, 69, 0.25)";
+        ctx.fillStyle = "rgba(242, 54, 69, 0.22)";
         ctx.fillRect(lx, yEntry, wBox, Math.abs(ySl - yEntry));
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = "#089981";
         ctx.font = 'bold 10.5px "JetBrains Mono", monospace';
         ctx.fillText(`Target ${fmtNum(Math.max(d.p1, d.p2), dec)} | R:R 2.0`, lx + 6, yTgt + 14);
       } else if (d.type === "fib") {
@@ -895,7 +1009,7 @@ function renderDrawings(ctx, start, xAt, yPrice, padL, plotW, padT, priceH, dec)
         for (const r of fibs) {
           const p = d.p1 + (d.p2 - d.p1) * r;
           const yf = yPrice(p);
-          ctx.strokeStyle = r === 0.618 || r === 0.5 ? "#f59e0b" : "#94a3b8";
+          ctx.strokeStyle = r === 0.618 || r === 0.5 ? "#f59e0b" : "#787b86";
           ctx.beginPath();
           ctx.moveTo(lx1, yf);
           ctx.lineTo(lx2, yf);
@@ -904,14 +1018,14 @@ function renderDrawings(ctx, start, xAt, yPrice, padL, plotW, padT, priceH, dec)
           ctx.fillText(`${(r * 100).toFixed(1)}% (${fmtNum(p, dec)})`, lx1 + 4, yf - 2);
         }
       } else if (d.type === "measure") {
-        ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
-        ctx.strokeStyle = "#10b981";
+        ctx.fillStyle = "rgba(41, 98, 255, 0.12)";
+        ctx.strokeStyle = "#2962ff";
         ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
         ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
         const dp = d.p2 - d.p1;
         const pct = d.p1 ? (dp / d.p1) * 100 : 0;
         const bars = Math.abs(d.i2 - d.i1);
-        ctx.fillStyle = "#10b981";
+        ctx.fillStyle = "#2962ff";
         ctx.font = 'bold 10.5px "JetBrains Mono", monospace';
         ctx.fillText(`${dp >= 0 ? "+" : ""}${fmtNum(dp, dec)} (${pct.toFixed(2)}%) · ${bars}b`, Math.min(x1, x2) + 6, Math.min(y1, y2) - 6);
       }
@@ -922,9 +1036,13 @@ function renderDrawings(ctx, start, xAt, yPrice, padL, plotW, padT, priceH, dec)
 /* ================= INTERACTIONS ================= */
 function setupCanvasEvents() {
   const canvas = document.getElementById("ctCanvas");
-  let dragging = false;
+  let panDrag = false;
+  let yAxisDrag = false;
+  let brushDrag = false;
   let dragStartX = 0;
+  let dragStartY = 0;
   let dragStartOff = 0;
+  let startSpan = null;
 
   const snapPt = (ev) => {
     const g = ct._geo;
@@ -932,27 +1050,59 @@ function setupCanvasEvents() {
     const r = canvas.getBoundingClientRect();
     const mx = ev.clientX - r.left;
     const my = ev.clientY - r.top;
-    const idx = Math.max(0, Math.min(g.vis.length - 1, Math.floor((mx - g.padL) / g.stepX)));
+    const relBar = (mx - g.padL) / g.stepX - 0.5;
+    const absIdx = Math.round(g.rawStart + relBar);
     let p = g.yToPrice(my);
-    if (ct.magnet && g.vis[idx]) {
-      const c = g.vis[idx];
+    if (ct.magnet && absIdx >= 0 && absIdx < g.sourceSeries.length) {
+      const c = g.sourceSeries[absIdx];
       const candidates = [c.open, c.high, c.low, c.close];
       p = candidates.reduce((best, v) => (Math.abs(v - p) < Math.abs(best - p) ? v : best), candidates[0]);
     }
-    return { absIdx: g.start + idx, idx, p, x: mx, y: my };
+    return { absIdx, p, x: mx, y: my };
   };
 
   canvas.addEventListener("mousedown", (ev) => {
-    if (ct.tool === "crosshair") {
-      dragging = true;
+    const g = ct._geo;
+    if (!g) return;
+    const r = canvas.getBoundingClientRect();
+    const mx = ev.clientX - r.left;
+
+    // Clicking & dragging on Right Price Axis stretches/compresses Y scale
+    if (mx >= g.W - g.padR) {
+      yAxisDrag = true;
+      dragStartY = ev.clientY;
+      startSpan = [g.loP, g.hiP];
+      ct.autoScale = false;
+      document.getElementById("ctAutoBtn")?.classList.remove("active");
+      return;
+    }
+
+    if (ct.replayCutIdx === -1) {
+      const pt = snapPt(ev);
+      if (pt) {
+        ct.replayCutIdx = Math.max(10, Math.min(ct.candles.length - 2, pt.absIdx));
+        drawChart();
+      }
+      return;
+    }
+
+    if (ct.tool === "crosshair" || ct.locked) {
+      panDrag = true;
       dragStartX = ev.clientX;
       dragStartOff = ct.viewOffset;
       return;
     }
+
     const pt = snapPt(ev);
     if (!pt) return;
     if (!ct.drawings[ct.symbol]) ct.drawings[ct.symbol] = [];
+    ct.redoStack = [];
 
+    if (ct.tool === "brush") {
+      brushDrag = true;
+      ct.brushDraft = { type: "brush", pts: [{ i: pt.absIdx, p: pt.p }] };
+      return;
+    }
     if (ct.tool === "hline") {
       ct.drawings[ct.symbol].push({ type: "hline", p1: pt.p });
       saveDrawings();
@@ -989,10 +1139,24 @@ function setupCanvasEvents() {
   canvas.addEventListener("mousemove", (ev) => {
     const pt = snapPt(ev);
     if (!pt) return;
-    if (dragging) {
+    if (yAxisDrag && startSpan) {
+      const dy = ev.clientY - dragStartY;
+      const factor = Math.exp(dy * 0.005);
+      const mid = (startSpan[0] + startSpan[1]) / 2;
+      const half = Math.max(0.0001, ((startSpan[1] - startSpan[0]) / 2) * factor);
+      ct.yManualSpan = [Math.max(0.0001, mid - half), mid + half];
+      drawChart();
+      return;
+    }
+    if (panDrag) {
       const dx = ev.clientX - dragStartX;
       const barDelta = Math.round(dx / Math.max(2, ct._geo.stepX));
-      ct.viewOffset = Math.max(0, dragStartOff + barDelta);
+      ct.viewOffset = dragStartOff + barDelta;
+      drawChart();
+      return;
+    }
+    if (brushDrag && ct.brushDraft) {
+      ct.brushDraft.pts.push({ i: pt.absIdx, p: pt.p });
       drawChart();
       return;
     }
@@ -1000,12 +1164,21 @@ function setupCanvasEvents() {
       ct.pendingPt.i2 = pt.absIdx;
       ct.pendingPt.p2 = pt.p;
     }
-    ct.hover = { x: pt.x, y: pt.y, idx: pt.idx };
+    ct.hover = { x: pt.x, y: pt.y, absIdx: pt.absIdx };
     drawChart();
   });
 
   window.addEventListener("mouseup", () => {
-    dragging = false;
+    panDrag = false;
+    yAxisDrag = false;
+    if (brushDrag && ct.brushDraft) {
+      if (!ct.drawings[ct.symbol]) ct.drawings[ct.symbol] = [];
+      ct.drawings[ct.symbol].push(ct.brushDraft);
+      ct.brushDraft = null;
+      brushDrag = false;
+      saveDrawings();
+      drawChart();
+    }
   });
 
   canvas.addEventListener("mouseleave", () => {
@@ -1017,8 +1190,8 @@ function setupCanvasEvents() {
     "wheel",
     (ev) => {
       ev.preventDefault();
-      const factor = ev.deltaY > 0 ? 1.15 : 0.87;
-      ct.barsLimit = Math.max(18, Math.min(240, Math.round(ct.barsLimit * factor)));
+      const factor = ev.deltaY > 0 ? 1.14 : 0.88;
+      ct.barsLimit = Math.max(18, Math.min(320, Math.round(ct.barsLimit * factor)));
       drawChart();
     },
     { passive: false }
@@ -1026,9 +1199,47 @@ function setupCanvasEvents() {
 
   canvas.addEventListener("dblclick", () => {
     ct.barsLimit = 240;
-    ct.viewOffset = 0;
+    ct.viewOffset = -14;
+    ct.autoScale = true;
+    ct.yManualSpan = null;
+    document.getElementById("ctAutoBtn")?.classList.add("active");
     drawChart();
   });
+}
+
+function setupWatchlistBreadthControls() {
+  setWatchlistBreadth(ct.wlWidth);
+
+  document.getElementById("ctWlDecBtn")?.addEventListener("click", () => {
+    setWatchlistBreadth(ct.wlWidth - 40);
+  });
+  document.getElementById("ctWlIncBtn")?.addEventListener("click", () => {
+    setWatchlistBreadth(ct.wlWidth + 40);
+  });
+
+  const resizer = document.getElementById("ctWlResizer");
+  if (resizer) {
+    let dragging = false;
+    let startX = 0;
+    let startW = ct.wlWidth;
+    resizer.addEventListener("mousedown", (e) => {
+      dragging = true;
+      startX = e.clientX;
+      startW = ct.wlWidth;
+      resizer.classList.add("dragging");
+      e.preventDefault();
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      const dx = startX - e.clientX; // Dragging left widens right Watchlist
+      setWatchlistBreadth(startW + dx);
+    });
+    window.addEventListener("mouseup", () => {
+      if (!dragging) return;
+      dragging = false;
+      resizer.classList.remove("dragging");
+    });
+  }
 }
 
 function renderSymbolSearch(q) {
@@ -1055,6 +1266,10 @@ function switchSymbol(sym, lbl) {
   ct.symbol = sym;
   ct.label = lbl || sym;
   ct.pendingPt = null;
+  ct.replayCutIdx = null;
+  if (ct.replayTimer) { clearInterval(ct.replayTimer); ct.replayTimer = null; }
+  document.getElementById("ctReplayBar")?.classList.add("hidden");
+  document.getElementById("ctReplayBtn")?.classList.remove("active");
   const nextUrl = new URL(window.location.href);
   nextUrl.searchParams.set("symbol", ct.symbol);
   nextUrl.searchParams.set("label", ct.label);
@@ -1064,9 +1279,10 @@ function switchSymbol(sym, lbl) {
 }
 
 function init() {
-  const savedTheme = localStorage.getItem("ql_chart_theme") || "dark";
+  const savedTheme = localStorage.getItem("ql_chart_theme") || "light";
   document.documentElement.dataset.theme = savedTheme;
   updateIndBadge();
+  setupWatchlistBreadthControls();
 
   document.querySelectorAll("#ctTfBar .ct-tf").forEach((b) => {
     b.classList.toggle("active", b.dataset.tf === ct.interval);
@@ -1089,7 +1305,7 @@ function init() {
     const b = e.target.closest(".ct-range-btn");
     if (!b) return;
     ct.barsLimit = Number(b.dataset.bars || 240);
-    ct.viewOffset = 0;
+    ct.viewOffset = -14;
     document.querySelectorAll("#ctRangeBar .ct-range-btn").forEach((x) => x.classList.toggle("active", x === b));
     drawChart();
   });
@@ -1100,9 +1316,19 @@ function init() {
     drawChart();
   });
 
+  document.getElementById("ctAutoBtn").addEventListener("click", (e) => {
+    ct.autoScale = true;
+    ct.yManualSpan = null;
+    e.currentTarget.classList.add("active");
+    drawChart();
+  });
+
   document.getElementById("ctResetBtn").addEventListener("click", () => {
     ct.barsLimit = 240;
-    ct.viewOffset = 0;
+    ct.viewOffset = -14;
+    ct.autoScale = true;
+    ct.yManualSpan = null;
+    document.getElementById("ctAutoBtn")?.classList.add("active");
     drawChart();
   });
 
@@ -1114,11 +1340,8 @@ function init() {
   });
 
   document.getElementById("ctFullBtn").addEventListener("click", () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
-    }
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.().catch(() => {});
   });
 
   document.getElementById("ctSnapBtn").addEventListener("click", () => {
@@ -1129,7 +1352,89 @@ function init() {
     a.click();
   });
 
-  // Watchlist sidebar toggle & clicks
+  // Alert & Replay controls
+  document.getElementById("ctAlertBtn").addEventListener("click", () => {
+    const cur = ct.last > 0 ? ct.last.toFixed(2) : "";
+    const raw = prompt(`Set Price Alert for ${ct.label}:`, cur);
+    const val = Number(raw);
+    if (!Number.isFinite(val) || val <= 0) return;
+    if (!ct.alerts[ct.symbol]) ct.alerts[ct.symbol] = [];
+    ct.alerts[ct.symbol].push(val);
+    saveAlerts();
+    drawChart();
+  });
+
+  const repBar = document.getElementById("ctReplayBar");
+  document.getElementById("ctReplayBtn").addEventListener("click", (e) => {
+    const on = repBar.classList.toggle("hidden");
+    e.currentTarget.classList.toggle("active", !on);
+    if (!on) {
+      ct.replayCutIdx = Math.max(20, ct.candles.length - 35);
+    } else {
+      ct.replayCutIdx = null;
+      if (ct.replayTimer) { clearInterval(ct.replayTimer); ct.replayTimer = null; }
+    }
+    drawChart();
+  });
+  document.getElementById("ctRepPickBtn").addEventListener("click", () => {
+    ct.replayCutIdx = -1; // Next click on canvas picks cut point
+  });
+  document.getElementById("ctRepStepBtn").addEventListener("click", () => {
+    if (ct.replayCutIdx !== null && ct.replayCutIdx < ct.candles.length - 1) {
+      ct.replayCutIdx += 1;
+      drawChart();
+    }
+  });
+  document.getElementById("ctRepPlayBtn").addEventListener("click", (e) => {
+    if (ct.replayTimer) {
+      clearInterval(ct.replayTimer);
+      ct.replayTimer = null;
+      e.currentTarget.textContent = "▶ Play";
+    } else {
+      e.currentTarget.textContent = "⏸ Pause";
+      ct.replayTimer = setInterval(() => {
+        if (ct.replayCutIdx === null || ct.replayCutIdx >= ct.candles.length - 1) {
+          clearInterval(ct.replayTimer);
+          ct.replayTimer = null;
+          e.currentTarget.textContent = "▶ Play";
+          return;
+        }
+        ct.replayCutIdx += 1;
+        drawChart();
+      }, 450);
+    }
+  });
+  document.getElementById("ctRepExitBtn").addEventListener("click", () => {
+    ct.replayCutIdx = null;
+    if (ct.replayTimer) { clearInterval(ct.replayTimer); ct.replayTimer = null; }
+    repBar.classList.add("hidden");
+    document.getElementById("ctReplayBtn").classList.remove("active");
+    drawChart();
+  });
+
+  // Undo / Redo helpers
+  const doUndo = () => {
+    const list = ct.drawings[ct.symbol] || [];
+    if (list.length) {
+      ct.redoStack.push(list.pop());
+      saveDrawings();
+      drawChart();
+    }
+  };
+  const doRedo = () => {
+    if (ct.redoStack.length) {
+      if (!ct.drawings[ct.symbol]) ct.drawings[ct.symbol] = [];
+      ct.drawings[ct.symbol].push(ct.redoStack.pop());
+      saveDrawings();
+      drawChart();
+    }
+  };
+
+  document.getElementById("ctUndoTopBtn").addEventListener("click", doUndo);
+  document.getElementById("ctRedoTopBtn").addEventListener("click", doRedo);
+  document.getElementById("ctUndoBtn").addEventListener("click", doUndo);
+
+  // Watchlist sidebar toggle, add & row clicks
   const syncWlVis = () => {
     document.getElementById("ctWorkspace").classList.toggle("wl-hidden", !ct.wlVisible);
     document.getElementById("ctWlToggleBtn").classList.toggle("active", ct.wlVisible);
@@ -1145,6 +1450,31 @@ function init() {
   document.getElementById("ctWlHideBtn").addEventListener("click", () => {
     ct.wlVisible = false;
     syncWlVis();
+  });
+
+  document.getElementById("ctWlAddToggle").addEventListener("click", () => {
+    const box = document.getElementById("ctWlAddBox");
+    box.classList.toggle("hidden");
+    if (!box.classList.contains("hidden")) document.getElementById("ctWlAddInput").focus();
+  });
+  const submitQuickAdd = async () => {
+    const inp = document.getElementById("ctWlAddInput");
+    const sym = inp.value.trim();
+    if (!sym) return;
+    const res = await fetch(`/api/watchlists/${ct.slot}/items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol: sym }),
+    });
+    if (res.ok) {
+      inp.value = "";
+      document.getElementById("ctWlAddBox").classList.add("hidden");
+      renderWatchlistSidebar(await res.json());
+    }
+  };
+  document.getElementById("ctWlAddGoBtn").addEventListener("click", submitQuickAdd);
+  document.getElementById("ctWlAddInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") submitQuickAdd();
   });
 
   document.getElementById("ctWlSlots").addEventListener("click", (e) => {
@@ -1174,18 +1504,22 @@ function init() {
     ct.magnet = !ct.magnet;
     e.currentTarget.classList.toggle("active", ct.magnet);
   });
-
-  document.getElementById("ctUndoBtn").addEventListener("click", () => {
-    const list = ct.drawings[ct.symbol] || [];
-    list.pop();
-    saveDrawings();
+  document.getElementById("ctLockBtn").addEventListener("click", (e) => {
+    ct.locked = !ct.locked;
+    e.currentTarget.classList.toggle("active", ct.locked);
+  });
+  document.getElementById("ctEyeBtn").addEventListener("click", (e) => {
+    ct.hideDrawings = !ct.hideDrawings;
+    e.currentTarget.classList.toggle("active", ct.hideDrawings);
     drawChart();
   });
 
   document.getElementById("ctClearBtn").addEventListener("click", () => {
     ct.drawings[ct.symbol] = [];
+    ct.alerts[ct.symbol] = [];
     ct.pendingPt = null;
     saveDrawings();
+    saveAlerts();
     drawChart();
   });
 
@@ -1238,6 +1572,12 @@ function init() {
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       document.getElementById("symSearchBtn").click();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      doUndo();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      doRedo();
     }
   });
 
@@ -1247,6 +1587,7 @@ function init() {
   const tickClock = () => {
     document.getElementById("ctClock").textContent =
       new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST";
+    drawChart();
   };
   tickClock();
   setInterval(tickClock, 1000);
