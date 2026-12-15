@@ -2213,6 +2213,18 @@ html[data-theme="dark"] .wl-pct-pill.neg { background: rgba(248, 113, 113, 0.16)
   display: inline-flex;
   gap: 3px;
 }
+.ifly-shift-arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ifly-shift-arrows .shift-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 12px;
+}
 .shift-btn {
   width: 18px;
   height: 18px;

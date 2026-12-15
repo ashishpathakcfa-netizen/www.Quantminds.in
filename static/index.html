@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216o" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216p" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -477,11 +477,9 @@
                   <span class="ctrl-val" id="val-ifly_max_w">500</span>
                   <button class="step-btn" data-action="step" data-key="ifly_max_w" data-dir="1">+</button>
                 </div>
-                <div class="ifly-shift-wrap">
-                  <span class="ctrl-lbl">Shift:</span>
-                  <button class="shift-btn" data-target="ifly_offset" data-dir="2" title="Shift Strikes Down">↓</button>
-                  <select class="strike-select" data-target="ifly_offset" title="Center Iron Fly Strike"></select>
+                <div class="strike-shift-btns ifly-shift-arrows">
                   <button class="shift-btn" data-target="ifly_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                  <button class="shift-btn" data-target="ifly_offset" data-dir="2" title="Shift Strikes Down">↓</button>
                 </div>
                 <div class="ratio-pills" id="iflyModePills">
                   <button class="ratio-pill active" data-mode="risk" title="Net - Width (Risk)">Risk</button>
@@ -1384,6 +1382,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216o"></script>
+  <script src="/static/app.js?v=20261216p"></script>
 </body>
 </html>
