@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216i" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216j" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -42,10 +42,14 @@
         <button id="tabCurrentWeek" class="rail-tab active" data-week="0" type="button">⚡ Current Week</button>
         <button id="tabNextWeek" class="rail-tab" data-week="1" type="button">⚡ Next Week</button>
       </div>
-      <div class="rail-oc-wrap">
+      <div class="rail-oc-wrap rail-oc-split">
         <button id="railOptionChainBtn" class="rail-oc-btn" data-view="optionchain" type="button">
           <span>📊 Option Chain</span>
           <span class="oc-active-tag" id="ocActiveTag">81</span>
+        </button>
+        <button id="railToolsBtn" class="rail-oc-btn" data-view="tools" type="button">
+          <span>🧰 Tools</span>
+          <span class="oc-active-tag">3</span>
         </button>
       </div>
 
@@ -942,6 +946,197 @@
           </table>
         </div>
       </section>
+
+      <!-- VIEW 8: ANALYTICS TOOLS (OPTION CHAIN GREEKS, GEX, VOL SURFACE) -->
+      <section id="view-tools" class="view-panel tools-shell">
+        <!-- Institutional Dark Header Strip -->
+        <div class="tools-header">
+          <div class="tools-spot-block">
+            <div class="tools-spot-row">
+              <select id="toolsSymbolSelect" class="tools-sym-sel" title="Select Index or F&amp;O Stock"></select>
+              <span id="toolsSpotVal" class="tools-spot-num mono">--</span>
+              <span id="toolsSpotChg" class="tools-chg-txt mono">--</span>
+              <select id="toolsExpirySelect" class="tools-exp-sel" title="Expiry"></select>
+            </div>
+            <div class="tools-ohlc-row mono">
+              <span>Open <strong id="toolsOhlcO">--</strong></span>
+              <span>High <strong id="toolsOhlcH">--</strong></span>
+              <span>Low <strong id="toolsOhlcL">--</strong></span>
+              <span>Close <strong id="toolsOhlcC">--</strong></span>
+            </div>
+          </div>
+          <div class="tools-right-metrics">
+            <div class="tools-metric-pair">
+              <span class="tools-m-lbl">Straddle</span>
+              <strong id="toolsStraddleVal" class="tools-m-val mono">--</strong>
+            </div>
+            <div class="tools-metric-pair">
+              <span class="tools-m-lbl">Synthetic</span>
+              <strong id="toolsSynthVal" class="tools-m-val mono">--</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-Navigation Tabs: Charts | Option Chain | GEX | Vol Surface -->
+        <div class="tools-subnav">
+          <div class="tools-tabs" id="toolsTabsBar">
+            <button class="tools-tab" data-subtool="charts" type="button">Charts</button>
+            <button class="tools-tab active" data-subtool="oc" type="button">Option Chain</button>
+            <button class="tools-tab" data-subtool="gex" type="button">GEX</button>
+            <button class="tools-tab" data-subtool="volsurface" type="button">Vol Surface</button>
+          </div>
+          <div class="tools-clock-wrap mono">
+            <span class="tools-live-dot"></span>
+            <span id="toolsClockIst">--:--:-- IST</span>
+          </div>
+        </div>
+
+        <!-- SUB-TOOL 1: OPTION CHAIN (Prices | Greeks I | Greeks II) -->
+        <div id="toolPane-oc" class="tools-pane active">
+          <div class="tools-oc-card">
+            <div class="tools-oc-topbar">
+              <span class="tools-side-legend left"><span class="dot-red"></span> CALLS <span class="muted">bar = OI · ITM shaded</span></span>
+              <div class="tools-seg-pills" id="toolsOcModePills">
+                <button class="tools-seg-btn" data-mode="prices" type="button">Prices</button>
+                <button class="tools-seg-btn active" data-mode="greeks1" type="button">Greeks I</button>
+                <button class="tools-seg-btn" data-mode="greeks2" type="button">Greeks II</button>
+              </div>
+              <span class="tools-side-legend right"><span class="muted">per 1 pt / 1 day / 1 vol</span> PUTS <span class="dot-grn"></span></span>
+            </div>
+            <div class="tools-oc-scroll">
+              <table class="tools-oc-table">
+                <thead id="toolsOcHead"></thead>
+                <tbody id="toolsOcBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB-TOOL 2: GEX (NET GEX, GAMMA FLIP, CALL WALL, PUT WALL + CHARTS) -->
+        <div id="toolPane-gex" class="tools-pane">
+          <div class="tools-gex-kpis">
+            <div class="tools-kpi-card">
+              <div class="tools-kpi-lbl">NET GEX</div>
+              <div id="gexNetVal" class="tools-kpi-val pos mono">--</div>
+              <div class="tools-kpi-sub">₹ Cr / 1% move</div>
+            </div>
+            <div class="tools-kpi-card">
+              <div class="tools-kpi-lbl">GAMMA FLIP</div>
+              <div id="gexFlipVal" class="tools-kpi-val amber mono">--</div>
+              <div id="gexFlipSub" class="tools-kpi-sub">spot -- pts</div>
+            </div>
+            <div class="tools-kpi-card">
+              <div class="tools-kpi-lbl">CALL WALL</div>
+              <div id="gexCallWallVal" class="tools-kpi-val mono">--</div>
+              <div id="gexCallWallSub" class="tools-kpi-sub">-- Cr</div>
+            </div>
+            <div class="tools-kpi-card">
+              <div class="tools-kpi-lbl">PUT WALL</div>
+              <div id="gexPutWallVal" class="tools-kpi-val mono">--</div>
+              <div id="gexPutWallSub" class="tools-kpi-sub">-- Cr</div>
+            </div>
+          </div>
+
+          <div class="tools-gex-grid">
+            <div class="tools-card gex-bars-card">
+              <div class="tools-card-head">
+                <div><strong>NET GAMMA</strong> <span class="muted">BY STRIKE</span></div>
+                <span class="muted mono" style="font-size:10.5px;">puts left · calls right · ₹ Cr</span>
+              </div>
+              <div id="gexBarsBody" class="gex-bars-scroll"></div>
+            </div>
+
+            <div class="tools-card gex-profile-card">
+              <div class="tools-card-head">
+                <div><strong>GAMMA PROFILE</strong> <span class="muted">CUMULATIVE GEX</span></div>
+                <span class="muted mono" style="font-size:10.5px;">₹ Cr / 1% move</span>
+              </div>
+              <div class="gex-canvas-wrap" id="gexCanvasWrap">
+                <canvas id="gexProfileCanvas"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB-TOOL 3: VOL SURFACE (3D INTRADAY VOL SURFACE + SESSION SNAPSHOTS) -->
+        <div id="toolPane-volsurface" class="tools-pane">
+          <div class="tools-vs-grid">
+            <div class="tools-card vs-main-card">
+              <div class="tools-vs-toolbar">
+                <div class="tools-vs-left">
+                  <strong>INTRADAY VOL SURFACE</strong>
+                  <span class="muted">STRIKE × TIME · 5 MIN</span>
+                </div>
+                <div class="tools-vs-legend">
+                  <span class="muted" style="font-size:10px;">LOW</span>
+                  <span class="vs-colorbar"></span>
+                  <span class="muted" style="font-size:10px;">HIGH</span>
+                  <button id="vsResetBtn" class="tools-mini-btn" type="button">RESET</button>
+                </div>
+              </div>
+              <div class="tools-vs-controls">
+                <span class="tools-vs-chip" id="vsExpLbl">First expiry: —</span>
+                <label class="tools-vs-field">
+                  <span>Session</span>
+                  <input id="vsDateInput" type="date" class="tools-date-inp" />
+                </label>
+                <div class="tools-vs-field">
+                  <span>Centre</span>
+                  <button id="vsCentrePrev" class="tools-mini-btn" type="button">&lt;</button>
+                  <select id="vsCentreSelect" class="tools-mini-sel"></select>
+                  <button id="vsCentreNext" class="tools-mini-btn" type="button">&gt;</button>
+                </div>
+                <button id="vsRefreshBtn" class="tools-mini-btn" type="button">REFRESH</button>
+                <span class="muted" style="font-size:10.5px;">Smoothed IV · 5-minute opens · 09:15–15:45 IST</span>
+              </div>
+              <div class="vs-canvas-wrap" id="vsCanvasWrap">
+                <canvas id="vs3dCanvas"></canvas>
+                <div id="vsEmptyMsg" class="vs-empty-msg hidden">NO INTRADAY SPOT CANDLES FOR THIS SESSION. CHOOSE ANOTHER DATE.</div>
+                <div id="vsHoverTag" class="vs-hover-tag hidden mono"></div>
+              </div>
+            </div>
+
+            <div class="tools-vs-right">
+              <div class="tools-vs-kpis">
+                <div class="tools-kpi-card">
+                  <div class="tools-kpi-lbl">IV AT OPENING ATM</div>
+                  <div id="vsOpenIvVal" class="tools-kpi-val mono">—</div>
+                  <div class="tools-kpi-sub">latest 5-min sample · vol points</div>
+                </div>
+                <div class="tools-kpi-card">
+                  <div class="tools-kpi-lbl">SESSION CHANGE</div>
+                  <div id="vsSessChgVal" class="tools-kpi-val mono">—</div>
+                  <div class="tools-kpi-sub">same strike · latest minus first</div>
+                </div>
+              </div>
+
+              <div class="tools-card vs-snap-card">
+                <div class="tools-card-head">
+                  <div><strong>SESSION SNAPSHOTS</strong> <span id="vsSnapExp" class="muted">--</span></div>
+                  <span class="muted mono" style="font-size:10.5px;">5 min · IST</span>
+                </div>
+                <div class="vs-snap-scroll">
+                  <table class="vs-snap-table">
+                    <thead>
+                      <tr>
+                        <th>TIME</th>
+                        <th>SPOT</th>
+                        <th>ATM IV</th>
+                        <th>SKEW</th>
+                      </tr>
+                    </thead>
+                    <tbody id="vsSnapBody"></tbody>
+                  </table>
+                  <div id="vsSnapEmpty" class="vs-snap-empty hidden">NO INTRADAY SAMPLES</div>
+                </div>
+                <div class="vs-snap-foot">
+                  First expiry across the session. Each slice uses matching 5-minute option and spot opens, with time to expiry measured at that timestamp. The window covers nine strikes around the centre strike — the first sampled ATM unless you pick another — and cut B rests on it. Cut A (teal) is the smile at one time; cut B (white) is one strike through the session. Drag to rotate; hover to move cuts.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1097,6 +1292,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216i"></script>
+  <script src="/static/app.js?v=20261216j"></script>
 </body>
 </html>

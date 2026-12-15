@@ -21,6 +21,7 @@ from app.data_hub import DataHub
 from app.journal import TradingJournalStore
 from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
+from app.tools import compute_tools_payload
 from app.watchlist import POPULAR_STOCKS, WatchlistStore, infer_full_name
 
 STATIC_DIR = BASE_DIR / "static"
@@ -335,6 +336,32 @@ async def get_option_chain(
         "symbols_catalog": symbols_catalog,
         "timestamp": snap.timestamp,
     }
+
+
+@app.get("/api/tools/analytics")
+async def get_tools_analytics(
+    symbol: str = Query("NIFTY"),
+    expiry: str | None = Query(None),
+    center_strike: int | None = Query(None),
+    session_date: str | None = Query(None),
+) -> dict[str, Any]:
+    snap = await hub.get_full_option_chain(symbol, expiry)
+    fyers_client = hub.fyers._client if (config.data_source == "fyers" and hub.fyers.is_configured) else None
+    ohlcv = await fetch_ohlcv(symbol=symbol, interval="5m", fyers_client=fyers_client, live_spot=snap.spot or None)
+    payload = compute_tools_payload(
+        snap=snap,
+        spot_candles=ohlcv.get("candles") or [],
+        center_strike=center_strike,
+        session_date=session_date,
+    )
+    payload["symbols_catalog"] = [
+        {"value": k, "label": f"{k} ({INDICES[k].exchange})", "kind": "INDEX"}
+        for k in INDEX_ORDER
+    ] + [
+        {"value": st["label"], "label": f"{st['label']} (NSE EQ)", "kind": "STOCK"}
+        for st in POPULAR_STOCKS
+    ]
+    return payload
 
 
 @app.get("/api/optionchain/download")

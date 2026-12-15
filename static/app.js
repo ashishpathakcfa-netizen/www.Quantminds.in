@@ -80,6 +80,17 @@ const state = {
   tvHover: null,
   tvChartOpen: false,
   tvDrawings: {},
+  toolsSymbol: "NIFTY",
+  toolsExpiry: "",
+  toolsSubTab: "oc",
+  toolsOcMode: "greeks1",
+  toolsCenterStrike: null,
+  toolsDate: "",
+  toolsData: null,
+  vsYaw: -0.68,
+  vsPitch: 0.44,
+  vsHoverSlice: null,
+  vsHoverStrikeIdx: null,
 };
 
 const EXCHANGE_MAP = {
@@ -674,6 +685,8 @@ function switchMainView(view) {
   });
   const ocBtn = document.getElementById("railOptionChainBtn");
   if (ocBtn) ocBtn.classList.toggle("active", view === "optionchain");
+  const toolsBtn = document.getElementById("railToolsBtn");
+  if (toolsBtn) toolsBtn.classList.toggle("active", view === "tools");
   document.querySelectorAll(".rail-menu-item[data-view]").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === view);
   });
@@ -682,6 +695,7 @@ function switchMainView(view) {
   if (view === "sectors") loadSectors();
   if (view === "journal") loadJournal();
   if (view === "optionchain") loadFullOptionChain();
+  if (view === "tools") loadToolsAnalytics();
   if (view === "watchlist") {
     if (state.tvChartOpen) requestAnimationFrame(() => loadTvChart());
   }
@@ -1583,6 +1597,9 @@ function setupEventHandlers() {
   });
   document.getElementById("railOptionChainBtn").addEventListener("click", () => {
     switchMainView("optionchain");
+  });
+  document.getElementById("railToolsBtn").addEventListener("click", () => {
+    switchMainView("tools");
   });
   document.querySelectorAll(".rail-menu-item[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2726,7 +2743,700 @@ function setupTvCanvasInteraction() {
 
   window.addEventListener("resize", () => {
     if (state.activeView === "watchlist") drawTvChart();
+    if (state.activeView === "tools") {
+      if (state.toolsSubTab === "gex") drawGexProfileCanvas();
+      if (state.toolsSubTab === "volsurface") drawVolSurface3D();
+    }
   });
+}
+
+/* =====================================================================
+   TOOLS WORKSPACE: OPTION CHAIN (Prices/Greeks I/II), GEX, 3D VOL SURFACE
+   ===================================================================== */
+async function loadToolsAnalytics() {
+  const qs = new URLSearchParams({ symbol: state.toolsSymbol || "NIFTY" });
+  if (state.toolsExpiry) qs.set("expiry", state.toolsExpiry);
+  if (state.toolsCenterStrike) qs.set("center_strike", String(state.toolsCenterStrike));
+  if (state.toolsDate) qs.set("session_date", state.toolsDate);
+
+  const res = await fetch(`/api/tools/analytics?${qs.toString()}`);
+  if (!res.ok) return;
+  const data = await res.json();
+  state.toolsData = data;
+  state.toolsSymbol = data.symbol || state.toolsSymbol;
+  renderToolsHeader(data);
+  if (state.toolsSubTab === "oc") renderToolsOptionChain(data);
+  if (state.toolsSubTab === "gex") renderToolsGex(data);
+  if (state.toolsSubTab === "volsurface") renderVolSurfaceSection(data);
+}
+
+function switchToolsSubTab(tab) {
+  if (tab === "charts") {
+    const lbl = state.toolsSymbol;
+    window.open(`/chart?symbol=${encodeURIComponent(lbl)}&label=${encodeURIComponent(lbl)}`, "_blank", "noopener");
+    return;
+  }
+  state.toolsSubTab = tab;
+  document.querySelectorAll("#toolsTabsBar .tools-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.subtool === tab);
+  });
+  document.querySelectorAll(".tools-pane").forEach((p) => {
+    p.classList.toggle("active", p.id === `toolPane-${tab}`);
+  });
+  if (state.toolsData) {
+    if (tab === "oc") renderToolsOptionChain(state.toolsData);
+    if (tab === "gex") requestAnimationFrame(() => renderToolsGex(state.toolsData));
+    if (tab === "volsurface") requestAnimationFrame(() => renderVolSurfaceSection(state.toolsData));
+  } else {
+    loadToolsAnalytics();
+  }
+}
+
+function renderToolsHeader(data) {
+  const symSel = document.getElementById("toolsSymbolSelect");
+  if (symSel && data.symbols_catalog) {
+    const sig = data.symbols_catalog.map((s) => s.value).join(",");
+    if (symSel.dataset.sig !== sig) {
+      symSel.dataset.sig = sig;
+      symSel.innerHTML = data.symbols_catalog
+        .map((s) => `<option value="${s.value}">${s.value}</option>`)
+        .join("");
+    }
+    symSel.value = state.toolsSymbol;
+  }
+
+  const expSel = document.getElementById("toolsExpirySelect");
+  if (expSel && data.expiries) {
+    const esig = data.expiries.map((e) => e.token).join(",");
+    if (expSel.dataset.sig !== esig) {
+      expSel.dataset.sig = esig;
+      expSel.innerHTML = data.expiries.map((e) => `<option value="${e.token}">${e.label}</option>`).join("");
+    }
+    if (state.toolsExpiry && data.expiries.some((e) => e.token === state.toolsExpiry)) {
+      expSel.value = state.toolsExpiry;
+    } else if (data.expiries[0]) {
+      expSel.value = data.expiries[0].token;
+    }
+  }
+
+  const dec = (data.spot || 0) < 10 ? 4 : 2;
+  document.getElementById("toolsSpotVal").textContent = data.spot > 0 ? fmtNum(data.spot, dec) : "--";
+  const chgEl = document.getElementById("toolsSpotChg");
+  const isPos = Number(data.change || 0) >= 0;
+  const sign = isPos ? "+" : "";
+  chgEl.textContent = data.spot > 0 ? `${sign}${fmtNum(data.change, 2)} (${sign}${fmtNum(data.change_pct, 2)}%)` : "--";
+  chgEl.className = `tools-chg-txt mono ${isPos ? "pos" : "neg"}`;
+
+  const ohlc = data.ohlc || {};
+  document.getElementById("toolsOhlcO").textContent = ohlc.open > 0 ? fmtInt(ohlc.open) : "--";
+  document.getElementById("toolsOhlcH").textContent = ohlc.high > 0 ? fmtInt(ohlc.high) : "--";
+  document.getElementById("toolsOhlcL").textContent = ohlc.low > 0 ? fmtInt(ohlc.low) : "--";
+  document.getElementById("toolsOhlcC").textContent = ohlc.close > 0 ? fmtInt(ohlc.close) : "--";
+  document.getElementById("toolsStraddleVal").textContent = data.straddle > 0 ? fmtNum(data.straddle, 2) : "--";
+  document.getElementById("toolsSynthVal").textContent = data.synthetic > 0 ? fmtNum(data.synthetic, 2) : "--";
+
+  const clk = document.getElementById("toolsClockIst");
+  if (clk) clk.textContent = new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST";
+}
+
+function renderToolsOptionChain(data) {
+  const mode = state.toolsOcMode || "greeks1";
+  const headEl = document.getElementById("toolsOcHead");
+  const bodyEl = document.getElementById("toolsOcBody");
+  if (!headEl || !bodyEl) return;
+
+  if (mode === "prices") {
+    headEl.innerHTML = `<tr>
+      <th>OI</th><th>VOL</th><th>IV%</th><th>BID</th><th>ASK</th><th>LTP</th>
+      <th class="oc-str-th">STRIKE</th>
+      <th class="put-col">LTP</th><th class="put-col">BID</th><th class="put-col">ASK</th><th class="put-col">IV%</th><th class="put-col">VOL</th><th class="put-col">OI</th>
+    </tr>`;
+  } else if (mode === "greeks2") {
+    headEl.innerHTML = `<tr>
+      <th>IV%</th><th>VOLGA</th><th>CHARM</th><th>VANNA</th><th>GAMMA</th>
+      <th class="oc-str-th">STRIKE</th>
+      <th class="put-col">GAMMA</th><th class="put-col">VANNA</th><th class="put-col">CHARM</th><th class="put-col">VOLGA</th><th class="put-col">IV%</th>
+    </tr>`;
+  } else {
+    headEl.innerHTML = `<tr>
+      <th>RHO</th><th>VEGA</th><th>THETA</th><th>DELTA</th>
+      <th class="oc-str-th">STRIKE</th>
+      <th class="put-col">DELTA</th><th class="put-col">THETA</th><th class="put-col">VEGA</th><th class="put-col">RHO</th>
+    </tr>`;
+  }
+
+  const rows = data.chain_rows || [];
+  if (!rows.length) {
+    bodyEl.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:30px;color:#6b7280;">${data.error || "No Option Chain data available"}</td></tr>`;
+    return;
+  }
+
+  bodyEl.innerHTML = rows
+    .map((r) => {
+      const atmCls = r.is_atm ? "atm-row-dark" : "";
+      const cItm = r.call_itm ? "itm-bg" : "";
+      const pItm = r.put_itm ? "itm-bg" : "";
+      const cPct = Math.min(100, Math.max(0, r.call_oi_pct || 0));
+      const pPct = Math.min(100, Math.max(0, r.put_oi_pct || 0));
+      const cBar = `background-image:linear-gradient(to left, rgba(244,63,94,0.28) ${cPct}%, transparent ${cPct}%)`;
+      const pBar = `background-image:linear-gradient(to right, rgba(34,197,94,0.28) ${pPct}%, transparent ${pPct}%)`;
+      const strHtml = r.is_atm ? `<span class="atm-gold-pill">${r.strike}</span>` : `${r.strike}`;
+      const cg = r.call_greeks || {};
+      const pg = r.put_greeks || {};
+
+      if (mode === "prices") {
+        return `<tr class="${atmCls}">
+          <td class="call-td ${cItm}">${fmtInt(r.call_oi)}</td>
+          <td class="call-td ${cItm}">${fmtInt(r.call_volume)}</td>
+          <td class="call-td ${cItm}">${fmtNum(r.call_iv, 2)}</td>
+          <td class="call-td ${cItm}">${fmtNum(r.call_bid, 2)}</td>
+          <td class="call-td ${cItm}">${fmtNum(r.call_ask, 2)}</td>
+          <td class="call-td ${cItm}" style="${cBar}">${fmtNum(r.call_ltp, 2)}</td>
+          <td class="strike-td">${strHtml}</td>
+          <td class="put-td ${pItm}" style="${pBar}">${fmtNum(r.put_ltp, 2)}</td>
+          <td class="put-td ${pItm}">${fmtNum(r.put_bid, 2)}</td>
+          <td class="put-td ${pItm}">${fmtNum(r.put_ask, 2)}</td>
+          <td class="put-td ${pItm}">${fmtNum(r.put_iv, 2)}</td>
+          <td class="put-td ${pItm}">${fmtInt(r.put_volume)}</td>
+          <td class="put-td ${pItm}">${fmtInt(r.put_oi)}</td>
+        </tr>`;
+      }
+
+      if (mode === "greeks2") {
+        return `<tr class="${atmCls}">
+          <td class="call-td ${cItm}">${fmtNum(r.call_iv, 2)}</td>
+          <td class="call-td ${cItm}">${fmtNum(cg.volga, 3)}</td>
+          <td class="call-td ${cItm}">${fmtNum(cg.charm, 4)}</td>
+          <td class="call-td ${cItm}">${fmtNum(cg.vanna, 3)}</td>
+          <td class="call-td ${cItm}" style="${cBar}">${Number(cg.gamma || 0).toFixed(5)}</td>
+          <td class="strike-td">${strHtml}</td>
+          <td class="put-td ${pItm}" style="${pBar}">${Number(pg.gamma || 0).toFixed(5)}</td>
+          <td class="put-td ${pItm}">${fmtNum(pg.vanna, 3)}</td>
+          <td class="put-td ${pItm}">${fmtNum(pg.charm, 4)}</td>
+          <td class="put-td ${pItm}">${fmtNum(pg.volga, 3)}</td>
+          <td class="put-td ${pItm}">${fmtNum(r.put_iv, 2)}</td>
+        </tr>`;
+      }
+
+      // Greeks I: RHO | VEGA | THETA | DELTA | STRIKE | DELTA | THETA | VEGA | RHO (with full-side OI depth shading)
+      return `<tr class="${atmCls}">
+        <td class="call-td ${cItm}">${fmtNum(cg.rho, 2)}</td>
+        <td class="call-td ${cItm}">${fmtNum(cg.vega, 2)}</td>
+        <td class="call-td ${cItm}">${fmtNum(cg.theta, 2)}</td>
+        <td class="call-td ${cItm}" style="${cBar}">${Number(cg.delta || 0).toFixed(3)}</td>
+        <td class="strike-td">${strHtml}</td>
+        <td class="put-td ${pItm}" style="${pBar}">${Number(pg.delta || 0).toFixed(3)}</td>
+        <td class="put-td ${pItm}">${fmtNum(pg.theta, 2)}</td>
+        <td class="put-td ${pItm}">${fmtNum(pg.vega, 2)}</td>
+        <td class="put-td ${pItm}">${fmtNum(pg.rho, 2)}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+function fmtCompactCr(v) {
+  const n = Number(v || 0);
+  const abs = Math.abs(n);
+  const sign = n > 0 ? "+" : n < 0 ? "-" : "";
+  if (abs >= 1000) return `${sign}${(abs / 1000).toFixed(1)}k`;
+  return `${sign}${abs.toFixed(1)}`;
+}
+
+function renderToolsGex(data) {
+  const gex = data.gex || {};
+  const netV = Number(gex.net_gex || 0);
+  const netEl = document.getElementById("gexNetVal");
+  netEl.textContent = fmtCompactCr(netV);
+  netEl.className = `tools-kpi-val mono ${netV >= 0 ? "pos" : "neg"}`;
+
+  const flipEl = document.getElementById("gexFlipVal");
+  const flipSub = document.getElementById("gexFlipSub");
+  if (gex.gamma_flip) {
+    flipEl.textContent = String(Math.round(gex.gamma_flip));
+    const d = Number(gex.flip_dist || 0);
+    flipSub.textContent = `spot ${d >= 0 ? "+" : ""}${Math.round(d)} pts`;
+  } else {
+    flipEl.textContent = "—";
+    flipSub.textContent = "spot -- pts";
+  }
+
+  const cw = gex.call_wall || {};
+  const pw = gex.put_wall || {};
+  document.getElementById("gexCallWallVal").textContent = cw.strike || "—";
+  document.getElementById("gexCallWallSub").textContent = `${fmtNum(cw.value || 0, 1)} Cr`;
+  document.getElementById("gexPutWallVal").textContent = pw.strike || "—";
+  document.getElementById("gexPutWallSub").textContent = `${fmtNum(pw.value || 0, 1)} Cr`;
+
+  const barsBody = document.getElementById("gexBarsBody");
+  const rows = gex.by_strike || [];
+  const maxAbs = Math.max(1, Number(gex.max_abs_bar || 1));
+
+  barsBody.innerHTML = rows
+    .map((r) => {
+      const pct = Math.min(48, (Math.abs(r.net_gex) / maxAbs) * 48);
+      const barHtml =
+        r.net_gex >= 0
+          ? `<div class="gex-bar-pos" style="width:${pct.toFixed(1)}%"></div>`
+          : `<div class="gex-bar-neg" style="width:${pct.toFixed(1)}%"></div>`;
+      const wallTag = r.is_call_wall
+        ? `<span class="gex-wall-tag cw">CALL WALL</span>`
+        : r.is_put_wall
+        ? `<span class="gex-wall-tag pw">PUT WALL</span>`
+        : "";
+      const valCls = r.net_gex >= 0 ? "pos" : "neg";
+      const valTxt = `${r.net_gex >= 0 ? "+" : ""}${fmtNum(r.net_gex, 1)}`;
+      return `
+        <div class="gex-row">
+          <span class="gex-row-strike ${r.is_atm ? "atm" : ""}">${r.strike}</span>
+          <div class="gex-bar-track">
+            <span class="gex-zero-axis"></span>
+            ${barHtml}
+            ${wallTag}
+          </div>
+          <span class="gex-row-val ${valCls}">${valTxt}</span>
+        </div>
+      `;
+    })
+    .join("");
+
+  drawGexProfileCanvas();
+}
+
+function drawGexProfileCanvas() {
+  const canvas = document.getElementById("gexProfileCanvas");
+  const wrap = document.getElementById("gexCanvasWrap");
+  const data = state.toolsData;
+  if (!canvas || !wrap || !data) return;
+
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width < 20 || rect.height < 20) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const W = rect.width;
+  const H = rect.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const pts = data.gex?.profile || [];
+  if (pts.length < 2) return;
+
+  const padL = 16;
+  const padR = 54;
+  const padT = 54;
+  const padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const minS = pts[0].spot;
+  const maxS = pts[pts.length - 1].spot;
+  let minG = Math.min(0, ...pts.map((p) => p.gex));
+  let maxG = Math.max(0, ...pts.map((p) => p.gex));
+  const spanG = Math.max(1, maxG - minG);
+  minG -= spanG * 0.08;
+  maxG += spanG * 0.08;
+
+  const xOf = (s) => padL + ((s - minS) / Math.max(1, maxS - minS)) * plotW;
+  const yOf = (g) => padT + ((maxG - g) / Math.max(1e-6, maxG - minG)) * plotH;
+  const yZero = yOf(0);
+
+  // Horizontal grid lines + right Y labels
+  ctx.strokeStyle = "rgba(255,255,255,0.06)";
+  ctx.fillStyle = "#6b7280";
+  ctx.font = '10px "JetBrains Mono", monospace';
+  ctx.textAlign = "left";
+  for (let i = 0; i <= 5; i += 1) {
+    const val = minG + ((maxG - minG) * i) / 5;
+    const y = yOf(val);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(W - padR, y);
+    ctx.stroke();
+    ctx.fillText(fmtCompactCr(val), W - padR + 6, y + 3.5);
+  }
+
+  // Zero axis line
+  ctx.strokeStyle = "rgba(255,255,255,0.18)";
+  ctx.beginPath();
+  ctx.moveTo(padL, yZero);
+  ctx.lineTo(W - padR, yZero);
+  ctx.stroke();
+
+  // Bottom X labels
+  ctx.textAlign = "center";
+  for (let i = 0; i <= 5; i += 1) {
+    const sv = minS + ((maxS - minS) * i) / 5;
+    ctx.fillText(fmtInt(sv), xOf(sv), H - 14);
+  }
+  ctx.fillText("Strike", padL + plotW / 2, H - 2);
+
+  // Shaded positive & negative area under GEX curve
+  const drawArea = (isAbove) => {
+    ctx.save();
+    ctx.beginPath();
+    if (isAbove) ctx.rect(padL, padT, plotW, Math.max(0, yZero - padT));
+    else ctx.rect(padL, yZero, plotW, Math.max(0, padT + plotH - yZero));
+    ctx.clip();
+
+    ctx.beginPath();
+    ctx.moveTo(xOf(pts[0].spot), yZero);
+    for (const p of pts) ctx.lineTo(xOf(p.spot), yOf(p.gex));
+    ctx.lineTo(xOf(pts[pts.length - 1].spot), yZero);
+    ctx.closePath();
+    ctx.fillStyle = isAbove ? "rgba(34, 197, 94, 0.16)" : "rgba(244, 63, 94, 0.16)";
+    ctx.fill();
+
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(xOf(p.spot), yOf(p.gex)) : ctx.lineTo(xOf(p.spot), yOf(p.gex))));
+    ctx.strokeStyle = isAbove ? "#22c55e" : "#f43f5e";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  };
+  drawArea(true);
+  drawArea(false);
+
+  // Callout lines for Call Wall, Spot, Put Wall, Flip
+  const markers = [
+    { lbl: `Call wall ${fmtInt(data.gex?.call_wall?.strike)}`, s: data.gex?.call_wall?.strike, col: "#22c55e", dash: false, row: 0 },
+    { lbl: `Spot ${fmtNum(data.spot, 1)}`, s: data.spot, col: "#ffffff", dash: true, row: 1 },
+    { lbl: `Put wall ${fmtInt(data.gex?.put_wall?.strike)}`, s: data.gex?.put_wall?.strike, col: "#fb7185", dash: false, row: 2 },
+    { lbl: `Flip ${fmtInt(data.gex?.gamma_flip)}`, s: data.gex?.gamma_flip, col: "#f59e0b", dash: true, row: 3 },
+  ];
+  ctx.font = '600 10px "Inter", sans-serif';
+  ctx.textAlign = "center";
+  for (const m of markers) {
+    if (!m.s || m.s < minS || m.s > maxS) continue;
+    const xm = xOf(m.s);
+    ctx.save();
+    ctx.strokeStyle = m.col;
+    ctx.lineWidth = 1.2;
+    if (m.dash) ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(xm, padT);
+    ctx.lineTo(xm, padT + plotH);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = m.col;
+    ctx.fillText(m.lbl, xm, 12 + m.row * 12);
+  }
+}
+
+function renderVolSurfaceSection(data) {
+  const vs = data.vol_surface || {};
+  document.getElementById("vsExpLbl").textContent = `First expiry: ${vs.expiry_label || data.selected_expiry || "—"}`;
+  document.getElementById("vsSnapExp").textContent = (vs.expiry_label || "").split(" - ")[0];
+
+  const dateInp = document.getElementById("vsDateInput");
+  if (dateInp && vs.session_date && dateInp.value !== vs.session_date) {
+    dateInp.value = vs.session_date;
+  }
+
+  const cSel = document.getElementById("vsCentreSelect");
+  if (cSel && vs.all_strikes) {
+    const sig = vs.all_strikes.join(",");
+    if (cSel.dataset.sig !== sig) {
+      cSel.dataset.sig = sig;
+      cSel.innerHTML = vs.all_strikes.map((k) => `<option value="${k}">${k}</option>`).join("");
+    }
+    if (vs.center_strike) cSel.value = String(vs.center_strike);
+  }
+
+  const oEl = document.getElementById("vsOpenIvVal");
+  const cEl = document.getElementById("vsSessChgVal");
+  if (vs.has_data && vs.opening_atm_iv !== null) {
+    oEl.textContent = `${fmtNum(vs.opening_atm_iv, 2)}%`;
+    const sc = Number(vs.session_change || 0);
+    cEl.textContent = `${sc >= 0 ? "+" : ""}${fmtNum(sc, 2)}`;
+    cEl.className = `tools-kpi-val mono ${sc >= 0 ? "neg" : "pos"}`;
+  } else {
+    oEl.textContent = "—";
+    cEl.textContent = "—";
+    cEl.className = "tools-kpi-val mono";
+  }
+
+  const snapBody = document.getElementById("vsSnapBody");
+  const snapEmpty = document.getElementById("vsSnapEmpty");
+  const emptyMsg = document.getElementById("vsEmptyMsg");
+  const slices = vs.slices || [];
+
+  if (!vs.has_data || !slices.length) {
+    snapBody.innerHTML = "";
+    snapEmpty.classList.remove("hidden");
+    emptyMsg.classList.remove("hidden");
+  } else {
+    snapEmpty.classList.add("hidden");
+    emptyMsg.classList.add("hidden");
+    snapBody.innerHTML = slices
+      .slice()
+      .reverse()
+      .map((s, idxRev) => {
+        const idx = slices.length - 1 - idxRev;
+        return `<tr data-slice="${idx}">
+          <td>${s.time}</td>
+          <td>${fmtNum(s.spot, 2)}</td>
+          <td>${fmtNum(s.atm_iv, 2)}</td>
+          <td>${s.skew >= 0 ? "+" : ""}${fmtNum(s.skew, 2)}</td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  drawVolSurface3D();
+}
+
+function ivToColor(val, minV, maxV) {
+  const t = Math.max(0, Math.min(1, (val - minV) / Math.max(0.5, maxV - minV)));
+  // Smooth blue -> teal -> yellow -> orange -> red gradient
+  const stops = [
+    [59, 130, 246],
+    [16, 185, 129],
+    [234, 179, 8],
+    [249, 115, 22],
+    [239, 68, 68],
+  ];
+  const seg = t * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(seg));
+  const f = seg - i;
+  const r = Math.round(stops[i][0] + (stops[i + 1][0] - stops[i][0]) * f);
+  const g = Math.round(stops[i][1] + (stops[i + 1][1] - stops[i][1]) * f);
+  const b = Math.round(stops[i][2] + (stops[i + 1][2] - stops[i][2]) * f);
+  return `rgb(${r},${g},${b})`;
+}
+
+function drawVolSurface3D() {
+  const canvas = document.getElementById("vs3dCanvas");
+  const wrap = document.getElementById("vsCanvasWrap");
+  const data = state.toolsData;
+  if (!canvas || !wrap || !data) return;
+
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width < 20 || rect.height < 20) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const W = rect.width;
+  const H = rect.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const vs = data.vol_surface || {};
+  if (!vs.has_data || !vs.z_smooth?.length || !vs.strikes?.length) return;
+
+  const grid = vs.z_smooth; // [timeIdx][strikeIdx]
+  const nT = grid.length;
+  const nK = vs.strikes.length;
+  const minIv = Math.max(0, (vs.min_iv || 10) - 0.5);
+  const maxIv = Math.max(minIv + 1.0, (vs.max_iv || 25) + 0.5);
+
+  const yaw = state.vsYaw;
+  const pitch = state.vsPitch;
+  const scale = Math.min(W, H) * 0.34;
+  const cx = W * 0.52;
+  const cy = H * 0.56;
+
+  const project = (nx, ny, nz) => {
+    // nx: strike (-1..1), ny: time (-1..1), nz: iv (-0.6..0.9)
+    const x1 = nx * Math.cos(yaw) - ny * Math.sin(yaw);
+    const y1 = nx * Math.sin(yaw) + ny * Math.cos(yaw);
+    const y2 = y1 * Math.cos(pitch) - nz * Math.sin(pitch);
+    const z2 = y1 * Math.sin(pitch) + nz * Math.cos(pitch);
+    const persp = 3.6 / Math.max(1.2, 3.6 + y2 * 0.65);
+    return { x: cx + x1 * scale * persp, y: cy - z2 * scale * persp, depth: y2 };
+  };
+
+  const ptAt = (tIdx, kIdx) => {
+    const nx = nK > 1 ? (kIdx / (nK - 1)) * 2 - 1 : 0;
+    const ny = nT > 1 ? (tIdx / (nT - 1)) * 2 - 1 : 0;
+    const nz = ((grid[tIdx][kIdx] - minIv) / (maxIv - minIv)) * 1.15 - 0.45;
+    return project(nx, ny, nz);
+  };
+
+  // Floor wire grid & axis ticks
+  ctx.strokeStyle = "rgba(255,255,255,0.08)";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#6b7280";
+  ctx.font = '10px "JetBrains Mono", monospace';
+  for (let k = 0; k < nK; k += 2) {
+    const pA = project((k / Math.max(1, nK - 1)) * 2 - 1, -1, -0.5);
+    const pB = project((k / Math.max(1, nK - 1)) * 2 - 1, 1, -0.5);
+    ctx.beginPath();
+    ctx.moveTo(pA.x, pA.y);
+    ctx.lineTo(pB.x, pB.y);
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.fillText(String(vs.strikes[k]), pA.x, pA.y + 14);
+  }
+
+  // Painter's algorithm sorted quads
+  const quads = [];
+  for (let t = 0; t < nT - 1; t += 1) {
+    for (let k = 0; k < nK - 1; k += 1) {
+      const p00 = ptAt(t, k);
+      const p10 = ptAt(t + 1, k);
+      const p11 = ptAt(t + 1, k + 1);
+      const p01 = ptAt(t, k + 1);
+      const avgZ = (p00.depth + p10.depth + p11.depth + p01.depth) / 4;
+      const avgIv = (grid[t][k] + grid[t + 1][k] + grid[t + 1][k + 1] + grid[t][k + 1]) / 4;
+      quads.push({ t, k, p00, p10, p11, p01, avgZ, avgIv });
+    }
+  }
+  quads.sort((a, b) => b.avgZ - a.avgZ);
+
+  for (const q of quads) {
+    ctx.beginPath();
+    ctx.moveTo(q.p00.x, q.p00.y);
+    ctx.lineTo(q.p10.x, q.p10.y);
+    ctx.lineTo(q.p11.x, q.p11.y);
+    ctx.lineTo(q.p01.x, q.p01.y);
+    ctx.closePath();
+    ctx.fillStyle = ivToColor(q.avgIv, minIv, maxIv);
+    ctx.globalAlpha = 0.84;
+    ctx.fill();
+    ctx.globalAlpha = 1.0;
+    ctx.strokeStyle = "rgba(10,12,16,0.45)";
+    ctx.lineWidth = 0.65;
+    ctx.stroke();
+  }
+
+  // Highlight Cut A (Teal smile curve at hovered/latest slice) and Cut B (White curve along center/hovered strike)
+  const cutT = state.vsHoverSlice !== null ? Math.min(nT - 1, Math.max(0, state.vsHoverSlice)) : nT - 1;
+  const cutK = state.vsHoverStrikeIdx !== null ? Math.min(nK - 1, Math.max(0, state.vsHoverStrikeIdx)) : Math.floor(nK / 2);
+
+  ctx.strokeStyle = "#2dd4bf";
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  for (let k = 0; k < nK; k += 1) {
+    const p = ptAt(cutT, k);
+    if (k === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  for (let t = 0; t < nT; t += 1) {
+    const p = ptAt(t, cutK);
+    if (t === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+  ctx.stroke();
+
+  const tagEl = document.getElementById("vsHoverTag");
+  if (tagEl && vs.slices[cutT]) {
+    tagEl.textContent = `${vs.slices[cutT].time} · K=${vs.strikes[cutK]} · Smoothed IV ${fmtNum(grid[cutT][cutK], 2)}%`;
+    tagEl.classList.remove("hidden");
+  }
+}
+
+function setupToolsEventHandlers() {
+  document.getElementById("toolsTabsBar")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".tools-tab");
+    if (!btn) return;
+    switchToolsSubTab(btn.dataset.subtool);
+  });
+
+  document.getElementById("toolsSymbolSelect")?.addEventListener("change", (e) => {
+    state.toolsSymbol = e.target.value;
+    state.toolsExpiry = "";
+    state.toolsCenterStrike = null;
+    loadToolsAnalytics();
+  });
+
+  document.getElementById("toolsExpirySelect")?.addEventListener("change", (e) => {
+    state.toolsExpiry = e.target.value;
+    loadToolsAnalytics();
+  });
+
+  document.getElementById("toolsOcModePills")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".tools-seg-btn");
+    if (!btn) return;
+    state.toolsOcMode = btn.dataset.mode;
+    document.querySelectorAll("#toolsOcModePills .tools-seg-btn").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    if (state.toolsData) renderToolsOptionChain(state.toolsData);
+  });
+
+  document.getElementById("vsDateInput")?.addEventListener("change", (e) => {
+    state.toolsDate = e.target.value;
+    loadToolsAnalytics();
+  });
+
+  document.getElementById("vsCentreSelect")?.addEventListener("change", (e) => {
+    state.toolsCenterStrike = Number(e.target.value);
+    loadToolsAnalytics();
+  });
+
+  const shiftCentre = (dir) => {
+    const allK = state.toolsData?.vol_surface?.all_strikes || [];
+    if (!allK.length) return;
+    const cur = state.toolsCenterStrike || state.toolsData?.vol_surface?.center_strike || allK[0];
+    const idx = Math.max(0, allK.indexOf(cur));
+    const nextIdx = Math.max(0, Math.min(allK.length - 1, idx + dir));
+    state.toolsCenterStrike = allK[nextIdx];
+    loadToolsAnalytics();
+  };
+  document.getElementById("vsCentrePrev")?.addEventListener("click", () => shiftCentre(-1));
+  document.getElementById("vsCentreNext")?.addEventListener("click", () => shiftCentre(1));
+  document.getElementById("vsRefreshBtn")?.addEventListener("click", () => loadToolsAnalytics());
+
+  document.getElementById("vsResetBtn")?.addEventListener("click", () => {
+    state.vsYaw = -0.68;
+    state.vsPitch = 0.44;
+    state.vsHoverSlice = null;
+    state.vsHoverStrikeIdx = null;
+    drawVolSurface3D();
+  });
+
+  document.getElementById("vsSnapBody")?.addEventListener("mouseover", (e) => {
+    const row = e.target.closest("tr[data-slice]");
+    if (!row) return;
+    state.vsHoverSlice = Number(row.dataset.slice);
+    drawVolSurface3D();
+  });
+
+  // 3D Surface drag-to-rotate & hover cuts
+  const vsCanvas = document.getElementById("vs3dCanvas");
+  if (vsCanvas) {
+    let vsDrag = false;
+    let lx = 0;
+    let ly = 0;
+    vsCanvas.addEventListener("mousedown", (e) => {
+      vsDrag = true;
+      lx = e.clientX;
+      ly = e.clientY;
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!vsDrag) return;
+      state.vsYaw += (e.clientX - lx) * 0.008;
+      state.vsPitch = Math.max(0.15, Math.min(1.25, state.vsPitch + (e.clientY - ly) * 0.006));
+      lx = e.clientX;
+      ly = e.clientY;
+      drawVolSurface3D();
+    });
+    window.addEventListener("mouseup", () => {
+      vsDrag = false;
+    });
+    vsCanvas.addEventListener("mousemove", (e) => {
+      if (vsDrag) return;
+      const vs = state.toolsData?.vol_surface;
+      if (!vs?.has_data || !vs.slices?.length || !vs.strikes?.length) return;
+      const r = vsCanvas.getBoundingClientRect();
+      const fx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      const fy = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+      state.vsHoverStrikeIdx = Math.min(vs.strikes.length - 1, Math.floor(fx * vs.strikes.length));
+      state.vsHoverSlice = Math.min(vs.slices.length - 1, Math.floor((1 - fy) * vs.slices.length));
+      drawVolSurface3D();
+    });
+  }
 }
 
 // Init
@@ -2738,6 +3448,7 @@ function setupTvCanvasInteraction() {
   if (savedLeft === "1") setLeftSidebarCollapsed(true);
   syncControlsUI();
   setupEventHandlers();
+  setupToolsEventHandlers();
   connectWebSocket();
 
   const urlParams = new URLSearchParams(location.search);
