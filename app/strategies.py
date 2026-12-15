@@ -140,7 +140,7 @@ def build_widths(min_w: int, max_w: int, step: int) -> list[int]:
     min_w = max(step, min_w)
     max_w = max(min_w, max_w)
     widths = list(range(max_w, min_w - 1, -step))
-    return widths[:10]
+    return widths[-5:]
 
 
 def _window_strikes(
@@ -530,7 +530,7 @@ def compute_all_matrices(
     step = chain.step
 
     r_min = int(p.get("ratio_min_w", step))
-    r_max = int(p.get("ratio_max_w", step * 6))
+    r_max = int(p.get("ratio_max_w", step * 5))
     r_ratio = str(p.get("ratio_ratio", "1:4"))
     r_call_off = int(p.get("ratio_call_offset", 0))
     r_put_off = int(p.get("ratio_put_offset", 0))
@@ -538,13 +538,13 @@ def compute_all_matrices(
     pe_min = float(p.get("pe_min", 0.0))
 
     cb_min = int(p.get("c_bfly_min_w", step))
-    cb_max = int(p.get("c_bfly_max_w", step * 6))
+    cb_max = int(p.get("c_bfly_max_w", step * 5))
     cb_ratio = str(p.get("c_bfly_ratio", "1:2:1"))
     cb_call_off = int(p.get("cb_call_offset", 0))
     cb_put_off = int(p.get("cb_put_offset", 0))
 
     bwb_min = int(p.get("bwb_min_w", step))
-    bwb_max = int(p.get("bwb_max_w", step * 6))
+    bwb_max = int(p.get("bwb_max_w", step * 5))
     bwb_ratio = str(p.get("bwb_ratio", "1:2:1"))
     bwb_3rd_off = int(p.get("bwb_3rd_offset", 0))
     bwb_call_off = int(p.get("bwb_call_offset", 0))
@@ -554,19 +554,19 @@ def compute_all_matrices(
     if cal_mode not in ("calendar", "diagonal", "double_diagonal"):
         cal_mode = "diagonal"
     cal_min = int(p.get("cal_min_w", step))
-    cal_max = int(p.get("cal_max_w", step * 6))
+    cal_max = int(p.get("cal_max_w", step * 5))
     cal_call_off = int(p.get("cal_call_offset", 0))
     cal_put_off = int(p.get("cal_put_offset", 0))
 
     ifly_min = int(p.get("ifly_min_w", step * 4))
-    ifly_max = int(p.get("ifly_max_w", step * 10))
+    ifly_max = int(p.get("ifly_max_w", step * 8))
     ifly_mode = str(p.get("ifly_mode", "risk"))
     if ifly_mode not in ("risk", "credit"):
         ifly_mode = "risk"
     ifly_off = int(p.get("ifly_offset", 0))
 
     stg_min = int(p.get("strangle_min_w", step))
-    stg_max = int(p.get("strangle_max_w", step * 6))
+    stg_max = int(p.get("strangle_max_w", step * 5))
     straddle_off = int(p.get("straddle_offset", 0))
     strangle_off = int(p.get("strangle_offset", 0))
 

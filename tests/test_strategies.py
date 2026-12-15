@@ -178,6 +178,12 @@ def test_compute_payoff_butterfly():
     assert len(full_m["iron_fly"]["week1"]["rows"]) == 21
     assert len(full_m["iron_fly"]["week2"]["rows"]) == 21
     assert sum(1 for r in full_m["ratio"]["call"]["rows"] if r["is_atm"]) == 1
+    assert len(full_m["ratio"]["call"]["widths"]) == 5
+    assert len(full_m["custom_butterfly"]["call"]["widths"]) == 5
+    assert len(full_m["broken_wing_butterfly"]["call"]["widths"]) == 5
+    assert len(full_m["calendar"]["call"]["widths"]) == 5
+    assert len(full_m["iron_fly"]["week1"]["widths"]) == 5
+    assert len(full_m["straddle_strangle"]["strangle"]["widths"]) == 5
 
 
 def test_iron_fly_two_weeks():
