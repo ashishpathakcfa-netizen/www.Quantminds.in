@@ -507,10 +507,6 @@ function renderPayload(data) {
   }
 
   document.getElementById("clockDisplay").textContent = data.timestamp || "--:--:--";
-  const optBadge = document.getElementById("roptSummaryBadge");
-  if (optBadge) {
-    optBadge.textContent = data.spot > 0 ? `${data.active_index} ${fmtInt(data.spot)}` : data.active_index;
-  }
 
   // Source badges (Sidebar + Topbar)
   const srcLabel = data.source === "fyers" ? "FYERS LIVE" : data.source === "nse" ? "NSE LIVE" : "SIM";

@@ -162,7 +162,7 @@ INDICES: dict[str, IndexSpec] = {
     ),
 }
 
-INDEX_ORDER = ["SENSEX", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "BANKEX", "NIFTY"]
+INDEX_ORDER = ["NIFTY", "SENSEX", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "BANKEX"]
 
 
 @dataclass
