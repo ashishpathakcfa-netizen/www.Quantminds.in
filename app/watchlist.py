@@ -374,6 +374,23 @@ class WatchlistStore:
         self._save()
         return wl
 
+    def reorder_items(self, slot: int, ordered_symbols: list[str]) -> WatchlistSlot:
+        wl = self.get_slot(slot)
+        by_sym = {it.symbol.upper(): it for it in wl.items}
+        reordered: list[WatchlistItem] = []
+        seen: set[str] = set()
+        for raw in ordered_symbols:
+            k = raw.strip().upper()
+            if k in by_sym and k not in seen:
+                reordered.append(by_sym[k])
+                seen.add(k)
+        for it in wl.items:
+            if it.symbol.upper() not in seen:
+                reordered.append(it)
+        wl.items = reordered
+        self._save()
+        return wl
+
     def all_summary(self) -> dict[str, Any]:
         return {
             "active_slot": self.active_slot,

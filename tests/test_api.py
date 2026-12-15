@@ -122,6 +122,11 @@ def test_watchlists_crud():
     for field in ("ltp", "low", "high", "change", "change_pct", "full_name"):
         assert field in tp_item
 
+    rev_syms = list(reversed(syms))
+    r_reord = client.put("/api/watchlists/5/reorder", json={"symbols": rev_syms})
+    assert r_reord.status_code == 200
+    assert [it["symbol"] for it in r_reord.json()["items"]] == rev_syms
+
     r_del = client.delete("/api/watchlists/5/items?symbol=NSE:TATAPOWER-EQ")
     assert r_del.status_code == 200
     syms_after = [it["symbol"] for it in r_del.json()["items"]]

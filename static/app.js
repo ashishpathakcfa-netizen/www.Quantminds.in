@@ -64,7 +64,7 @@ const state = {
   jFrom: "",
   jTo: "",
   wlSlot: 1,
-  wlSortAsc: true,
+  wlSortAsc: null,
   wlData: null,
   tvSymbol: "NSE:RELIANCE-EQ",
   tvLabel: "RELIANCE",
@@ -1151,7 +1151,9 @@ function renderCustomWatchlist(wl) {
   }
 
   const arrowEl = document.getElementById("wlSortArrow");
-  if (arrowEl) arrowEl.textContent = state.wlSortAsc ? "▲" : "▼";
+  if (arrowEl) {
+    arrowEl.textContent = state.wlSortAsc === true ? "▲" : state.wlSortAsc === false ? "▼" : "⇅";
+  }
 
   if (!total) {
     if (emptyEl) emptyEl.classList.remove("hidden");
@@ -1163,11 +1165,13 @@ function renderCustomWatchlist(wl) {
   if (emptyEl) emptyEl.classList.add("hidden");
   if (tableWrap) tableWrap.classList.remove("hidden");
 
-  items.sort((a, b) => {
-    const la = String(a.label || a.symbol || "").toUpperCase();
-    const lb = String(b.label || b.symbol || "").toUpperCase();
-    return state.wlSortAsc ? la.localeCompare(lb) : lb.localeCompare(la);
-  });
+  if (state.wlSortAsc !== null) {
+    items.sort((a, b) => {
+      const la = String(a.label || a.symbol || "").toUpperCase();
+      const lb = String(b.label || b.symbol || "").toUpperCase();
+      return state.wlSortAsc ? la.localeCompare(lb) : lb.localeCompare(la);
+    });
+  }
 
   let html = "";
   for (const it of items) {
@@ -1189,9 +1193,10 @@ function renderCustomWatchlist(wl) {
     const isAct = it.symbol.toUpperCase() === state.tvSymbol.toUpperCase() && state.tvChartOpen ? "active" : "";
 
     html += `
-      <tr class="wl-row ${isAct}" data-symbol="${it.symbol}" data-label="${it.label}" title="Click to open TradingView chart in a new tab">
+      <tr class="wl-row ${isAct}" draggable="true" data-symbol="${it.symbol}" data-label="${it.label}" title="Click to open TradingView chart in new tab · Drag up/down to reorder">
         <td class="wl-td-inst">
           <div class="wl-inst-cell">
+            <span class="wl-drag-grip" title="Drag up or down">⋮⋮</span>
             <span class="wl-inst-avatar" style="background:${bgCol}">${initials}</span>
             <div class="wl-inst-text">
               <div class="wl-inst-sym">${it.label}</div>
@@ -2213,7 +2218,7 @@ function setupEventHandlers() {
   });
 
   document.getElementById("wlSortInst").addEventListener("click", () => {
-    state.wlSortAsc = !state.wlSortAsc;
+    state.wlSortAsc = state.wlSortAsc === null ? true : state.wlSortAsc === true ? false : null;
     if (state.wlData) renderCustomWatchlist(state.wlData);
   });
 
@@ -2223,7 +2228,8 @@ function setupEventHandlers() {
     addSymbolToWatchlist(item.dataset.symbol, item.dataset.label, item.dataset.kind);
   });
 
-  document.getElementById("rwlItemsBody").addEventListener("click", async (e) => {
+  const wlBodyEl = document.getElementById("rwlItemsBody");
+  wlBodyEl.addEventListener("click", async (e) => {
     const del = e.target.closest(".rwl-del");
     if (del) {
       e.stopPropagation();
@@ -2241,6 +2247,64 @@ function setupEventHandlers() {
       const url = `/chart?symbol=${encodeURIComponent(sym)}&label=${encodeURIComponent(lbl)}&slot=${state.wlSlot}`;
       window.open(url, "_blank", "noopener");
     }
+  });
+
+  // Click & Drag Up/Down Reordering in Watchlist Table
+  let wlDragSym = null;
+  const clearWlDrop = () => {
+    wlBodyEl.querySelectorAll(".wl-row").forEach((r) => {
+      r.classList.remove("drag-over-top", "drag-over-bottom", "is-dragging");
+    });
+  };
+  wlBodyEl.addEventListener("dragstart", (e) => {
+    const row = e.target.closest(".wl-row");
+    if (!row) return;
+    wlDragSym = row.dataset.symbol;
+    row.classList.add("is-dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", wlDragSym);
+  });
+  wlBodyEl.addEventListener("dragover", (e) => {
+    const row = e.target.closest(".wl-row");
+    if (!row || !wlDragSym || row.dataset.symbol === wlDragSym) return;
+    e.preventDefault();
+    clearWlDrop();
+    const r = row.getBoundingClientRect();
+    const after = e.clientY > r.top + r.height / 2;
+    row.classList.add(after ? "drag-over-bottom" : "drag-over-top");
+  });
+  wlBodyEl.addEventListener("drop", async (e) => {
+    const target = e.target.closest(".wl-row");
+    if (!target || !wlDragSym || target.dataset.symbol === wlDragSym) {
+      clearWlDrop();
+      return;
+    }
+    e.preventDefault();
+    const syms = (state.wlData?.items || []).map((x) => x.symbol);
+    const fromIdx = syms.indexOf(wlDragSym);
+    let toIdx = syms.indexOf(target.dataset.symbol);
+    if (fromIdx < 0 || toIdx < 0) {
+      clearWlDrop();
+      return;
+    }
+    const r = target.getBoundingClientRect();
+    const after = e.clientY > r.top + r.height / 2;
+    const [moved] = syms.splice(fromIdx, 1);
+    toIdx = syms.indexOf(target.dataset.symbol) + (after ? 1 : 0);
+    syms.splice(toIdx, 0, moved);
+    clearWlDrop();
+    wlDragSym = null;
+    state.wlSortAsc = null;
+    const res = await fetch(`/api/watchlists/${state.wlSlot}/reorder`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbols: syms }),
+    });
+    if (res.ok) renderCustomWatchlist(await res.json());
+  });
+  wlBodyEl.addEventListener("dragend", () => {
+    wlDragSym = null;
+    clearWlDrop();
   });
 
   // Open standalone Full-Screen TradingView Chart in a new browser tab

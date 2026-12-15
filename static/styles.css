@@ -1930,11 +1930,23 @@ html[data-theme="dark"] .btn-wl-soft {
   vertical-align: middle;
 }
 .wl-row {
-  cursor: pointer;
+  cursor: grab;
   transition: background 0.12s;
 }
+.wl-row:active { cursor: grabbing; }
 .wl-row:hover { background: var(--bg-app); }
 .wl-row.active { background: rgba(37, 99, 235, 0.06); }
+.wl-row.is-dragging { opacity: 0.45; }
+.wl-row.drag-over-top td { box-shadow: inset 0 2px 0 #2563eb; }
+.wl-row.drag-over-bottom td { box-shadow: inset 0 -2px 0 #2563eb; }
+.wl-drag-grip {
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: grab;
+  opacity: 0.55;
+  user-select: none;
+}
+.wl-row:hover .wl-drag-grip { opacity: 1; }
 
 .wl-inst-cell {
   display: flex;

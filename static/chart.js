@@ -372,11 +372,12 @@ function renderWatchlistSidebar(wl) {
       const bg = avatarColor(it.label || it.symbol);
       const init = String(it.label || "ST").replace(/[^A-Z0-9]/gi, "").slice(0, 2).toUpperCase();
       return `
-        <div class="ct-wl-row ${act}" data-symbol="${it.symbol}" data-label="${it.label}">
+        <div class="ct-wl-row ${act}" draggable="true" data-symbol="${it.symbol}" data-label="${it.label}" title="Click to load chart · Drag up/down to reorder">
           <div class="ct-wl-row-sym"><span class="ct-wl-avatar" style="background:${bg}">${init}</span><span class="ct-wl-symtxt">${it.label}</span></div>
           <div class="mono">${fmtNum(it.ltp, dec)}</div>
           <div class="${cls} mono">${sign}${fmtNum(it.change, dec)}</div>
           <div class="${cls} mono">${sign}${fmtNum(it.change_pct, 2)}%</div>
+          <button class="ct-wl-del" data-symbol="${it.symbol}" type="button" title="Delete ${it.label} from Watchlist">🗑</button>
         </div>
       `;
     })
@@ -1484,10 +1485,76 @@ function init() {
     loadWatchlistSidebar();
   });
 
-  document.getElementById("ctWlList").addEventListener("click", (e) => {
+  const wlListEl = document.getElementById("ctWlList");
+  wlListEl.addEventListener("click", async (e) => {
+    const delBtn = e.target.closest(".ct-wl-del");
+    if (delBtn) {
+      e.stopPropagation();
+      const sym = encodeURIComponent(delBtn.dataset.symbol);
+      const res = await fetch(`/api/watchlists/${ct.slot}/items?symbol=${sym}`, { method: "DELETE" });
+      if (res.ok) renderWatchlistSidebar(await res.json());
+      return;
+    }
     const row = e.target.closest(".ct-wl-row");
     if (!row) return;
     switchSymbol(row.dataset.symbol, row.dataset.label);
+  });
+
+  // Drag & Drop Up/Down Reordering inside Chart Watchlist
+  let dragSym = null;
+  const clearDropClasses = () => {
+    wlListEl.querySelectorAll(".ct-wl-row").forEach((r) => {
+      r.classList.remove("drag-over-top", "drag-over-bottom", "is-dragging");
+    });
+  };
+  wlListEl.addEventListener("dragstart", (e) => {
+    const row = e.target.closest(".ct-wl-row");
+    if (!row) return;
+    dragSym = row.dataset.symbol;
+    row.classList.add("is-dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragSym);
+  });
+  wlListEl.addEventListener("dragover", (e) => {
+    const row = e.target.closest(".ct-wl-row");
+    if (!row || !dragSym || row.dataset.symbol === dragSym) return;
+    e.preventDefault();
+    clearDropClasses();
+    const r = row.getBoundingClientRect();
+    const after = e.clientY > r.top + r.height / 2;
+    row.classList.add(after ? "drag-over-bottom" : "drag-over-top");
+  });
+  wlListEl.addEventListener("drop", async (e) => {
+    const targetRow = e.target.closest(".ct-wl-row");
+    if (!targetRow || !dragSym || targetRow.dataset.symbol === dragSym) {
+      clearDropClasses();
+      return;
+    }
+    e.preventDefault();
+    const items = (ct.wlData?.items || []).map((x) => x.symbol);
+    const fromIdx = items.indexOf(dragSym);
+    let toIdx = items.indexOf(targetRow.dataset.symbol);
+    if (fromIdx < 0 || toIdx < 0) {
+      clearDropClasses();
+      return;
+    }
+    const r = targetRow.getBoundingClientRect();
+    const after = e.clientY > r.top + r.height / 2;
+    const [moved] = items.splice(fromIdx, 1);
+    toIdx = items.indexOf(targetRow.dataset.symbol) + (after ? 1 : 0);
+    items.splice(toIdx, 0, moved);
+    clearDropClasses();
+    dragSym = null;
+    const res = await fetch(`/api/watchlists/${ct.slot}/reorder`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbols: items }),
+    });
+    if (res.ok) renderWatchlistSidebar(await res.json());
+  });
+  wlListEl.addEventListener("dragend", () => {
+    dragSym = null;
+    clearDropClasses();
   });
 
   // Drawing bar

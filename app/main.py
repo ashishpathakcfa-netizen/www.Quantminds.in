@@ -92,6 +92,10 @@ class WatchlistUpdateRequest(BaseModel):
     activate: bool = False
 
 
+class WatchlistReorderRequest(BaseModel):
+    symbols: list[str]
+
+
 class TradeCreateRequest(BaseModel):
     date: str
     symbol: str
@@ -713,6 +717,15 @@ async def update_watchlist_slot(slot: int, body: WatchlistUpdateRequest) -> dict
             watchlists.rename_slot(slot, body.name)
         if body.activate:
             watchlists.set_active_slot(slot)
+        return await _build_watchlist_payload(slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/watchlists/{slot}/reorder")
+async def reorder_watchlist_items(slot: int, body: WatchlistReorderRequest) -> dict[str, Any]:
+    try:
+        watchlists.reorder_items(slot, body.symbols)
         return await _build_watchlist_payload(slot)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
