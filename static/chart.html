@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/chart.css?v=20261216d" />
+  <link rel="stylesheet" href="/static/chart.css?v=20261216e" />
 </head>
 <body>
   <div class="chart-app" id="chartApp">
@@ -155,22 +155,17 @@
       <!-- Vertical Draggable Splitter Handle for Custom Watchlist Breadth -->
       <div class="ct-wl-resizer" id="ctWlResizer" title="Drag to resize Watchlist breadth"></div>
 
-      <!-- RIGHT WATCHLIST SIDEBAR WITH CUSTOM BREADTH +/- & W1-W5 -->
+      <!-- RIGHT WATCHLIST SIDEBAR WITH DROPDOWN W1-W5 -->
       <aside class="ct-wl-side" id="ctWlSide">
         <div class="ct-wl-head">
-          <div class="ct-wl-pills" id="ctWlSlots">
-            <button class="ct-wl-pill active" data-slot="1">W1</button>
-            <button class="ct-wl-pill" data-slot="2">W2</button>
-            <button class="ct-wl-pill" data-slot="3">W3</button>
-            <button class="ct-wl-pill" data-slot="4">W4</button>
-            <button class="ct-wl-pill" data-slot="5">W5</button>
-          </div>
+          <select id="ctWlSlotSelect" class="ct-wl-select" title="Switch Watchlist">
+            <option value="1">Watchlist 1</option>
+            <option value="2">Watchlist 2</option>
+            <option value="3">Watchlist 3</option>
+            <option value="4">Watchlist 4</option>
+            <option value="5">Watchlist 5</option>
+          </select>
           <div class="ct-wl-actions">
-            <div class="ct-breadth-ctrl" title="Decrease / Increase Watchlist Breadth">
-              <button id="ctWlDecBtn" class="ct-breadth-btn" type="button" title="Decrease Watchlist Width">−</button>
-              <span id="ctWlWidthLbl" class="ct-breadth-val mono">295</span>
-              <button id="ctWlIncBtn" class="ct-breadth-btn" type="button" title="Increase Watchlist Width">+</button>
-            </div>
             <button id="ctWlAddToggle" class="ct-close-mini" type="button" title="Add Symbol to Watchlist">+</button>
             <button id="ctWlHideBtn" class="ct-close-mini" type="button" title="Hide Watchlist">▶</button>
           </div>
@@ -259,6 +254,6 @@
     </div>
   </div>
 
-  <script src="/static/chart.js?v=20261216d"></script>
+  <script src="/static/chart.js?v=20261216e"></script>
 </body>
 </html>

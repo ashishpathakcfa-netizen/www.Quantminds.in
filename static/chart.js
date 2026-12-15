@@ -592,9 +592,15 @@ async function loadWatchlistSidebar() {
 }
 
 function renderWatchlistSidebar(wl) {
-  document.querySelectorAll("#ctWlSlots .ct-wl-pill").forEach((b) => {
-    b.classList.toggle("active", Number(b.dataset.slot) === Number(wl.active_slot || ct.slot));
-  });
+  const slotSel = document.getElementById("ctWlSlotSelect");
+  if (slotSel) {
+    if (Array.isArray(wl.slots) && wl.slots.length) {
+      slotSel.innerHTML = wl.slots
+        .map((s) => `<option value="${s.slot}">${s.name || `Watchlist ${s.slot}`}</option>`)
+        .join("");
+    }
+    slotSel.value = String(wl.active_slot || ct.slot);
+  }
   const listEl = document.getElementById("ctWlList");
   const items = wl.items || [];
   listEl.innerHTML = items
@@ -1781,10 +1787,8 @@ function init() {
     if (e.key === "Enter") submitQuickAdd();
   });
 
-  document.getElementById("ctWlSlots").addEventListener("click", (e) => {
-    const b = e.target.closest(".ct-wl-pill");
-    if (!b) return;
-    ct.slot = Number(b.dataset.slot);
+  document.getElementById("ctWlSlotSelect")?.addEventListener("change", (e) => {
+    ct.slot = Number(e.target.value);
     loadWatchlistSidebar();
   });
 
