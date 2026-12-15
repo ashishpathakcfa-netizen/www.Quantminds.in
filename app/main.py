@@ -21,7 +21,7 @@ from app.data_hub import DataHub
 from app.journal import TradingJournalStore
 from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
-from app.watchlist import POPULAR_STOCKS, WatchlistStore
+from app.watchlist import POPULAR_STOCKS, WatchlistStore, infer_full_name
 
 STATIC_DIR = BASE_DIR / "static"
 
@@ -109,13 +109,19 @@ async def _build_watchlist_payload(slot_num: int | None = None) -> dict[str, Any
     quotes = await hub.get_watchlist_quotes(symbols)
     items_with_quotes = []
     for it in wl.items:
-        q = quotes.get(it.symbol, {"ltp": 0.0, "change": 0.0, "change_pct": 0.0})
+        q = quotes.get(it.symbol, {"ltp": 0.0, "change": 0.0, "change_pct": 0.0, "low": 0.0, "high": 0.0})
+        ltp_v = float(q.get("ltp") or 0.0)
+        low_v = float(q.get("low") or ltp_v)
+        high_v = float(q.get("high") or ltp_v)
         items_with_quotes.append(
             {
                 "symbol": it.symbol,
                 "label": it.label,
+                "full_name": infer_full_name(it.symbol),
                 "kind": it.kind,
-                "ltp": q["ltp"],
+                "ltp": ltp_v,
+                "low": round(min(low_v, ltp_v), 2) if ltp_v else low_v,
+                "high": round(max(high_v, ltp_v), 2) if ltp_v else high_v,
                 "change": q["change"],
                 "change_pct": q["change_pct"],
             }

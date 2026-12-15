@@ -64,10 +64,10 @@ const state = {
   jFrom: "",
   jTo: "",
   wlSlot: 1,
-  wlFilterKind: "ALL",
+  wlSortAsc: true,
   wlData: null,
-  tvSymbol: "^GSPC",
-  tvLabel: "S&P 500",
+  tvSymbol: "NSE:RELIANCE-EQ",
+  tvLabel: "RELIANCE",
   tvInterval: "1D",
   tvChartType: "candles",
   tvBarsLimit: 180,
@@ -78,7 +78,7 @@ const state = {
   tvSource: "simulated",
   tvViewOffset: 0,
   tvHover: null,
-  tvWlVisible: true,
+  tvChartOpen: false,
   tvDrawings: {},
 };
 
@@ -683,7 +683,7 @@ function switchMainView(view) {
   if (view === "journal") loadJournal();
   if (view === "optionchain") loadFullOptionChain();
   if (view === "watchlist") {
-    requestAnimationFrame(() => loadTvChart());
+    if (state.tvChartOpen) requestAnimationFrame(() => loadTvChart());
   }
 }
 
@@ -1084,16 +1084,13 @@ function formatWlPrice(it) {
   return `${prefix}${fmtNum(it.ltp, dec)}`;
 }
 
-function setWatchlistCategoryFilter(kind) {
-  state.wlFilterKind = kind || "ALL";
-  const catSel = document.getElementById("wlCategorySelect");
-  if (catSel) catSel.value = state.wlFilterKind;
-  document.querySelectorAll(".rwl-filter").forEach((b) => {
-    b.classList.toggle("active", b.dataset.kind === state.wlFilterKind);
-  });
-  document.querySelectorAll("#wlTabCatsStrip .wl-cat-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.kind === state.wlFilterKind);
-  });
+const WL_BADGE_COLORS = ["#4f46e5", "#1d4ed8", "#0f766e", "#0284c7", "#059669", "#b45309", "#dc2626", "#7c3aed"];
+
+function wlBadgeColor(label) {
+  const s = String(label || "");
+  let h = 0;
+  for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return WL_BADGE_COLORS[h % WL_BADGE_COLORS.length];
 }
 
 function renderCustomWatchlist(wl) {
@@ -1115,61 +1112,93 @@ function renderCustomWatchlist(wl) {
   const emptyEl = document.getElementById("wlEmptyState");
   const tableWrap = document.getElementById("wlFullTableWrap");
   const countLbl = document.getElementById("wlFullCountLbl");
-  const items = wl.items || [];
+  const items = (wl.items || []).slice();
 
+  const total = items.length;
+  const upCount = items.filter((it) => Number(it.change || 0) >= 0).length;
+  const downCount = Math.max(0, total - upCount);
+  const upPct = total > 0 ? (upCount / total) * 100 : 0;
+  const downPct = total > 0 ? (downCount / total) * 100 : 0;
+
+  const advFill = document.getElementById("wlAdvFill");
+  const decFill = document.getElementById("wlDecFill");
+  const upLbl = document.getElementById("wlUpLbl");
+  const downLbl = document.getElementById("wlDownLbl");
+  if (advFill) advFill.style.width = `${total > 0 ? upPct : 50}%`;
+  if (decFill) decFill.style.width = `${total > 0 ? downPct : 50}%`;
+  if (upLbl) upLbl.textContent = `${upCount} Instruments (${upPct.toFixed(2)}% Up)`;
+  if (downLbl) downLbl.textContent = `${downCount} Instruments (${downPct.toFixed(2)}% Down)`;
   if (countLbl) {
-    countLbl.textContent = `${items.length} Instrument${items.length === 1 ? "" : "s"}`;
+    countLbl.textContent = `${total} Instrument${total === 1 ? "" : "s"}`;
   }
 
-  if (!items.length) {
+  const arrowEl = document.getElementById("wlSortArrow");
+  if (arrowEl) arrowEl.textContent = state.wlSortAsc ? "▲" : "▼";
+
+  if (!total) {
     if (emptyEl) emptyEl.classList.remove("hidden");
     if (tableWrap) tableWrap.classList.add("hidden");
-    itemsBody.innerHTML = "";
+    if (itemsBody) itemsBody.innerHTML = "";
     return;
   }
 
   if (emptyEl) emptyEl.classList.add("hidden");
   if (tableWrap) tableWrap.classList.remove("hidden");
 
-  // Group items by category like TradingView (INTERNATIONAL / INDICES / COMMODITIES...)
-  const groups = {};
-  for (const it of items) {
-    const grp = (it.kind || "OTHER").replace("_", " ");
-    if (!groups[grp]) groups[grp] = [];
-    groups[grp].push(it);
-  }
-
-  const dotColors = {
-    INDIAN_INDEX: "#10b981",
-    INDIAN_STOCK: "#3b82f6",
-    GLOBAL_INDEX: "#0ea5e9",
-    GLOBAL_STOCK: "#6366f1",
-    COMMODITY: "#f59e0b",
-    CRYPTO: "#f97316",
-    FOREX: "#14b8a6",
-    VOLATILITY: "#ec4899",
-    OPTION: "#a855f7",
-  };
+  items.sort((a, b) => {
+    const la = String(a.label || a.symbol || "").toUpperCase();
+    const lb = String(b.label || b.symbol || "").toUpperCase();
+    return state.wlSortAsc ? la.localeCompare(lb) : lb.localeCompare(la);
+  });
 
   let html = "";
-  for (const [grpName, grpItems] of Object.entries(groups)) {
-    html += `<div class="tv-wl-cat-hdr">${grpName}</div>`;
-    for (const it of grpItems) {
-      const chgCls = it.change >= 0 ? "pos-txt" : "neg-txt";
-      const sign = it.change >= 0 ? "+" : "";
-      const dec = it.ltp < 10 ? 4 : 2;
-      const isAct = it.symbol.toUpperCase() === state.tvSymbol.toUpperCase() ? "active" : "";
-      const dot = dotColors[it.kind] || "#64748b";
-      html += `
-        <div class="tv-wl-row ${isAct}" data-symbol="${it.symbol}" data-label="${it.label}">
-          <span class="tv-wl-sym"><span class="tv-wl-dot" style="background:${dot}"></span>${it.label}</span>
-          <span class="mono">${fmtNum(it.ltp, dec)}</span>
-          <span class="${chgCls} mono">${sign}${fmtNum(it.change, dec)}</span>
-          <span class="${chgCls} mono">${sign}${fmtNum(it.change_pct, 2)}%</span>
-          <button class="rwl-del" data-symbol="${it.symbol}" title="Remove">✕</button>
-        </div>
-      `;
-    }
+  for (const it of items) {
+    const ltp = Number(it.ltp || 0);
+    const chg = Number(it.change || 0);
+    const chgPct = Number(it.change_pct || 0);
+    const low = Number(it.low ?? ltp);
+    const high = Number(it.high ?? ltp);
+    const dec = ltp > 0 && ltp < 10 ? 4 : 2;
+    const isPos = chg >= 0;
+    const chgCls = isPos ? "pos-txt" : "neg-txt";
+    const pctCls = isPos ? "pos" : "neg";
+    const isIndian = it.symbol.startsWith("NSE:") || it.symbol.startsWith("BSE:") || it.symbol.startsWith("MCX:");
+    const ccy = isIndian && !it.symbol.endsWith("-INDEX") ? "₹" : it.symbol.endsWith("-INDEX") || it.symbol.startsWith("^") ? "" : "$";
+    const span = high - low;
+    const pctPos = span > 0 ? Math.max(0, Math.min(100, ((ltp - low) / span) * 100)) : 50;
+    const initials = String(it.label || it.symbol || "ST").replace(/[^A-Z0-9]/gi, "").slice(0, 2).toUpperCase() || "ST";
+    const bgCol = wlBadgeColor(it.label || it.symbol);
+    const isAct = it.symbol.toUpperCase() === state.tvSymbol.toUpperCase() && state.tvChartOpen ? "active" : "";
+
+    html += `
+      <tr class="wl-row ${isAct}" data-symbol="${it.symbol}" data-label="${it.label}" title="Click row to view chart">
+        <td class="wl-td-inst">
+          <div class="wl-inst-cell">
+            <span class="wl-inst-avatar" style="background:${bgCol}">${initials}</span>
+            <div class="wl-inst-text">
+              <div class="wl-inst-sym">${it.label}</div>
+              <div class="wl-inst-name">${it.full_name || it.label}</div>
+            </div>
+          </div>
+        </td>
+        <td class="wl-td-num mono wl-ltp-cell">${ccy}${fmtNum(ltp, dec)}</td>
+        <td class="wl-td-range">
+          <div class="wl-range-wrap">
+            <span class="wl-rng-val mono">${ccy}${fmtNum(low, dec)}</span>
+            <div class="wl-rng-track">
+              <div class="wl-rng-fill"></div>
+              <span class="wl-rng-ptr" style="left:${pctPos.toFixed(1)}%">▼</span>
+            </div>
+            <span class="wl-rng-val mono">${ccy}${fmtNum(high, dec)}</span>
+          </div>
+        </td>
+        <td class="wl-td-num mono ${chgCls}">${fmtNum(chg, dec)}</td>
+        <td class="wl-td-center"><span class="wl-pct-pill ${pctCls} mono">${fmtNum(chgPct, 2)}</span></td>
+        <td class="wl-td-center">
+          <button class="wl-trash-btn rwl-del" data-symbol="${it.symbol}" type="button" title="Remove from watchlist">🗑</button>
+        </td>
+      </tr>
+    `;
   }
   itemsBody.innerHTML = html;
 
@@ -1180,7 +1209,7 @@ function renderCustomWatchlist(wl) {
     lastC.close = match.ltp;
     lastC.high = Math.max(lastC.high, match.ltp);
     lastC.low = Math.min(lastC.low, match.ltp);
-    if (state.activeView === "watchlist") drawTvChart();
+    if (state.activeView === "watchlist" && state.tvChartOpen) drawTvChart();
   }
 }
 
@@ -1209,9 +1238,12 @@ function buildSuggestionsList(query) {
 
   return baseCatalog
     .filter((item) => {
-      if (state.wlFilterKind !== "ALL" && item.kind !== state.wlFilterKind) return false;
       if (!q) return true;
-      return item.label.toUpperCase().includes(q) || item.symbol.toUpperCase().includes(q);
+      return (
+        item.label.toUpperCase().includes(q) ||
+        item.symbol.toUpperCase().includes(q) ||
+        String(item.full_name || "").toUpperCase().includes(q)
+      );
     })
     .slice(0, 18);
 }
@@ -1228,7 +1260,6 @@ function renderSuggestions(query) {
       (it) => `
       <button type="button" class="rwl-suggest-item" data-symbol="${it.symbol}" data-label="${it.label}" data-kind="${it.kind}">
         <span><strong>${it.label}</strong> <span style="color:var(--text-muted);font-size:10px">${it.symbol}</span></span>
-        <span class="kind-tag ${it.kind}">${it.kind}</span>
       </button>
     `
     )
@@ -1948,34 +1979,8 @@ function setupEventHandlers() {
   });
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest("#wlAddBar")) {
-      document.getElementById("rwlSuggestBox").classList.add("hidden");
-    }
-  });
-
-  document.getElementById("wlTabCatsStrip").addEventListener("click", (e) => {
-    const btn = e.target.closest(".wl-cat-btn");
-    if (!btn) return;
-    document.getElementById("wlAddBar").classList.remove("hidden");
-    setWatchlistCategoryFilter(btn.dataset.kind);
-    renderSuggestions(document.getElementById("rwlSearchInput").value);
-    document.getElementById("rwlSearchInput").focus();
-  });
-
-  document.getElementById("wlCategorySelect").addEventListener("change", (e) => {
-    setWatchlistCategoryFilter(e.target.value);
-    renderSuggestions(document.getElementById("rwlSearchInput").value);
-  });
-
-  document.getElementById("wlAddAllCatBtn").addEventListener("click", async () => {
-    if (state.wlFilterKind === "ALL" || state.wlFilterKind === "OPTION") return;
-    const res = await fetch(
-      `/api/watchlists/${state.wlSlot}/category?category=${encodeURIComponent(state.wlFilterKind)}`,
-      { method: "POST" }
-    );
-    if (res.ok) {
-      renderCustomWatchlist(await res.json());
-      sendWsUpdate();
+    if (!e.target.closest("#wlAddBar") && !e.target.closest("#wlOpenAddBtn")) {
+      document.getElementById("rwlSuggestBox")?.classList.add("hidden");
     }
   });
 
@@ -2151,11 +2156,9 @@ function setupEventHandlers() {
     addSymbolToWatchlist(searchInput.value);
   });
 
-  document.querySelectorAll(".rwl-filter").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      setWatchlistCategoryFilter(btn.dataset.kind);
-      renderSuggestions(searchInput.value);
-    });
+  document.getElementById("wlSortInst").addEventListener("click", () => {
+    state.wlSortAsc = !state.wlSortAsc;
+    if (state.wlData) renderCustomWatchlist(state.wlData);
   });
 
   document.getElementById("rwlSuggestBox").addEventListener("click", (e) => {
@@ -2173,31 +2176,35 @@ function setupEventHandlers() {
       if (res.ok) renderCustomWatchlist(await res.json());
       return;
     }
-    const row = e.target.closest(".tv-wl-row");
+    const row = e.target.closest(".wl-row");
     if (row) {
       state.tvSymbol = row.dataset.symbol;
       state.tvLabel = row.dataset.label || row.dataset.symbol;
+      setTvChartOpen(true);
       if (state.wlData) renderCustomWatchlist(state.wlData);
       loadTvChart();
     }
   });
 
-  // TradingView Chart Controls + Drawing Toolbar + Watchlist Hide/Open
-  function setTvWatchlistVisible(vis) {
-    state.tvWlVisible = Boolean(vis);
-    localStorage.setItem("stratdesk_tv_wl_vis", state.tvWlVisible ? "1" : "0");
-    document.getElementById("tvTerminal").classList.toggle("wl-hidden", !state.tvWlVisible);
-    document.getElementById("tvWlToggleBtn").textContent = state.tvWlVisible
-      ? "📋 Watchlist ▶"
-      : "📋 Watchlist ◀";
-    requestAnimationFrame(() => drawTvChart());
+  // Optional TradingView Chart Drawer toggle
+  function setTvChartOpen(open) {
+    state.tvChartOpen = Boolean(open);
+    const term = document.getElementById("tvTerminal");
+    const btn = document.getElementById("tvWlToggleBtn");
+    if (term) term.classList.toggle("hidden", !state.tvChartOpen);
+    if (btn) btn.textContent = state.tvChartOpen ? "✕ Close Chart" : "📈 Chart";
+    if (state.tvChartOpen) {
+      requestAnimationFrame(() => drawTvChart());
+    }
   }
 
   document.getElementById("tvWlToggleBtn").addEventListener("click", () => {
-    setTvWatchlistVisible(!state.tvWlVisible);
+    const next = !state.tvChartOpen;
+    setTvChartOpen(next);
+    if (next) loadTvChart();
   });
   document.getElementById("tvWlHideBtn").addEventListener("click", () => {
-    setTvWatchlistVisible(false);
+    setTvChartOpen(false);
   });
 
   document.getElementById("tvTfGroup").addEventListener("click", (e) => {
@@ -2262,9 +2269,6 @@ function setupEventHandlers() {
   });
 
   setupTvCanvasInteraction();
-
-  const savedTvWl = localStorage.getItem("stratdesk_tv_wl_vis");
-  if (savedTvWl === "0") setTvWatchlistVisible(false);
 }
 
 function loadTvDrawings() {

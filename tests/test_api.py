@@ -111,8 +111,12 @@ def test_watchlists_crud():
 
     r_add = client.post("/api/watchlists/5/items", json={"symbol": "TATAPOWER"})
     assert r_add.status_code == 200
-    syms = [it["symbol"] for it in r_add.json()["items"]]
+    items_added = r_add.json()["items"]
+    syms = [it["symbol"] for it in items_added]
     assert "NSE:TATAPOWER-EQ" in syms
+    tp_item = next(it for it in items_added if it["symbol"] == "NSE:TATAPOWER-EQ")
+    for field in ("ltp", "low", "high", "change", "change_pct", "full_name"):
+        assert field in tp_item
 
     r_del = client.delete("/api/watchlists/5/items?symbol=NSE:TATAPOWER-EQ")
     assert r_del.status_code == 200

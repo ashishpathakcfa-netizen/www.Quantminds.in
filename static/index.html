@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216g" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216h" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -529,10 +529,80 @@
         </div>
       </section>
 
-      <!-- VIEW: TRADINGVIEW CHARTING TERMINAL + ADJACENT HIDE/OPEN WATCHLIST -->
+      <!-- VIEW: 5 WATCHLISTS TABLE (+ OPTIONAL CHART DRAWER) -->
       <section id="view-watchlist" class="view-panel">
-        <div class="tv-terminal" id="tvTerminal">
-          <!-- 1. LEFT DRAWING TOOLBAR -->
+        <div class="wl-board" id="wlBoard">
+          <!-- Top Watchlist Tabs (W1-W5) & Chart Toggle -->
+          <div class="wl-board-top">
+            <div class="wl-pill-group" id="rwlSlotsBar">
+              <button class="wl-circle-pill active" data-slot="1" type="button">W1</button>
+              <button class="wl-circle-pill" data-slot="2" type="button">W2</button>
+              <button class="wl-circle-pill" data-slot="3" type="button">W3</button>
+              <button class="wl-circle-pill" data-slot="4" type="button">W4</button>
+              <button class="wl-circle-pill" data-slot="5" type="button">W5</button>
+            </div>
+            <div class="wl-top-right">
+              <input id="rwlNameInput" class="wl-title-input" type="text" value="Watchlist 1" title="Click to rename watchlist" />
+              <button id="tvWlToggleBtn" class="btn btn-outline wl-chart-toggle" type="button" title="Show / Hide TradingView Chart">📈 Chart</button>
+            </div>
+          </div>
+
+          <!-- Advance / Decline Bar -->
+          <div class="wl-adv-wrap" id="wlAdvDecWrap">
+            <div class="wl-adv-bar">
+              <div class="wl-adv-fill" id="wlAdvFill" style="width:50%"></div>
+              <div class="wl-dec-fill" id="wlDecFill" style="width:50%"></div>
+            </div>
+            <div class="wl-adv-meta">
+              <span class="wl-adv-stat pos"><span class="wl-adv-dot pos"></span><span id="wlUpLbl">0 Instruments (0.00% Up)</span></span>
+              <span class="wl-adv-stat neg"><span class="wl-adv-dot neg"></span><span id="wlDownLbl">0 Instruments (0.00% Down)</span></span>
+            </div>
+          </div>
+
+          <!-- Count & + Add Instruments -->
+          <div class="wl-subbar">
+            <span id="wlFullCountLbl" class="wl-inst-count">0 Instruments</span>
+            <div class="wl-subbar-actions">
+              <button id="wlOpenAddBtn" class="btn btn-wl-soft" type="button">+ Add Instruments</button>
+            </div>
+          </div>
+
+          <!-- Search & Add Instrument Box (No Asset Categories) -->
+          <div id="wlAddBar" class="wl-addbar-inline hidden">
+            <div class="rwl-input-row">
+              <input id="rwlSearchInput" type="text" placeholder="Search stock, index or option symbol (RELIANCE, HDFCBANK, ADANIENT, SBIN, TITAN, NIFTY...)" autocomplete="off" />
+              <button id="rwlAddBtn" class="btn btn-primary" type="button">+ Add</button>
+            </div>
+            <div id="rwlSuggestBox" class="rwl-suggest-box hidden"></div>
+          </div>
+
+          <!-- Empty State -->
+          <div id="wlEmptyState" class="wl-empty-state hidden">
+            <div class="wl-empty-icon">🔍</div>
+            <strong>Your Watchlist is Empty</strong>
+            <p class="muted-lbl">Click + Add Instruments to search and add stocks, indexes, or options</p>
+          </div>
+
+          <!-- Watchlist Table Card -->
+          <div id="wlFullTableWrap" class="wl-table-card">
+            <table class="wl-full-table">
+              <thead>
+                <tr>
+                  <th id="wlSortInst" class="wl-th-left wl-th-sort" title="Sort by Instrument">INSTRUMENT <span id="wlSortArrow">▲</span></th>
+                  <th class="wl-th-right">LTP</th>
+                  <th class="wl-th-center">TODAY'S RANGE</th>
+                  <th class="wl-th-right">TODAY'S CHANGE</th>
+                  <th class="wl-th-center">PERCENT CHG.</th>
+                  <th class="wl-th-center">ACTION</th>
+                </tr>
+              </thead>
+              <tbody id="rwlItemsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Optional TradingView Chart Drawer (hidden by default; opened via 📈 Chart) -->
+        <div class="tv-terminal wl-chart-drawer hidden" id="tvTerminal">
           <aside class="tv-draw-bar" id="tvDrawBar" aria-label="Drawing Tools">
             <button class="tv-tool-btn active" data-tool="crosshair" title="Crosshair">✛</button>
             <button class="tv-tool-btn" data-tool="trendline" title="Trend Line (click 2 points)">╱</button>
@@ -545,14 +615,12 @@
             <button class="tv-tool-btn" id="tvClearDrawBtn" title="Clear All Drawings on Symbol">🗑</button>
           </aside>
 
-          <!-- 2. CENTER CHART WORKSPACE -->
           <div class="tv-main-col">
-            <!-- Top Chart Bar -->
             <div class="tv-topbar">
               <div class="tv-top-left">
                 <div class="tv-sym-badge" id="tvSymBadge">
-                  <strong id="tvActiveLabel">S&amp;P 500</strong>
-                  <span id="tvActiveSym" class="muted-lbl mono">^GSPC</span>
+                  <strong id="tvActiveLabel">RELIANCE</strong>
+                  <span id="tvActiveSym" class="muted-lbl mono">NSE:RELIANCE-EQ</span>
                 </div>
                 <div class="tv-tf-group" id="tvTfGroup">
                   <button class="tv-tf-btn" data-tf="1m">1m</button>
@@ -579,14 +647,13 @@
               </div>
               <div class="tv-top-right">
                 <button id="tvResetZoomBtn" class="btn btn-ghost" type="button" title="Reset Chart View">Fit</button>
-                <button id="tvWlToggleBtn" class="btn btn-wl-soft" type="button" title="Hide / Open Watchlist">📋 Watchlist ▶</button>
+                <button id="tvWlHideBtn" class="btn btn-outline" type="button" title="Close Chart">✕ Close Chart</button>
               </div>
             </div>
 
-            <!-- Chart Canvas Area -->
             <div class="tv-canvas-wrap" id="tvCanvasWrap">
               <div class="tv-ohlc-overlay" id="tvOhlcOverlay">
-                <span id="tvOhlcTitle" style="font-weight:700;">S&amp;P 500 · 1D</span>
+                <span id="tvOhlcTitle" style="font-weight:700;">RELIANCE · 1D</span>
                 <span id="tvOhlcVals" class="mono">O -- H -- L -- C --</span>
                 <span id="tvOhlcDelta" class="delta-pill pos">--</span>
                 <span id="tvDrawHint" class="tv-draw-hint hidden">Click start point</span>
@@ -594,7 +661,6 @@
               <canvas id="tvCanvas"></canvas>
             </div>
 
-            <!-- Bottom Range & Clock Bar -->
             <div class="tv-bottom-bar">
               <div class="tv-range-group" id="tvRangeGroup">
                 <button class="tv-range-btn" data-bars="24">1D</button>
@@ -611,81 +677,6 @@
               </div>
             </div>
           </div>
-
-          <!-- 3. RIGHT ADJACENT HIDE/OPEN WATCHLIST PANEL -->
-          <aside class="tv-wl-panel" id="tvWlPanel">
-            <div class="tv-wl-head">
-              <div class="wl-pill-group" id="rwlSlotsBar">
-                <button class="wl-circle-pill active" data-slot="1" type="button">W1</button>
-                <button class="wl-circle-pill" data-slot="2" type="button">W2</button>
-                <button class="wl-circle-pill" data-slot="3" type="button">W3</button>
-                <button class="wl-circle-pill" data-slot="4" type="button">W4</button>
-                <button class="wl-circle-pill" data-slot="5" type="button">W5</button>
-              </div>
-              <div style="display:flex;align-items:center;gap:4px;">
-                <button id="wlOpenAddBtn" class="rail-head-toggle top-wl-toggle" type="button" title="Add Instruments &amp; Categories">+</button>
-                <button id="tvWlHideBtn" class="rail-head-toggle top-wl-toggle" type="button" title="Hide Watchlist">▶</button>
-              </div>
-            </div>
-
-            <div class="tv-wl-sub">
-              <input id="rwlNameInput" class="tv-wl-name" type="text" value="Watchlist 1" title="Click to rename watchlist" />
-              <span id="wlFullCountLbl" class="muted-lbl">0</span>
-            </div>
-
-            <!-- Add Instruments & 8 Asset Categories Drawer -->
-            <div id="wlAddBar" class="tv-wl-addbar hidden">
-              <div class="rwl-input-row">
-                <input id="rwlSearchInput" type="text" placeholder="Search symbol (AAPL, NIFTY, BTCUSDT, GC=F...)" autocomplete="off" />
-                <button id="rwlAddBtn" class="btn btn-primary" type="button">+</button>
-              </div>
-              <div class="tv-cat-row">
-                <select id="wlCategorySelect" class="source-select" style="flex:1;" title="Asset Category">
-                  <option value="ALL">All Categories</option>
-                  <option value="INDIAN_INDEX">Indian Indices</option>
-                  <option value="INDIAN_STOCK">Indian Stocks</option>
-                  <option value="GLOBAL_INDEX">Global Indices</option>
-                  <option value="GLOBAL_STOCK">Global Stocks</option>
-                  <option value="COMMODITY">Commodities</option>
-                  <option value="CRYPTO">Cryptocurrencies</option>
-                  <option value="FOREX">Forex</option>
-                  <option value="VOLATILITY">Volatility Indexes</option>
-                  <option value="OPTION">Options</option>
-                </select>
-                <button id="wlAddAllCatBtn" class="btn btn-outline" type="button" title="Add entire selected category">+ Category</button>
-              </div>
-              <div class="wl-tab-cats-strip" id="wlTabCatsStrip">
-                <button type="button" class="wl-cat-btn" data-kind="INDIAN_INDEX">Indian Indices</button>
-                <button type="button" class="wl-cat-btn" data-kind="INDIAN_STOCK">Indian Stocks</button>
-                <button type="button" class="wl-cat-btn" data-kind="GLOBAL_INDEX">Global Indices</button>
-                <button type="button" class="wl-cat-btn" data-kind="GLOBAL_STOCK">Global Stocks</button>
-                <button type="button" class="wl-cat-btn" data-kind="COMMODITY">Commodities</button>
-                <button type="button" class="wl-cat-btn" data-kind="CRYPTO">Crypto</button>
-                <button type="button" class="wl-cat-btn" data-kind="FOREX">Forex</button>
-                <button type="button" class="wl-cat-btn" data-kind="VOLATILITY">Volatility</button>
-                <button type="button" class="wl-cat-btn" data-kind="OPTION">Options</button>
-              </div>
-              <div id="rwlSuggestBox" class="rwl-suggest-box hidden"></div>
-            </div>
-
-            <div class="tv-wl-cols">
-              <span>Symbol</span>
-              <span>Last</span>
-              <span>Chg</span>
-              <span>Chg%</span>
-              <span></span>
-            </div>
-
-            <div id="wlEmptyState" class="wl-empty-state hidden">
-              <div class="wl-empty-icon">🔍</div>
-              <strong>Your Watchlist is Empty</strong>
-              <p class="muted-lbl">Click + above to add symbols</p>
-            </div>
-
-            <div id="wlFullTableWrap" class="tv-wl-scroll">
-              <div id="rwlItemsBody"></div>
-            </div>
-          </aside>
         </div>
       </section>
 
@@ -1106,6 +1097,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216g"></script>
+  <script src="/static/app.js?v=20261216h"></script>
 </body>
 </html>

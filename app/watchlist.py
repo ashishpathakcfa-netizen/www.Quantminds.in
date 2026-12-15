@@ -24,26 +24,27 @@ CATEGORIES: list[dict[str, str]] = [
 ]
 
 POPULAR_STOCKS: list[dict[str, Any]] = [
-    {"symbol": "NSE:RELIANCE-EQ", "label": "RELIANCE", "kind": "INDIAN_STOCK", "base": 1295.40, "ccy": "INR"},
-    {"symbol": "NSE:HDFCBANK-EQ", "label": "HDFCBANK", "kind": "INDIAN_STOCK", "base": 1785.20, "ccy": "INR"},
-    {"symbol": "NSE:ICICIBANK-EQ", "label": "ICICIBANK", "kind": "INDIAN_STOCK", "base": 1312.65, "ccy": "INR"},
-    {"symbol": "NSE:INFY-EQ", "label": "INFY", "kind": "INDIAN_STOCK", "base": 1942.80, "ccy": "INR"},
-    {"symbol": "NSE:TCS-EQ", "label": "TCS", "kind": "INDIAN_STOCK", "base": 4285.10, "ccy": "INR"},
-    {"symbol": "NSE:SBIN-EQ", "label": "SBIN", "kind": "INDIAN_STOCK", "base": 842.35, "ccy": "INR"},
-    {"symbol": "NSE:BHARTIARTL-EQ", "label": "BHARTIARTL", "kind": "INDIAN_STOCK", "base": 1648.90, "ccy": "INR"},
-    {"symbol": "NSE:LT-EQ", "label": "L&T", "kind": "INDIAN_STOCK", "base": 3745.00, "ccy": "INR"},
-    {"symbol": "NSE:AXISBANK-EQ", "label": "AXISBANK", "kind": "INDIAN_STOCK", "base": 1176.50, "ccy": "INR"},
-    {"symbol": "NSE:KOTAKBANK-EQ", "label": "KOTAKBANK", "kind": "INDIAN_STOCK", "base": 1798.40, "ccy": "INR"},
-    {"symbol": "NSE:BAJFINANCE-EQ", "label": "BAJFINANCE", "kind": "INDIAN_STOCK", "base": 7120.00, "ccy": "INR"},
-    {"symbol": "NSE:TATAMOTORS-EQ", "label": "TATAMOTORS", "kind": "INDIAN_STOCK", "base": 798.25, "ccy": "INR"},
-    {"symbol": "NSE:ITC-EQ", "label": "ITC", "kind": "INDIAN_STOCK", "base": 472.60, "ccy": "INR"},
-    {"symbol": "NSE:MARUTI-EQ", "label": "MARUTI", "kind": "INDIAN_STOCK", "base": 11420.00, "ccy": "INR"},
-    {"symbol": "NSE:SUNPHARMA-EQ", "label": "SUNPHARMA", "kind": "INDIAN_STOCK", "base": 1812.75, "ccy": "INR"},
-    {"symbol": "NSE:HINDUNILVR-EQ", "label": "HINDUNILVR", "kind": "INDIAN_STOCK", "base": 2415.30, "ccy": "INR"},
-    {"symbol": "NSE:ADANIENT-EQ", "label": "ADANIENT", "kind": "INDIAN_STOCK", "base": 2498.10, "ccy": "INR"},
-    {"symbol": "NSE:TATASTEEL-EQ", "label": "TATASTEEL", "kind": "INDIAN_STOCK", "base": 146.85, "ccy": "INR"},
-    {"symbol": "NSE:BAJAJFINSV-EQ", "label": "BAJAJFINSV", "kind": "INDIAN_STOCK", "base": 1665.40, "ccy": "INR"},
-    {"symbol": "NSE:TRENT-EQ", "label": "TRENT", "kind": "INDIAN_STOCK", "base": 6890.00, "ccy": "INR"},
+    {"symbol": "NSE:RELIANCE-EQ", "label": "RELIANCE", "full_name": "Reliance Industries Limited", "kind": "INDIAN_STOCK", "base": 1295.40, "ccy": "INR"},
+    {"symbol": "NSE:HDFCBANK-EQ", "label": "HDFCBANK", "full_name": "HDFC Bank Limited", "kind": "INDIAN_STOCK", "base": 875.20, "ccy": "INR"},
+    {"symbol": "NSE:ICICIBANK-EQ", "label": "ICICIBANK", "full_name": "ICICI Bank Limited", "kind": "INDIAN_STOCK", "base": 1312.65, "ccy": "INR"},
+    {"symbol": "NSE:INFY-EQ", "label": "INFY", "full_name": "Infosys Limited", "kind": "INDIAN_STOCK", "base": 1942.80, "ccy": "INR"},
+    {"symbol": "NSE:TCS-EQ", "label": "TCS", "full_name": "Tata Consultancy Services Limited", "kind": "INDIAN_STOCK", "base": 4285.10, "ccy": "INR"},
+    {"symbol": "NSE:SBIN-EQ", "label": "SBIN", "full_name": "State Bank of India", "kind": "INDIAN_STOCK", "base": 1126.35, "ccy": "INR"},
+    {"symbol": "NSE:BHARTIARTL-EQ", "label": "BHARTIARTL", "full_name": "Bharti Airtel Limited", "kind": "INDIAN_STOCK", "base": 1648.90, "ccy": "INR"},
+    {"symbol": "NSE:LT-EQ", "label": "L&T", "full_name": "Larsen & Toubro Limited", "kind": "INDIAN_STOCK", "base": 3745.00, "ccy": "INR"},
+    {"symbol": "NSE:AXISBANK-EQ", "label": "AXISBANK", "full_name": "Axis Bank Limited", "kind": "INDIAN_STOCK", "base": 1176.50, "ccy": "INR"},
+    {"symbol": "NSE:KOTAKBANK-EQ", "label": "KOTAKBANK", "full_name": "Kotak Mahindra Bank Limited", "kind": "INDIAN_STOCK", "base": 1798.40, "ccy": "INR"},
+    {"symbol": "NSE:BAJFINANCE-EQ", "label": "BAJFINANCE", "full_name": "Bajaj Finance Limited", "kind": "INDIAN_STOCK", "base": 7120.00, "ccy": "INR"},
+    {"symbol": "NSE:TATAMOTORS-EQ", "label": "TATAMOTORS", "full_name": "Tata Motors Limited", "kind": "INDIAN_STOCK", "base": 798.25, "ccy": "INR"},
+    {"symbol": "NSE:ITC-EQ", "label": "ITC", "full_name": "ITC Limited", "kind": "INDIAN_STOCK", "base": 472.60, "ccy": "INR"},
+    {"symbol": "NSE:MARUTI-EQ", "label": "MARUTI", "full_name": "Maruti Suzuki India Limited", "kind": "INDIAN_STOCK", "base": 11420.00, "ccy": "INR"},
+    {"symbol": "NSE:SUNPHARMA-EQ", "label": "SUNPHARMA", "full_name": "Sun Pharmaceutical Industries Limited", "kind": "INDIAN_STOCK", "base": 1812.75, "ccy": "INR"},
+    {"symbol": "NSE:HINDUNILVR-EQ", "label": "HINDUNILVR", "full_name": "Hindustan Unilever Limited", "kind": "INDIAN_STOCK", "base": 2415.30, "ccy": "INR"},
+    {"symbol": "NSE:ADANIENT-EQ", "label": "ADANIENT", "full_name": "Adani Enterprises Limited", "kind": "INDIAN_STOCK", "base": 2498.10, "ccy": "INR"},
+    {"symbol": "NSE:TITAN-EQ", "label": "TITAN", "full_name": "Titan Company Limited", "kind": "INDIAN_STOCK", "base": 4750.00, "ccy": "INR"},
+    {"symbol": "NSE:TATASTEEL-EQ", "label": "TATASTEEL", "full_name": "Tata Steel Limited", "kind": "INDIAN_STOCK", "base": 146.85, "ccy": "INR"},
+    {"symbol": "NSE:BAJAJFINSV-EQ", "label": "BAJAJFINSV", "full_name": "Bajaj Finserv Limited", "kind": "INDIAN_STOCK", "base": 1665.40, "ccy": "INR"},
+    {"symbol": "NSE:TRENT-EQ", "label": "TRENT", "full_name": "Trent Limited", "kind": "INDIAN_STOCK", "base": 6890.00, "ccy": "INR"},
 ]
 
 GLOBAL_INDICES: list[dict[str, Any]] = [
@@ -166,6 +167,13 @@ def infer_label(symbol: str) -> str:
         if s.endswith(suffix):
             s = s[: -len(suffix)]
     return s
+
+
+def infer_full_name(symbol: str) -> str:
+    u = symbol.strip().upper()
+    if u in CATALOG_BY_SYMBOL:
+        return str(CATALOG_BY_SYMBOL[u].get("full_name") or CATALOG_BY_SYMBOL[u]["label"])
+    return infer_label(symbol)
 
 
 def normalize_symbol(raw: str) -> str:
@@ -387,6 +395,7 @@ class WatchlistStore:
             {
                 "symbol": it["symbol"],
                 "label": it["label"],
+                "full_name": str(it.get("full_name") or it["label"]),
                 "kind": it["kind"],
                 "ccy": it.get("ccy", ""),
             }

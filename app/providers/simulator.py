@@ -125,11 +125,19 @@ class MarketSimulator:
                     "ltp": round(snap.spot, 2),
                     "change": round(snap.change, 2),
                     "change_pct": round(snap.change_pct, 2),
+                    "low": round(snap.spot * 0.994, 2),
+                    "high": round(snap.spot * 1.006, 2),
                 }
                 continue
             if u_sym in option_lookup:
                 ltp = option_lookup[u_sym]
-                out[sym] = {"ltp": round(ltp, 2), "change": 0.0, "change_pct": 0.0}
+                out[sym] = {
+                    "ltp": round(ltp, 2),
+                    "change": 0.0,
+                    "change_pct": 0.0,
+                    "low": round(ltp * 0.95, 2),
+                    "high": round(ltp * 1.05, 2),
+                }
                 continue
             if u_sym not in self._quote_prices:
                 # Deterministic starting seed for any custom symbol
@@ -140,7 +148,9 @@ class MarketSimulator:
             op = self._quote_opens.get(u_sym, ltp)
             chg = round(ltp - op, 2)
             pct = round((chg / op) * 100.0, 2) if op else 0.0
-            out[sym] = {"ltp": round(ltp, 2), "change": chg, "change_pct": pct}
+            lo = round(min(op, ltp) * 0.996, 2)
+            hi = round(max(op, ltp) * 1.005, 2)
+            out[sym] = {"ltp": round(ltp, 2), "change": chg, "change_pct": pct, "low": lo, "high": hi}
         return out
 
     def _build_expiries(self, spec: IndexSpec) -> list[ExpiryInfo]:
