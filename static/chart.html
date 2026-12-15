@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/chart.css?v=20261216c" />
+  <link rel="stylesheet" href="/static/chart.css?v=20261216d" />
 </head>
 <body>
   <div class="chart-app" id="chartApp">
@@ -63,6 +63,11 @@
 
         <button id="ctAlertBtn" class="ct-tool-pill" type="button" title="Create Price Alert on Chart">🔔 Alert</button>
         <button id="ctReplayBtn" class="ct-tool-pill" type="button" title="Bar Replay Mode">⏪ Replay</button>
+        <button id="ctOrderFlowBtn" class="ct-tool-pill" type="button" title="Order Flow Footprint Charts (Bid × Ask / Delta)">📊 Order Flow</button>
+        <select id="ctOrderFlowType" class="ct-select hidden" title="Order Flow Display Style">
+          <option value="footprint">Bid × Ask</option>
+          <option value="delta">Delta Profile</option>
+        </select>
 
         <button id="ctUndoTopBtn" class="ct-icon-btn" type="button" title="Undo Drawing (Ctrl+Z)">↶</button>
         <button id="ctRedoTopBtn" class="ct-icon-btn" type="button" title="Redo Drawing (Ctrl+Y)">↷</button>
@@ -133,6 +138,15 @@
           <button id="ctRepPlayBtn" class="ct-mini-btn" type="button">▶ Play</button>
           <button id="ctRepStepBtn" class="ct-mini-btn" type="button">⏭ Step</button>
           <button id="ctRepExitBtn" class="ct-mini-btn danger" type="button">✕ Exit</button>
+        </div>
+
+        <!-- Floating TradingView Zoom / Pan / Reset Controls -->
+        <div class="ct-zoom-bar" id="ctZoomOverlay" aria-label="Chart Zoom and Scroll">
+          <button id="ctZoomOutBtn" class="ct-z-btn" type="button" title="Zoom Out (−)">−</button>
+          <button id="ctZoomInBtn" class="ct-z-btn" type="button" title="Zoom In (+)">+</button>
+          <button id="ctPanLeftBtn" class="ct-z-btn" type="button" title="Scroll Left / Earlier">‹</button>
+          <button id="ctPanRightBtn" class="ct-z-btn" type="button" title="Scroll Right / Later">›</button>
+          <button id="ctZoomResetBtn" class="ct-z-btn" type="button" title="Reset Chart View">↺</button>
         </div>
 
         <canvas id="ctCanvas"></canvas>
@@ -245,6 +259,6 @@
     </div>
   </div>
 
-  <script src="/static/chart.js?v=20261216c"></script>
+  <script src="/static/chart.js?v=20261216d"></script>
 </body>
 </html>

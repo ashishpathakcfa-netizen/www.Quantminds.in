@@ -293,7 +293,7 @@ html[data-theme="dark"] .ct-ind-chip { background: rgba(19, 23, 34, 0.78); }
 /* REPLAY BAR */
 .ct-replay-bar {
   position: absolute;
-  bottom: 34px;
+  bottom: 62px;
   left: 50%;
   transform: translateX(-50%);
   background: var(--ct-panel);
@@ -305,6 +305,44 @@ html[data-theme="dark"] .ct-ind-chip { background: rgba(19, 23, 34, 0.78); }
   gap: 6px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
   z-index: 6;
+}
+
+/* FLOATING TRADINGVIEW ZOOM / PAN / RESET CONTROLS */
+.ct-zoom-bar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 6;
+  pointer-events: auto;
+}
+.ct-z-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-panel);
+  color: var(--ct-text);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  transition: transform 0.1s ease, border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+.ct-z-btn:hover {
+  border-color: var(--ct-accent);
+  color: var(--ct-accent);
+  background: var(--ct-elev);
+}
+.ct-z-btn:active {
+  transform: scale(0.94);
 }
 .ct-rep-badge {
   background: var(--ct-accent);

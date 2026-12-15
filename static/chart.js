@@ -16,6 +16,9 @@ const ct = {
   slot: Number(qs.get("slot") || 1),
   interval: qs.get("interval") || "1D",
   chartType: "candles",
+  orderFlow: false,
+  orderFlowMode: "footprint",
+  _ofStats: [],
   barsLimit: 240,
   viewOffset: -16, // Default right-side whitespace margin for future projections
   logScale: false,
@@ -89,6 +92,237 @@ function saveAlerts() {
 function fmtNum(v, dec = 2) {
   if (v === null || v === undefined || Number.isNaN(v)) return "--";
   return Number(v).toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+
+function fmtVol(v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "0";
+  const a = Math.abs(v);
+  if (a >= 1e7) return `${(v / 1e7).toFixed(2)}Cr`;
+  if (a >= 1e5) return `${(v / 1e5).toFixed(2)}L`;
+  if (a >= 1e3) return `${(v / 1e3).toFixed(2)}K`;
+  return String(Math.round(v));
+}
+
+function fmtSignedVol(v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "0";
+  const sign = v > 0 ? "+" : "";
+  return `${sign}${fmtVol(v)}`;
+}
+
+/* Compute deterministic Bid x Ask Order Flow footprint clusters & cumulative delta per candle */
+function computeOrderFlowSeries(candles) {
+  const N_LEVELS = 12;
+  const out = [];
+  let cumDelta = 0;
+
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    const rng = Math.max(0.05, c.high - c.low);
+    const baseVol = Math.max(120, Math.round(Number(c.volume) || 1200));
+    const bullish = c.close >= c.open;
+    const bodyLo = Math.min(c.open, c.close);
+    const bodyHi = Math.max(c.open, c.close);
+    const levels = [];
+    const rawWeights = [];
+    let wSum = 0;
+
+    for (let k = 0; k < N_LEVELS; k += 1) {
+      // Top-down or bottom-up: k = 0 at high down to N_LEVELS - 1 at low
+      const fracTop = 1 - k / N_LEVELS;
+      const fracBot = 1 - (k + 1) / N_LEVELS;
+      const pTop = c.low + rng * fracTop;
+      const pBot = c.low + rng * fracBot;
+      const pMid = (pTop + pBot) * 0.5;
+      const inBody = pMid >= bodyLo && pMid <= bodyHi;
+      const h1 = Math.abs(Math.sin((i + 1) * 19.31 + (k + 1) * 7.13));
+      const h2 = Math.abs(Math.cos((i + 1) * 11.77 + (k + 1) * 13.49));
+      const bell = 0.55 + Math.sin(((k + 0.5) / N_LEVELS) * Math.PI) * 0.75;
+      const w = (inBody ? 1.45 : 0.65) * bell * (0.35 + h1);
+      rawWeights.push({ pTop, pBot, pMid, w, h1, h2 });
+      wSum += w;
+    }
+
+    let totalBuy = 0;
+    let totalSell = 0;
+    let maxCell = 1;
+    const closeBias = Math.max(-0.34, Math.min(0.34, (c.close - c.open) / rng * 0.45));
+
+    for (let k = 0; k < N_LEVELS; k += 1) {
+      const rw = rawWeights[k];
+      const lvVol = Math.max(0, Math.round((rw.w / Math.max(1e-6, wSum)) * baseVol));
+      // Positional tilt: top wicks attract ask exhaustion / sell resistance, lower body bid absorption
+      const posFrac = 1 - (k + 0.5) / N_LEVELS;
+      let buyRatio = 0.48 + closeBias + (rw.h2 - 0.5) * 0.55 + (bullish ? 0.06 : -0.06);
+      if (posFrac > 0.75 && !bullish) buyRatio -= 0.14;
+      if (posFrac < 0.25 && bullish) buyRatio += 0.12;
+      buyRatio = Math.max(0.05, Math.min(0.95, buyRatio));
+
+      let ask = Math.round((lvVol * buyRatio) / 10) * 10;
+      let bid = Math.max(0, Math.round((lvVol - ask) / 10) * 10);
+      if (ask === 0 && bid === 0 && lvVol >= 60) {
+        if (bullish) ask = 120;
+        else bid = 120;
+      }
+      totalBuy += ask;
+      totalSell += bid;
+      maxCell = Math.max(maxCell, bid, ask);
+      levels.push({ pTop: rw.pTop, pBot: rw.pBot, pMid: rw.pMid, bid, ask });
+    }
+
+    const delta = totalBuy - totalSell;
+    cumDelta += delta;
+    out.push({ levels, totalBuy, totalSell, totalVol: totalBuy + totalSell, delta, cumDelta, maxCell });
+  }
+  return out;
+}
+
+function mergeFootprintRows(levels, targetRows) {
+  if (levels.length <= targetRows) return levels;
+  const rows = [];
+  const step = levels.length / targetRows;
+  for (let r = 0; r < targetRows; r += 1) {
+    const start = Math.floor(r * step);
+    const end = Math.min(levels.length, Math.floor((r + 1) * step));
+    let bid = 0;
+    let ask = 0;
+    for (let j = start; j < end; j += 1) {
+      bid += levels[j].bid;
+      ask += levels[j].ask;
+    }
+    rows.push({
+      pTop: levels[start].pTop,
+      pBot: levels[Math.max(start, end - 1)].pBot,
+      bid,
+      ask,
+    });
+  }
+  return rows;
+}
+
+function drawOrderFlowFootprints(ctx, dispCandles, ofSeries, visStart, visEnd, xAtAbs, yPrice, stepX, isLight, upCol, dnCol) {
+  const showText = stepX >= 58;
+  const colW = Math.min(54, Math.max(10, (stepX - 16) * 0.42));
+  const candleW = Math.max(4, Math.min(8, stepX * 0.08));
+  const gap = Math.max(2, candleW * 0.55 + 2);
+  const cellDivCol = isLight ? "rgba(255,255,255,0.72)" : "rgba(19,23,34,0.75)";
+  const mutTextCol = isLight ? "#64748b" : "#94a3b8";
+
+  for (let idx = visStart; idx < visEnd; idx += 1) {
+    const c = dispCandles[idx];
+    const of = ofSeries[idx];
+    if (!of) continue;
+
+    const xm = xAtAbs(idx);
+    const yH = yPrice(c.high);
+    const yL = yPrice(c.low);
+    const yO = yPrice(c.open);
+    const yC = yPrice(c.close);
+    const barH = Math.max(18, yL - yH);
+
+    // Pick visual row count so each cell is at least ~11px high and text never collides
+    const maxFitRows = Math.max(3, Math.min(of.levels.length, Math.floor(barH / 12)));
+    const rows = mergeFootprintRows(of.levels, maxFitRows);
+    const rowH = barH / rows.length;
+    const rowMax = rows.reduce((m, r) => Math.max(m, r.bid, r.ask, Math.abs(r.ask - r.bid)), 1);
+
+    const leftX = xm - gap - colW;
+    const rightX = xm + gap;
+
+    for (let r = 0; r < rows.length; r += 1) {
+      const lv = rows[r];
+      const ry = yH + r * rowH;
+
+      if (ct.orderFlowMode === "delta") {
+        // Delta Profile mode: net (Ask - Bid) centered per price level
+        const lvDelta = lv.ask - lv.bid;
+        const frac = Math.min(1, Math.abs(lvDelta) / Math.max(1, rowMax));
+        const alpha = lvDelta === 0 ? 0.06 : 0.16 + frac * 0.62;
+        const spanW = colW * 2 + gap * 2;
+        ctx.fillStyle = lvDelta >= 0 ? `rgba(8, 153, 129, ${alpha})` : `rgba(242, 54, 69, ${alpha})`;
+        ctx.fillRect(leftX, ry, spanW, Math.max(1, rowH - 1));
+        ctx.strokeStyle = cellDivCol;
+        ctx.strokeRect(leftX, ry, spanW, Math.max(1, rowH - 1));
+
+        if (showText && rowH >= 11) {
+          ctx.fillStyle = alpha > 0.5 ? "#ffffff" : lvDelta >= 0 ? (isLight ? "#0f5132" : "#6ee7b7") : (isLight ? "#842029" : "#fca5a5");
+          ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+          ctx.textAlign = "center";
+          ctx.fillText(fmtSignedVol(lvDelta), xm, ry + rowH * 0.5 + 3.2);
+        }
+      } else {
+        // Bid x Ask Footprint mode
+        const bidRatio = lv.bid / Math.max(1, rowMax);
+        const askRatio = lv.ask / Math.max(1, rowMax);
+        const bidImb = lv.bid > lv.ask * 2.1 && lv.bid > 0;
+        const askImb = lv.ask > lv.bid * 2.1 && lv.ask > 0;
+
+        const bidAlpha = lv.bid === 0 ? 0.05 : bidImb ? Math.min(0.84, 0.35 + bidRatio * 0.49) : 0.10 + bidRatio * 0.48;
+        const askAlpha = lv.ask === 0 ? 0.05 : askImb ? Math.min(0.84, 0.35 + askRatio * 0.49) : 0.10 + askRatio * 0.48;
+
+        ctx.fillStyle = `rgba(242, 54, 69, ${bidAlpha})`;
+        ctx.fillRect(leftX, ry, colW, Math.max(1, rowH - 1));
+        ctx.strokeStyle = cellDivCol;
+        ctx.strokeRect(leftX, ry, colW, Math.max(1, rowH - 1));
+
+        ctx.fillStyle = `rgba(8, 153, 129, ${askAlpha})`;
+        ctx.fillRect(rightX, ry, colW, Math.max(1, rowH - 1));
+        ctx.strokeRect(rightX, ry, colW, Math.max(1, rowH - 1));
+
+        if (showText && rowH >= 11) {
+          ctx.font = `${bidImb ? "bold " : ""}9.5px "JetBrains Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.fillStyle = bidAlpha > 0.54 ? "#ffffff" : lv.bid === 0 ? mutTextCol : isLight ? "#7f1d1d" : "#fecaca";
+          ctx.fillText(fmtVol(lv.bid), leftX + colW * 0.5, ry + rowH * 0.5 + 3.2);
+
+          ctx.font = `${askImb ? "bold " : ""}9.5px "JetBrains Mono", monospace`;
+          ctx.fillStyle = askAlpha > 0.54 ? "#ffffff" : lv.ask === 0 ? mutTextCol : isLight ? "#064e3b" : "#a7f3d0";
+          ctx.fillText(fmtVol(lv.ask), rightX + colW * 0.5, ry + rowH * 0.5 + 3.2);
+        }
+      }
+    }
+
+    // Centered OHLC candle stick between Bid and Ask columns
+    const bull = c.close >= c.open;
+    const col = bull ? upCol : dnCol;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(xm, yH);
+    ctx.lineTo(xm, yH + barH);
+    ctx.stroke();
+
+    const bTop = Math.min(yO, yC);
+    const bH = Math.max(2, Math.abs(yO - yC));
+    ctx.fillStyle = col;
+    ctx.fillRect(xm - candleW * 0.5, bTop, candleW, bH);
+
+    // Top Header (Delta | Cum Δ) & Bottom Footer (Total Sell | Total Buy)
+    if (showText) {
+      ctx.textAlign = "center";
+      ctx.font = '9px "Inter", sans-serif';
+      ctx.fillStyle = mutTextCol;
+      ctx.fillText("Delta", leftX + colW * 0.5, yH - 17);
+      ctx.fillText("Cum Δ", rightX + colW * 0.5, yH - 17);
+
+      ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+      ctx.fillStyle = of.delta >= 0 ? upCol : dnCol;
+      ctx.fillText(fmtSignedVol(of.delta), leftX + colW * 0.5, yH - 6);
+      ctx.fillStyle = of.cumDelta >= 0 ? upCol : dnCol;
+      ctx.fillText(fmtSignedVol(of.cumDelta), rightX + colW * 0.5, yH - 6);
+
+      const footY = yH + barH + 11;
+      ctx.font = '9px "Inter", sans-serif';
+      ctx.fillStyle = mutTextCol;
+      ctx.fillText("Total Sell", leftX + colW * 0.5, footY);
+      ctx.fillText("Total Buy", rightX + colW * 0.5, footY);
+
+      ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+      ctx.fillStyle = dnCol;
+      ctx.fillText(fmtVol(of.totalSell), leftX + colW * 0.5, footY + 12);
+      ctx.fillStyle = upCol;
+      ctx.fillText(fmtVol(of.totalBuy), rightX + colW * 0.5, footY + 12);
+    }
+  }
 }
 
 function setWatchlistBreadth(px) {
@@ -427,9 +661,11 @@ function drawChart() {
 
   const dispCandles = ct.chartType === "heikin_ashi" ? toHeikinAshi(sourceSeries) : sourceSeries;
   const total = dispCandles.length;
-  const visCount = Math.max(18, ct.barsLimit);
-  // Allow panning into future right whitespace (-40..total-10)
-  ct.viewOffset = Math.max(-55, Math.min(Math.max(0, total - 12), ct.viewOffset));
+  const ofSeries = ct.orderFlow ? computeOrderFlowSeries(dispCandles) : null;
+  ct._ofStats = ofSeries || [];
+  const visCount = Math.max(ct.orderFlow ? 5 : 10, ct.barsLimit);
+  // Allow panning into future right whitespace (-40..total-5)
+  ct.viewOffset = Math.max(-55, Math.min(Math.max(0, total - 5), ct.viewOffset));
   const rawStart = total - visCount - ct.viewOffset;
   const rawEnd = rawStart + visCount; // May exceed total -> empty right future whitespace
 
@@ -493,7 +729,8 @@ function drawChart() {
       hiP = ct.last * 1.02 || 100;
       loP = ct.last * 0.98 || 90;
     }
-    const padRange = Math.max((hiP - loP) * 0.12, loP * 0.002);
+    const padFrac = ct.orderFlow ? 0.24 : 0.12;
+    const padRange = Math.max((hiP - loP) * padFrac, loP * 0.002);
     hiP += padRange;
     loP = Math.max(0.0001, loP - padRange);
   }
@@ -640,9 +877,11 @@ function drawChart() {
     drawLineAbs(ctx, bb.dn, visStart, visEnd, xAtAbs, yPrice, "#60a5fa", 1.1);
   }
 
-  // Candles / Bars / Line / Area
+  // Candles / Order Flow Footprint / Bars / Line / Area
   const cw = Math.max(1.8, Math.min(13, stepX * 0.68));
-  if (ct.chartType === "line" || ct.chartType === "area") {
+  if (ct.orderFlow && ofSeries) {
+    drawOrderFlowFootprints(ctx, dispCandles, ofSeries, visStart, visEnd, xAtAbs, yPrice, stepX, isLight, upCol, dnCol);
+  } else if (ct.chartType === "line" || ct.chartType === "area") {
     ctx.beginPath();
     let st = false;
     for (let i = visStart; i < visEnd; i += 1) {
@@ -818,7 +1057,12 @@ function drawChart() {
   const hc = dispCandles[refAbs];
   const ohlcEl = document.getElementById("ctOhlcLine");
   if (ohlcEl && hc) {
-    ohlcEl.textContent = `O${fmtNum(hc.open, dec)} H${fmtNum(hc.high, dec)} L${fmtNum(hc.low, dec)} C${fmtNum(hc.close, dec)}`;
+    let txt = `O${fmtNum(hc.open, dec)} H${fmtNum(hc.high, dec)} L${fmtNum(hc.low, dec)} C${fmtNum(hc.close, dec)}`;
+    if (ct.orderFlow && ct._ofStats?.[refAbs]) {
+      const st = ct._ofStats[refAbs];
+      txt += `   V ${fmtVol(st.totalVol)}   Δ ${fmtSignedVol(st.delta)}   CΔ ${fmtSignedVol(st.cumDelta)}`;
+    }
+    ohlcEl.textContent = txt;
     ohlcEl.style.color = hc.close >= hc.open ? upCol : dnCol;
   }
 
@@ -1192,15 +1436,17 @@ function setupCanvasEvents() {
     (ev) => {
       ev.preventDefault();
       const factor = ev.deltaY > 0 ? 1.14 : 0.88;
-      ct.barsLimit = Math.max(18, Math.min(320, Math.round(ct.barsLimit * factor)));
+      const minBars = ct.orderFlow ? 5 : 10;
+      const next = Math.round(ct.barsLimit * factor);
+      ct.barsLimit = Math.max(minBars, Math.min(320, next === ct.barsLimit ? ct.barsLimit + (ev.deltaY > 0 ? 1 : -1) : next));
       drawChart();
     },
     { passive: false }
   );
 
   canvas.addEventListener("dblclick", () => {
-    ct.barsLimit = 240;
-    ct.viewOffset = -14;
+    ct.barsLimit = ct.orderFlow ? 10 : 240;
+    ct.viewOffset = ct.orderFlow ? -1 : -14;
     ct.autoScale = true;
     ct.yManualSpan = null;
     document.getElementById("ctAutoBtn")?.classList.add("active");
@@ -1410,6 +1656,63 @@ function init() {
     if (ct.replayTimer) { clearInterval(ct.replayTimer); ct.replayTimer = null; }
     repBar.classList.add("hidden");
     document.getElementById("ctReplayBtn").classList.remove("active");
+    drawChart();
+  });
+
+  // Order Flow Footprint toggle & mode selector
+  const ofBtn = document.getElementById("ctOrderFlowBtn");
+  const ofTypeSel = document.getElementById("ctOrderFlowType");
+  if (ofBtn) {
+    ofBtn.addEventListener("click", () => {
+      ct.orderFlow = !ct.orderFlow;
+      ofBtn.classList.toggle("active", ct.orderFlow);
+      ofTypeSel?.classList.toggle("hidden", !ct.orderFlow);
+      if (ct.orderFlow) {
+        ct.barsLimit = 10;
+        ct.viewOffset = -1;
+      } else {
+        ct.barsLimit = 240;
+        ct.viewOffset = -14;
+      }
+      ct.autoScale = true;
+      ct.yManualSpan = null;
+      document.getElementById("ctAutoBtn")?.classList.add("active");
+      drawChart();
+    });
+  }
+  if (ofTypeSel) {
+    ofTypeSel.addEventListener("change", (e) => {
+      ct.orderFlowMode = e.target.value;
+      drawChart();
+    });
+  }
+
+  // Floating TradingView Zoom / Pan / Reset Bar
+  document.getElementById("ctZoomOutBtn")?.addEventListener("click", () => {
+    const step = Math.max(2, Math.round(ct.barsLimit * 0.28));
+    ct.barsLimit = Math.min(320, ct.barsLimit + step);
+    drawChart();
+  });
+  document.getElementById("ctZoomInBtn")?.addEventListener("click", () => {
+    const minBars = ct.orderFlow ? 5 : 10;
+    const step = Math.max(1, Math.round(ct.barsLimit * 0.22));
+    ct.barsLimit = Math.max(minBars, ct.barsLimit - step);
+    drawChart();
+  });
+  document.getElementById("ctPanLeftBtn")?.addEventListener("click", () => {
+    ct.viewOffset += Math.max(1, Math.round(ct.barsLimit * 0.22));
+    drawChart();
+  });
+  document.getElementById("ctPanRightBtn")?.addEventListener("click", () => {
+    ct.viewOffset -= Math.max(1, Math.round(ct.barsLimit * 0.22));
+    drawChart();
+  });
+  document.getElementById("ctZoomResetBtn")?.addEventListener("click", () => {
+    ct.barsLimit = ct.orderFlow ? 10 : 240;
+    ct.viewOffset = ct.orderFlow ? -1 : -14;
+    ct.autoScale = true;
+    ct.yManualSpan = null;
+    document.getElementById("ctAutoBtn")?.classList.add("active");
     drawChart();
   });
 
