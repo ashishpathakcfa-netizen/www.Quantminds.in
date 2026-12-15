@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import random
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -14,6 +16,10 @@ from app.watchlist import CATALOG_BY_SYMBOL, STOCK_BASE_MAP
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
+# In-memory cache of (fetched_ts, candles, source) per (symbol, interval)
+_OHLCV_CACHE: dict[tuple[str, str], tuple[float, list[dict[str, Any]], str]] = {}
+_CACHE_TTL_SECS = 300.0
+
 INTERVAL_CONFIG: dict[str, dict[str, Any]] = {
     "1m": {"fyers": "1", "yahoo": "1m", "range": "1d", "binance": "1m", "secs": 60, "count": 200},
     "3m": {"fyers": "3", "yahoo": "2m", "range": "5d", "binance": "3m", "secs": 180, "count": 200},
@@ -22,8 +28,8 @@ INTERVAL_CONFIG: dict[str, dict[str, Any]] = {
     "30m": {"fyers": "30", "yahoo": "30m", "range": "1mo", "binance": "30m", "secs": 1800, "count": 200},
     "1h": {"fyers": "60", "yahoo": "60m", "range": "3mo", "binance": "1h", "secs": 3600, "count": 200},
     "4h": {"fyers": "240", "yahoo": "60m", "range": "6mo", "binance": "4h", "secs": 14400, "count": 200},
-    "1D": {"fyers": "D", "yahoo": "1d", "range": "2y", "binance": "1d", "secs": 86400, "count": 240},
-    "1W": {"fyers": "W", "yahoo": "1wk", "range": "5y", "binance": "1w", "secs": 604800, "count": 200},
+    "1D": {"fyers": "D", "yahoo": "1d", "range": "10y", "binance": "1d", "secs": 86400, "count": 2600},
+    "1W": {"fyers": "W", "yahoo": "1wk", "range": "10y", "binance": "1w", "secs": 604800, "count": 520},
     "1M": {"fyers": "M", "yahoo": "1mo", "range": "10y", "binance": "1M", "secs": 2592000, "count": 120},
 }
 
@@ -35,18 +41,30 @@ def _synth_ohlcv(symbol: str, base_price: float, interval: str) -> list[dict[str
     rng = random.Random(sum(ord(c) for c in symbol.upper()) * 131 + secs)
 
     now = datetime.now(IST)
+    # Build timestamps: for 1D use trading weekdays so 2600 bars spans ~10 calendar years
+    timestamps: list[datetime] = []
+    if secs == 86400:
+        cur = now
+        while len(timestamps) < count:
+            if cur.weekday() < 5:
+                timestamps.append(cur)
+            cur -= timedelta(days=1)
+        timestamps.reverse()
+    else:
+        timestamps = [now - timedelta(seconds=(count - 1 - i) * secs) for i in range(count)]
+
     # Build backwards from base_price so latest candle closes near base_price
     closes = [base_price]
     vol_pct = 0.0025 if secs <= 300 else (0.006 if secs <= 14400 else 0.0115)
     for _ in range(count - 1):
-        prev = closes[-1] / (1.0 + rng.gauss(0.0004, vol_pct))
+        prev = closes[-1] / (1.0 + rng.gauss(0.00035, vol_pct))
         closes.append(max(0.01, prev))
     closes.reverse()
 
     decimals = 4 if base_price < 10 else 2
     candles: list[dict[str, Any]] = []
     for i in range(count):
-        ts = now - timedelta(seconds=(count - 1 - i) * secs)
+        ts = timestamps[i]
         cl = round(closes[i], decimals)
         op = round(closes[i - 1] if i > 0 else cl * (1.0 - rng.gauss(0, vol_pct * 0.4)), decimals)
         wick_up = abs(rng.gauss(0, vol_pct * 0.55)) * max(op, cl)
@@ -76,6 +94,7 @@ def _yahoo_symbol(symbol: str) -> str | None:
             "BANKNIFTY": "^NSEBANK",
             "SENSEX": "^BSESN",
             "FINNIFTY": "NIFTY_FIN_SERVICE.NS",
+            "MIDCPNIFTY": "NIFTY_MIDCAP_100.NS",
         }
         return mapping.get(u)
     if u.startswith("NSE:") and u.endswith("-EQ"):
@@ -87,6 +106,51 @@ def _yahoo_symbol(symbol: str) -> str | None:
     if ":" not in u and not u.endswith("USDT"):
         return u
     return None
+
+
+def _fetch_fyers_chunks(
+    fyers_client: Any,
+    fyers_sym: str,
+    resolution: str,
+    secs: int,
+    total_days: int,
+    chunk_days: int,
+) -> list[dict[str, Any]]:
+    """Fetch up to `total_days` of Fyers history in `chunk_days` windows (Fyers caps ~366d/req)."""
+    now_d = datetime.now(IST).date()
+    by_ts: dict[int, dict[str, Any]] = {}
+    end_d = now_d
+    earliest_d = now_d - timedelta(days=total_days)
+
+    while end_d > earliest_d:
+        start_d = max(earliest_d, end_d - timedelta(days=chunk_days))
+        res = fyers_client.history(
+            data={
+                "symbol": fyers_sym,
+                "resolution": resolution,
+                "date_format": "1",
+                "range_from": start_d.isoformat(),
+                "range_to": end_d.isoformat(),
+                "cont_flag": "1",
+            }
+        )
+        if not (isinstance(res, dict) and res.get("s") == "ok" and res.get("candles")):
+            break
+        for row in res["candles"]:
+            t_i = int(row[0])
+            ts = datetime.fromtimestamp(t_i, tz=IST)
+            by_ts[t_i] = {
+                "ts": t_i,
+                "time": ts.strftime("%d %b %y") if secs >= 86400 else ts.strftime("%d %b %H:%M"),
+                "open": float(row[1]),
+                "high": float(row[2]),
+                "low": float(row[3]),
+                "close": float(row[4]),
+                "volume": int(row[5]),
+            }
+        end_d = start_d - timedelta(days=1)
+
+    return [by_ts[k] for k in sorted(by_ts.keys())]
 
 
 async def fetch_ohlcv(
@@ -106,74 +170,82 @@ async def fetch_ohlcv(
 
     candles: list[dict[str, Any]] = []
     source = "simulated"
+    cache_key = (sym_u, interval)
+    cached = _OHLCV_CACHE.get(cache_key)
+    if cached and (time.time() - cached[0]) < _CACHE_TTL_SECS:
+        candles = [dict(c) for c in cached[1]]
+        source = cached[2]
 
-    # 1. Fyers historical API if configured & NSE/BSE symbol
+    # 1. Fyers historical API (chunked up to 10 years = 3650 days on D/W/M)
     fyers_sym = INDICES[sym_u].fyers_symbol if sym_u in INDICES else sym_u
-    if fyers_client is not None and (fyers_sym.startswith("NSE:") or fyers_sym.startswith("BSE:")):
+    if not candles and fyers_client is not None and (fyers_sym.startswith("NSE:") or fyers_sym.startswith("BSE:")):
         try:
-            now_d = datetime.now(IST).date()
-            days_back = 720 if cfg["fyers"] in ("D", "W", "M") else 30
-            res = fyers_client.history(
-                data={
-                    "symbol": fyers_sym,
-                    "resolution": cfg["fyers"],
-                    "date_format": "1",
-                    "range_from": (now_d - timedelta(days=days_back)).isoformat(),
-                    "range_to": now_d.isoformat(),
-                    "cont_flag": "1",
-                }
+            total_days = 3650 if cfg["fyers"] in ("D", "W", "M") else 30
+            chunk_days = 360 if cfg["fyers"] in ("D", "W", "M") else 30
+            candles = await asyncio.to_thread(
+                _fetch_fyers_chunks,
+                fyers_client,
+                fyers_sym,
+                cfg["fyers"],
+                int(cfg["secs"]),
+                total_days,
+                chunk_days,
             )
-            if isinstance(res, dict) and res.get("s") == "ok" and res.get("candles"):
-                for row in res["candles"][-240:]:
-                    ts = datetime.fromtimestamp(row[0], tz=IST)
-                    candles.append(
-                        {
-                            "ts": int(row[0]),
+            if candles:
+                candles = candles[-int(cfg["count"]):]
+                source = "fyers"
+        except Exception:
+            candles = []
+
+    # 2. Binance for Crypto (*USDT) - paginate backwards up to cfg["count"] bars (up to 10y daily)
+    if not candles and sym_u.endswith("USDT"):
+        try:
+            by_ts: dict[int, dict[str, Any]] = {}
+            end_ms: int | None = None
+            target = int(cfg["count"])
+            async with httpx.AsyncClient(timeout=4.5) as client:
+                while len(by_ts) < target:
+                    params: dict[str, Any] = {
+                        "symbol": sym_u,
+                        "interval": cfg["binance"],
+                        "limit": min(1000, target - len(by_ts)),
+                    }
+                    if end_ms is not None:
+                        params["endTime"] = end_ms
+                    r = await client.get("https://api.binance.com/api/v3/klines", params=params)
+                    if r.status_code != 200:
+                        break
+                    rows = r.json()
+                    if not rows:
+                        break
+                    for row in rows:
+                        t_i = int(row[0] // 1000)
+                        ts = datetime.fromtimestamp(row[0] / 1000.0, tz=IST)
+                        by_ts[t_i] = {
+                            "ts": t_i,
                             "time": ts.strftime("%d %b %y") if cfg["secs"] >= 86400 else ts.strftime("%d %b %H:%M"),
                             "open": float(row[1]),
                             "high": float(row[2]),
                             "low": float(row[3]),
                             "close": float(row[4]),
-                            "volume": int(row[5]),
+                            "volume": round(float(row[5]), 2),
                         }
-                    )
-                source = "fyers"
+                    if len(rows) < params["limit"]:
+                        break
+                    end_ms = int(rows[0][0]) - 1
+            if by_ts:
+                candles = [by_ts[k] for k in sorted(by_ts.keys())][-target:]
+                source = "binance"
         except Exception:
             candles = []
 
-    # 2. Binance for Crypto (*USDT)
-    if not candles and sym_u.endswith("USDT"):
-        try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
-                r = await client.get(
-                    "https://api.binance.com/api/v3/klines",
-                    params={"symbol": sym_u, "interval": cfg["binance"], "limit": cfg["count"]},
-                )
-                if r.status_code == 200:
-                    for row in r.json():
-                        ts = datetime.fromtimestamp(row[0] / 1000.0, tz=IST)
-                        candles.append(
-                            {
-                                "ts": int(row[0] // 1000),
-                                "time": ts.strftime("%d %b %y") if cfg["secs"] >= 86400 else ts.strftime("%d %b %H:%M"),
-                                "open": float(row[1]),
-                                "high": float(row[2]),
-                                "low": float(row[3]),
-                                "close": float(row[4]),
-                                "volume": round(float(row[5]), 2),
-                            }
-                        )
-                    source = "binance"
-        except Exception:
-            candles = []
-
-    # 3. Yahoo Finance for Global Indices, Global Stocks, Commodities, Forex, Volatility
+    # 3. Yahoo Finance for Global Indices, Global Stocks, Commodities, Forex, Indian Fallback (up to 10y)
     if not candles:
         y_sym = _yahoo_symbol(sym_u)
         if y_sym:
             try:
                 async with httpx.AsyncClient(
-                    timeout=4.5, headers={"User-Agent": "Mozilla/5.0"}
+                    timeout=5.5, headers={"User-Agent": "Mozilla/5.0"}
                 ) as client:
                     r = await client.get(
                         f"https://query1.finance.yahoo.com/v8/finance/chart/{y_sym}",
@@ -204,7 +276,7 @@ async def fetch_ohlcv(
                                         "volume": int(vols[i] or 0) if i < len(vols) else 0,
                                     }
                                 )
-                            candles = candles[-240:]
+                            candles = candles[-int(cfg["count"]):]
                             if candles:
                                 source = "yahoo"
             except Exception:
@@ -212,6 +284,14 @@ async def fetch_ohlcv(
 
     if not candles:
         candles = _synth_ohlcv(sym_u, float(base_p), interval)
+
+    _OHLCV_CACHE[cache_key] = (time.time(), [dict(c) for c in candles], source)
+
+    if live_spot and live_spot > 0 and candles:
+        dec = 4 if live_spot < 10 else 2
+        candles[-1]["close"] = round(float(live_spot), dec)
+        candles[-1]["high"] = round(max(float(candles[-1]["high"]), float(live_spot)), dec)
+        candles[-1]["low"] = round(min(float(candles[-1]["low"]), float(live_spot)), dec)
 
     last_c = candles[-1]
     prev_c = candles[-2] if len(candles) >= 2 else last_c

@@ -206,7 +206,7 @@ def test_chart_ohlcv_endpoint():
         res = client.get(f"/api/chart/ohlcv?symbol={sym}&interval=1D")
         assert res.status_code == 200
         body = res.json()
-        assert len(body["candles"]) >= 50
+        assert len(body["candles"]) >= 2000
         assert "open" in body["candles"][0] and "close" in body["candles"][0]
 
     res30 = client.get("/api/chart/ohlcv?symbol=NSE:RELIANCE-EQ&interval=30m")

@@ -884,7 +884,7 @@ function drawChart() {
   }
 
   // Candles / Order Flow Footprint / Bars / Line / Area
-  const cw = Math.max(1.8, Math.min(13, stepX * 0.68));
+  const cw = Math.max(0.8, Math.min(13, stepX * 0.72));
   if (ct.orderFlow && ofSeries) {
     drawOrderFlowFootprints(ctx, dispCandles, ofSeries, visStart, visEnd, xAtAbs, yPrice, stepX, isLight, upCol, dnCol);
   } else if (ct.chartType === "line" || ct.chartType === "area") {
@@ -1443,8 +1443,9 @@ function setupCanvasEvents() {
       ev.preventDefault();
       const factor = ev.deltaY > 0 ? 1.14 : 0.88;
       const minBars = ct.orderFlow ? 5 : 10;
+      const maxBars = Math.max(320, ct.candles.length || 2600);
       const next = Math.round(ct.barsLimit * factor);
-      ct.barsLimit = Math.max(minBars, Math.min(320, next === ct.barsLimit ? ct.barsLimit + (ev.deltaY > 0 ? 1 : -1) : next));
+      ct.barsLimit = Math.max(minBars, Math.min(maxBars, next === ct.barsLimit ? ct.barsLimit + (ev.deltaY > 0 ? 1 : -1) : next));
       drawChart();
     },
     { passive: false }
@@ -1554,11 +1555,25 @@ function init() {
     drawChart();
   });
 
-  document.getElementById("ctRangeBar").addEventListener("click", (e) => {
+  document.getElementById("ctRangeBar").addEventListener("click", async (e) => {
     const b = e.target.closest(".ct-range-btn");
     if (!b) return;
-    ct.barsLimit = Number(b.dataset.bars || 240);
+    const rangeTag = b.dataset.range || "";
+    let bars = Number(b.dataset.bars || 252);
+    // Switch to Daily timeframe automatically when selecting 1Y / 5Y / 10Y ranges from intraday intervals
+    if ((rangeTag === "1Y" || rangeTag === "5Y" || rangeTag === "10Y") && !["1D", "1W", "1M"].includes(ct.interval)) {
+      ct.interval = "1D";
+      document.querySelectorAll("#ctTfBar .ct-tf").forEach((x) => x.classList.toggle("active", x.dataset.tf === "1D"));
+      await loadChartData();
+    }
+    if (rangeTag === "ALL" || bars >= 9999) {
+      bars = Math.max(240, ct.candles.length || 2600);
+    }
+    ct.barsLimit = Math.min(Math.max(30, bars), Math.max(320, ct.candles.length || 2600));
     ct.viewOffset = -14;
+    ct.autoScale = true;
+    ct.yManualSpan = null;
+    document.getElementById("ctAutoBtn")?.classList.add("active");
     document.querySelectorAll("#ctRangeBar .ct-range-btn").forEach((x) => x.classList.toggle("active", x === b));
     drawChart();
   });
@@ -1695,8 +1710,9 @@ function init() {
 
   // Floating TradingView Zoom / Pan / Reset Bar
   document.getElementById("ctZoomOutBtn")?.addEventListener("click", () => {
+    const maxBars = Math.max(320, ct.candles.length || 2600);
     const step = Math.max(2, Math.round(ct.barsLimit * 0.28));
-    ct.barsLimit = Math.min(320, ct.barsLimit + step);
+    ct.barsLimit = Math.min(maxBars, ct.barsLimit + step);
     drawChart();
   });
   document.getElementById("ctZoomInBtn")?.addEventListener("click", () => {
