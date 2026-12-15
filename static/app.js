@@ -33,6 +33,10 @@ const state = {
     ifly_max_w: 500,
     ifly_mode: "risk",
     ifly_offset: 0,
+    strangle_min_w: 50,
+    strangle_max_w: 300,
+    straddle_offset: 0,
+    strangle_offset: 0,
   },
   iflyView: "both",
   fullscreenCard: null,
@@ -144,6 +148,10 @@ function resetParamsForStep(step) {
     ifly_max_w: step * 10,
     ifly_mode: state.params.ifly_mode || "risk",
     ifly_offset: 0,
+    strangle_min_w: step,
+    strangle_max_w: step * 6,
+    straddle_offset: 0,
+    strangle_offset: 0,
   };
   syncControlsUI();
 }
@@ -160,6 +168,8 @@ function syncControlsUI() {
     "cal_max_w",
     "ifly_min_w",
     "ifly_max_w",
+    "strangle_min_w",
+    "strangle_max_w",
   ];
   for (const k of keys) {
     const el = document.getElementById(`val-${k}`);
@@ -280,6 +290,70 @@ function renderMatrixTable(containerId, matrix, strategyKey, ratioStr, ltpMode =
         const hl = c.highlight ? "hl" : "";
         const expAttr = nearExpiryToken ? ` data-near-expiry="${nearExpiryToken}"` : "";
         html += `<td class="val-cell ${hl}" data-strategy="${strategyKey}" data-side="${matrix.side}" data-strike="${row.strike}" data-width="${c.width}" data-ratio="${ratioStr}"${expAttr}>${c.display}</td>`;
+      }
+    }
+    html += `</tr>`;
+  }
+  html += `</tbody></table>`;
+  el.innerHTML = html;
+}
+
+function renderStraddleTable(containerId, matrix) {
+  const el = document.getElementById(containerId);
+  if (!el || !matrix) return;
+  let html = `<table class="matrix-table stg-table"><thead>
+    <tr>
+      <th class="strike-hdr" rowspan="2">STRIKE</th>
+      <th class="stg-hdr-straddle" colspan="2">STRADDLE</th>
+      <th class="stg-hdr-call" colspan="2">CALL</th>
+      <th class="stg-hdr-put" colspan="2">PUT</th>
+    </tr>
+    <tr>
+      <th class="stg-sub-buy">BUY</th>
+      <th class="stg-sub-sell">SELL</th>
+      <th class="stg-sub-lbl">BID</th>
+      <th class="stg-sub-lbl">ASK</th>
+      <th class="stg-sub-lbl">BID</th>
+      <th class="stg-sub-lbl">ASK</th>
+    </tr>
+  </thead><tbody>`;
+  for (const row of matrix.rows || []) {
+    const atmTag = row.is_atm ? `<span class="atm-badge">ATM</span>` : "";
+    html += `<tr class="${row.is_atm ? "atm-row" : ""}">`;
+    html += `<td class="strike-cell">${row.strike}${atmTag}</td>`;
+    html += `<td class="val-cell stg-buy" data-strategy="straddle" data-side="BUY" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.buy}</td>`;
+    html += `<td class="val-cell stg-sell" data-strategy="straddle" data-side="SELL" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.sell}</td>`;
+    html += `<td class="stg-leg-cell">${row.call_bid}</td>`;
+    html += `<td class="stg-leg-cell">${row.call_ask}</td>`;
+    html += `<td class="stg-leg-cell">${row.put_bid}</td>`;
+    html += `<td class="stg-leg-cell">${row.put_ask}</td>`;
+    html += `</tr>`;
+  }
+  html += `</tbody></table>`;
+  el.innerHTML = html;
+}
+
+function renderStrangleTable(containerId, matrix) {
+  const el = document.getElementById(containerId);
+  if (!el || !matrix) return;
+  const widths = matrix.widths || [];
+  let hdr1 = `<th class="strike-hdr" rowspan="2">STRIKE</th>`;
+  let hdr2 = "";
+  for (const w of widths) {
+    hdr1 += `<th class="stg-hdr-width" colspan="2">${w}</th>`;
+    hdr2 += `<th class="stg-sub-buy">BUY</th><th class="stg-sub-sell">SELL</th>`;
+  }
+  let html = `<table class="matrix-table stg-table"><thead><tr>${hdr1}</tr><tr>${hdr2}</tr></thead><tbody>`;
+  for (const row of matrix.rows || []) {
+    const atmTag = row.is_atm ? `<span class="atm-badge">ATM</span>` : "";
+    html += `<tr class="${row.is_atm ? "atm-row" : ""}">`;
+    html += `<td class="strike-cell">${row.strike}${atmTag}</td>`;
+    for (const c of row.cells || []) {
+      if (c.buy === null || c.buy === undefined) {
+        html += `<td class="val-cell empty">-</td><td class="val-cell empty">-</td>`;
+      } else {
+        html += `<td class="val-cell stg-buy" data-strategy="strangle" data-side="BUY" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.buy}</td>`;
+        html += `<td class="val-cell stg-sell" data-strategy="strangle" data-side="SELL" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.sell}</td>`;
       }
     }
     html += `</tr>`;
@@ -493,6 +567,10 @@ function renderPayload(data) {
   renderMatrixTable("matrix-ifly-w1", ifly.week1, "iron_fly", iflyMode, "both_ltp", w1ExpToken);
   renderMatrixTable("matrix-ifly-w2", ifly.week2, "iron_fly", iflyMode, "both_ltp", w2ExpToken);
 
+  const stg = m.straddle_strangle || {};
+  renderStraddleTable("matrix-straddle", stg.straddle);
+  renderStrangleTable("matrix-strangle", stg.strangle);
+
   populateCalendarExpiries(data.expiries || []);
   populateStrikeSelects(data.option_chain || [], data.atm_strike, m);
 
@@ -569,6 +647,8 @@ function populateStrikeSelects(chain, atmStrike, matrices) {
     cal_call_offset: matrices?.calendar?.call?.center_strike ?? atmStrike,
     cal_put_offset: matrices?.calendar?.put?.center_strike ?? atmStrike,
     ifly_offset: matrices?.iron_fly?.week1?.center_strike ?? atmStrike,
+    straddle_offset: matrices?.straddle_strangle?.straddle?.center_strike ?? atmStrike,
+    strangle_offset: matrices?.straddle_strangle?.strangle?.center_strike ?? atmStrike,
   };
   const strikes = chain.map((r) => r.strike);
   document.querySelectorAll(".strike-select").forEach((sel) => {

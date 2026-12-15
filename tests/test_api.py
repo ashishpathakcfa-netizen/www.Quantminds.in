@@ -47,6 +47,7 @@ def test_state_payoff_and_screener():
         "broken_wing_butterfly",
         "calendar",
         "iron_fly",
+        "straddle_strangle",
     }
     for k in (
         "current_straddle",

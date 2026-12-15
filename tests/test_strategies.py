@@ -7,6 +7,8 @@ from app.strategies import (
     compute_all_matrices,
     compute_matrix,
     compute_payoff,
+    compute_straddle_matrix,
+    compute_strangle_matrix,
 )
 
 
@@ -151,7 +153,14 @@ def test_compute_payoff_butterfly():
     assert isinstance(payoff["max_loss_unit"], float)
     assert len(payoff["curve"]) == 61
     all_m = compute_all_matrices(chain)
-    assert set(all_m.keys()) == {"ratio", "custom_butterfly", "broken_wing_butterfly", "calendar", "iron_fly"}
+    assert set(all_m.keys()) == {
+        "ratio",
+        "custom_butterfly",
+        "broken_wing_butterfly",
+        "calendar",
+        "iron_fly",
+        "straddle_strangle",
+    }
 
     # With a 49-strike chain (ATM +- 24), all strategy matrices render 21 strikes (1 ATM + 10 ITM + 10 OTM)
     from app.providers.simulator import MarketSimulator
@@ -232,3 +241,48 @@ def test_ratio_presets_and_strike_offset():
     m_base = compute_matrix(chain, "ratio", "CE", 50, 300, "1:4", rows_each_side=4, strike_offset=0)
     m_up = compute_matrix(chain, "ratio", "CE", 50, 300, "1:4", rows_each_side=4, strike_offset=-2)
     assert m_up["rows"][0]["strike"] < m_base["rows"][0]["strike"]
+
+
+def test_straddle_and_strangle_bid_ask():
+    chain = make_test_chain()
+    # Assign explicit bid/ask on ATM 25900 and +/-50 wings, leaving other strikes at bid=0/ask=0 (LTP fallback)
+    chain.strikes[25900].call_bid = 19.0
+    chain.strikes[25900].call_ask = 20.0
+    chain.strikes[25900].put_bid = 4.0
+    chain.strikes[25900].put_ask = 5.0
+
+    chain.strikes[25950].call_bid = 9.0
+    chain.strikes[25950].call_ask = 11.0
+    chain.strikes[25850].put_bid = 7.0
+    chain.strikes[25850].put_ask = 8.0
+
+    st = compute_straddle_matrix(chain, rows_each_side=10, strike_offset=0)
+    assert len(st["rows"]) == 21
+    atm = next(r for r in st["rows"] if r["strike"] == 25900)
+    assert atm["call_bid"] == 19
+    assert atm["call_ask"] == 20
+    assert atm["put_bid"] == 4
+    assert atm["put_ask"] == 5
+    assert atm["buy"] == 25   # CE_ASK (20) + PE_ASK (5)
+    assert atm["sell"] == 23  # CE_BID (19) + PE_BID (4)
+
+    # Strike with zero bid/ask falls back cleanly to LTP
+    r25800 = next(r for r in st["rows"] if r["strike"] == 25800)
+    assert r25800["call_bid"] == 119
+    assert r25800["call_ask"] == 119
+
+    sg = compute_strangle_matrix(chain, min_w=50, max_w=100, rows_each_side=10, strike_offset=0)
+    assert sg["widths"] == [100, 50]
+    sg_atm = next(r for r in sg["rows"] if r["strike"] == 25900)
+    c50 = next(c for c in sg_atm["cells"] if c["width"] == 50)
+    # CE_ASK(25950)=11 + PE_ASK(25850)=8 => BUY=19; CE_BID(25950)=9 + PE_BID(25850)=7 => SELL=16
+    assert c50["buy"] == 19
+    assert c50["sell"] == 16
+
+    p_straddle = compute_payoff(chain, "straddle", "SELL", 25900, 0, "1:1")
+    assert len(p_straddle["legs"]) == 2
+    assert p_straddle["net_credit_unit"] == 23.0
+
+    p_strangle = compute_payoff(chain, "strangle", "BUY", 25900, 50, "1:1")
+    assert len(p_strangle["legs"]) == 2
+    assert p_strangle["net_credit_unit"] == -19.0

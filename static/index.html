@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216e" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216f" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -472,6 +472,56 @@
                   <span class="ifly-wk-straddle" id="iflyW2Straddle">Straddle: —</span>
                 </div>
                 <div class="matrix-scroll" id="matrix-ifly-w2"></div>
+              </div>
+            </div>
+          </article>
+
+          <!-- CARD 6: STRADDLE & STRANGLE (BID / ASK BUY & SELL) -->
+          <article class="strategy-card stg-card" data-card="straddle_strangle">
+            <div class="card-toolbar ratio-dark-toolbar">
+              <div class="card-title-group">
+                <h2 class="card-title">
+                  <span class="ratio-accent-bar stg-bar"></span>
+                  <span>STRADDLE &amp; STRANGLE</span>
+                </h2>
+                <div class="stepper-group">
+                  <span class="ctrl-lbl">Width:</span>
+                  <button class="step-btn" data-action="step" data-key="strangle_min_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-strangle_min_w">50</span>
+                  <button class="step-btn" data-action="step" data-key="strangle_min_w" data-dir="1">+</button>
+                  <span class="ctrl-sep">–</span>
+                  <button class="step-btn" data-action="step" data-key="strangle_max_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-strangle_max_w">300</span>
+                  <button class="step-btn" data-action="step" data-key="strangle_max_w" data-dir="1">+</button>
+                </div>
+              </div>
+              <div class="card-actions">
+                <button class="card-action-btn" data-card-action="fullscreen" data-card="straddle_strangle" title="Full Screen Strategy">⛶</button>
+                <button class="card-action-btn" data-card-action="collapse" data-card="straddle_strangle" title="Hide Strategy">⌃</button>
+              </div>
+            </div>
+            <div class="dual-matrices">
+              <div class="matrix-pane">
+                <div class="pane-head pane-head-flex stg-pane-head">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="straddle_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="straddle_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span>STRADDLE · CE + PE AT STRIKE</span>
+                  <select class="strike-select" data-target="straddle_offset" title="Center Straddle Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-straddle"></div>
+              </div>
+              <div class="matrix-pane">
+                <div class="pane-head pane-head-flex stg-pane-head">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="strangle_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="strangle_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span>STRANGLE · CE STRIKE + W · PE STRIKE - W</span>
+                  <select class="strike-select" data-target="strangle_offset" title="Center Strangle Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-strangle"></div>
               </div>
             </div>
           </article>
@@ -1056,6 +1106,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216e"></script>
+  <script src="/static/app.js?v=20261216f"></script>
 </body>
 </html>

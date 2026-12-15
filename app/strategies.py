@@ -168,6 +168,19 @@ def _get_ltp(chain: OptionChainSnapshot, strike: int, side: str) -> float | None
     return row.call_ltp if side == "CE" else row.put_ltp
 
 
+def _get_bid_ask(chain: OptionChainSnapshot, strike: int, side: str) -> tuple[float, float] | None:
+    row = chain.strikes.get(strike)
+    if row is None:
+        return None
+    if side == "CE":
+        bid = row.call_bid if row.call_bid > 0 else row.call_ltp
+        ask = row.call_ask if row.call_ask > 0 else row.call_ltp
+    else:
+        bid = row.put_bid if row.put_bid > 0 else row.put_ltp
+        ask = row.put_ask if row.put_ask > 0 else row.put_ltp
+    return bid, ask
+
+
 def _get_symbol(chain: OptionChainSnapshot, strike: int, side: str) -> str:
     row = chain.strikes.get(strike)
     if row is None:
@@ -250,12 +263,30 @@ def build_legs(
                 (1, strike + 2 * width, "CE", fc, "Far"),
                 (1, strike - 2 * width, "PE", fc, "Far"),
             ]
+    elif strategy == "straddle":
+        qty = 1 if side == "BUY" else -1
+        legs_spec = [
+            (qty, strike, "CE", chain, "Near"),
+            (qty, strike, "PE", chain, "Near"),
+        ]
+    elif strategy == "strangle":
+        qty = 1 if side == "BUY" else -1
+        legs_spec = [
+            (qty, strike + width, "CE", chain, "Near"),
+            (qty, strike - width, "PE", chain, "Near"),
+        ]
     else:
         raise ValueError(f"Unknown strategy: {strategy}")
 
     legs: list[dict[str, Any]] = []
     for signed_qty, k, opt_type, src_chain, exp_tag in legs_spec:
-        ltp = _get_ltp(src_chain, k, opt_type)
+        if strategy in ("straddle", "strangle"):
+            ba = _get_bid_ask(src_chain, k, opt_type)
+            if ba is None:
+                return None
+            ltp = ba[1] if signed_qty > 0 else ba[0]
+        else:
+            ltp = _get_ltp(src_chain, k, opt_type)
         if ltp is None:
             return None
         legs.append(
@@ -416,6 +447,79 @@ def compute_matrix(
     }
 
 
+def compute_straddle_matrix(
+    chain: OptionChainSnapshot,
+    rows_each_side: int = 10,
+    strike_offset: int = 0,
+) -> dict[str, Any]:
+    strikes = _window_strikes(chain, rows_each_side=rows_each_side, strike_offset=strike_offset)
+    center_strike = strikes[len(strikes) // 2] if strikes else chain.atm_strike
+    rows: list[dict[str, Any]] = []
+    for k in strikes:
+        ce_ba = _get_bid_ask(chain, k, "CE") or (0.0, 0.0)
+        pe_ba = _get_bid_ask(chain, k, "PE") or (0.0, 0.0)
+        cb, ca = ce_ba
+        pb, pa = pe_ba
+        rows.append(
+            {
+                "strike": k,
+                "is_atm": k == chain.atm_strike,
+                "call_bid": int(round(cb)),
+                "call_ask": int(round(ca)),
+                "put_bid": int(round(pb)),
+                "put_ask": int(round(pa)),
+                "buy": int(round(ca + pa)),
+                "sell": int(round(cb + pb)),
+            }
+        )
+    return {
+        "strategy": "straddle",
+        "center_strike": center_strike,
+        "rows": rows,
+    }
+
+
+def compute_strangle_matrix(
+    chain: OptionChainSnapshot,
+    min_w: int,
+    max_w: int,
+    rows_each_side: int = 10,
+    strike_offset: int = 0,
+) -> dict[str, Any]:
+    widths = build_widths(min_w, max_w, chain.step)
+    strikes = _window_strikes(chain, rows_each_side=rows_each_side, strike_offset=strike_offset)
+    center_strike = strikes[len(strikes) // 2] if strikes else chain.atm_strike
+    rows: list[dict[str, Any]] = []
+    for k in strikes:
+        cells: list[dict[str, Any]] = []
+        for w in widths:
+            ce_ba = _get_bid_ask(chain, k + w, "CE")
+            pe_ba = _get_bid_ask(chain, k - w, "PE")
+            if ce_ba is None or pe_ba is None:
+                cells.append({"width": w, "buy": None, "sell": None})
+            else:
+                cells.append(
+                    {
+                        "width": w,
+                        "buy": int(round(ce_ba[1] + pe_ba[1])),
+                        "sell": int(round(ce_ba[0] + pe_ba[0])),
+                    }
+                )
+        rows.append(
+            {
+                "strike": k,
+                "is_atm": k == chain.atm_strike,
+                "cells": cells,
+            }
+        )
+    return {
+        "strategy": "strangle",
+        "center_strike": center_strike,
+        "widths": widths,
+        "rows": rows,
+    }
+
+
 def compute_all_matrices(
     chain: OptionChainSnapshot,
     params: dict[str, Any] | None = None,
@@ -460,6 +564,11 @@ def compute_all_matrices(
     if ifly_mode not in ("risk", "credit"):
         ifly_mode = "risk"
     ifly_off = int(p.get("ifly_offset", 0))
+
+    stg_min = int(p.get("strangle_min_w", step))
+    stg_max = int(p.get("strangle_max_w", step * 6))
+    straddle_off = int(p.get("straddle_offset", 0))
+    strangle_off = int(p.get("strangle_offset", 0))
 
     nc = near_chain or chain
     fc = far_chain or chain
@@ -586,6 +695,13 @@ def compute_all_matrices(
             "week2": compute_matrix(
                 fc, "iron_fly", "CE", ifly_min, ifly_max, ifly_mode, strike_offset=ifly_off
             ),
+        },
+        "straddle_strangle": {
+            "title": "STRADDLE & STRANGLE",
+            "min_w": stg_min,
+            "max_w": stg_max,
+            "straddle": compute_straddle_matrix(chain, strike_offset=straddle_off),
+            "strangle": compute_strangle_matrix(chain, stg_min, stg_max, strike_offset=strangle_off),
         },
     }
 
