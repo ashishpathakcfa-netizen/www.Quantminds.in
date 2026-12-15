@@ -1703,7 +1703,7 @@ html[data-theme="dark"] .btn-wl-soft {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 6px 4px;
+  padding: 10px 14px;
   flex: 1;
   min-height: 0;
 }

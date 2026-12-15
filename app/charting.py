@@ -15,13 +15,16 @@ from app.watchlist import CATALOG_BY_SYMBOL, STOCK_BASE_MAP
 IST = timezone(timedelta(hours=5, minutes=30))
 
 INTERVAL_CONFIG: dict[str, dict[str, Any]] = {
-    "1m": {"fyers": "1", "yahoo": "1m", "range": "1d", "binance": "1m", "secs": 60, "count": 140},
-    "5m": {"fyers": "5", "yahoo": "5m", "range": "5d", "binance": "5m", "secs": 300, "count": 140},
-    "15m": {"fyers": "15", "yahoo": "15m", "range": "1mo", "binance": "15m", "secs": 900, "count": 140},
-    "1h": {"fyers": "60", "yahoo": "60m", "range": "3mo", "binance": "1h", "secs": 3600, "count": 140},
-    "4h": {"fyers": "240", "yahoo": "60m", "range": "6mo", "binance": "4h", "secs": 14400, "count": 140},
-    "1D": {"fyers": "D", "yahoo": "1d", "range": "2y", "binance": "1d", "secs": 86400, "count": 180},
-    "1W": {"fyers": "W", "yahoo": "1wk", "range": "5y", "binance": "1w", "secs": 604800, "count": 140},
+    "1m": {"fyers": "1", "yahoo": "1m", "range": "1d", "binance": "1m", "secs": 60, "count": 200},
+    "3m": {"fyers": "3", "yahoo": "2m", "range": "5d", "binance": "3m", "secs": 180, "count": 200},
+    "5m": {"fyers": "5", "yahoo": "5m", "range": "5d", "binance": "5m", "secs": 300, "count": 200},
+    "15m": {"fyers": "15", "yahoo": "15m", "range": "1mo", "binance": "15m", "secs": 900, "count": 200},
+    "30m": {"fyers": "30", "yahoo": "30m", "range": "1mo", "binance": "30m", "secs": 1800, "count": 200},
+    "1h": {"fyers": "60", "yahoo": "60m", "range": "3mo", "binance": "1h", "secs": 3600, "count": 200},
+    "4h": {"fyers": "240", "yahoo": "60m", "range": "6mo", "binance": "4h", "secs": 14400, "count": 200},
+    "1D": {"fyers": "D", "yahoo": "1d", "range": "2y", "binance": "1d", "secs": 86400, "count": 240},
+    "1W": {"fyers": "W", "yahoo": "1wk", "range": "5y", "binance": "1w", "secs": 604800, "count": 200},
+    "1M": {"fyers": "M", "yahoo": "1mo", "range": "10y", "binance": "1M", "secs": 2592000, "count": 120},
 }
 
 
@@ -109,7 +112,7 @@ async def fetch_ohlcv(
     if fyers_client is not None and (fyers_sym.startswith("NSE:") or fyers_sym.startswith("BSE:")):
         try:
             now_d = datetime.now(IST).date()
-            days_back = 180 if cfg["fyers"] in ("D", "W") else 25
+            days_back = 720 if cfg["fyers"] in ("D", "W", "M") else 30
             res = fyers_client.history(
                 data={
                     "symbol": fyers_sym,
@@ -121,7 +124,7 @@ async def fetch_ohlcv(
                 }
             )
             if isinstance(res, dict) and res.get("s") == "ok" and res.get("candles"):
-                for row in res["candles"][-180:]:
+                for row in res["candles"][-240:]:
                     ts = datetime.fromtimestamp(row[0], tz=IST)
                     candles.append(
                         {
@@ -201,7 +204,7 @@ async def fetch_ohlcv(
                                         "volume": int(vols[i] or 0) if i < len(vols) else 0,
                                     }
                                 )
-                            candles = candles[-180:]
+                            candles = candles[-240:]
                             if candles:
                                 source = "yahoo"
             except Exception:

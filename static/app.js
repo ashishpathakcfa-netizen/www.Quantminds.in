@@ -1171,7 +1171,7 @@ function renderCustomWatchlist(wl) {
     const isAct = it.symbol.toUpperCase() === state.tvSymbol.toUpperCase() && state.tvChartOpen ? "active" : "";
 
     html += `
-      <tr class="wl-row ${isAct}" data-symbol="${it.symbol}" data-label="${it.label}" title="Click row to view chart">
+      <tr class="wl-row ${isAct}" data-symbol="${it.symbol}" data-label="${it.label}" title="Click to open TradingView chart in a new tab">
         <td class="wl-td-inst">
           <div class="wl-inst-cell">
             <span class="wl-inst-avatar" style="background:${bgCol}">${initials}</span>
@@ -2178,32 +2178,33 @@ function setupEventHandlers() {
     }
     const row = e.target.closest(".wl-row");
     if (row) {
-      state.tvSymbol = row.dataset.symbol;
-      state.tvLabel = row.dataset.label || row.dataset.symbol;
-      setTvChartOpen(true);
-      if (state.wlData) renderCustomWatchlist(state.wlData);
-      loadTvChart();
+      const sym = row.dataset.symbol;
+      const lbl = row.dataset.label || sym;
+      state.tvSymbol = sym;
+      state.tvLabel = lbl;
+      const url = `/chart?symbol=${encodeURIComponent(sym)}&label=${encodeURIComponent(lbl)}&slot=${state.wlSlot}`;
+      window.open(url, "_blank", "noopener");
     }
   });
 
-  // Optional TradingView Chart Drawer toggle
+  // Open standalone Full-Screen TradingView Chart in a new browser tab
+  function openStandaloneChart(sym, lbl) {
+    const s = sym || state.wlData?.items?.[0]?.symbol || state.tvSymbol || "NSE:RELIANCE-EQ";
+    const l = lbl || state.wlData?.items?.[0]?.label || state.tvLabel || s;
+    const url = `/chart?symbol=${encodeURIComponent(s)}&label=${encodeURIComponent(l)}&slot=${state.wlSlot}`;
+    window.open(url, "_blank", "noopener");
+  }
+
   function setTvChartOpen(open) {
     state.tvChartOpen = Boolean(open);
     const term = document.getElementById("tvTerminal");
-    const btn = document.getElementById("tvWlToggleBtn");
     if (term) term.classList.toggle("hidden", !state.tvChartOpen);
-    if (btn) btn.textContent = state.tvChartOpen ? "✕ Close Chart" : "📈 Chart";
-    if (state.tvChartOpen) {
-      requestAnimationFrame(() => drawTvChart());
-    }
   }
 
   document.getElementById("tvWlToggleBtn").addEventListener("click", () => {
-    const next = !state.tvChartOpen;
-    setTvChartOpen(next);
-    if (next) loadTvChart();
+    openStandaloneChart();
   });
-  document.getElementById("tvWlHideBtn").addEventListener("click", () => {
+  document.getElementById("tvWlHideBtn")?.addEventListener("click", () => {
     setTvChartOpen(false);
   });
 

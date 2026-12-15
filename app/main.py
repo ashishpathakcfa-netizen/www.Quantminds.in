@@ -232,6 +232,15 @@ async def root() -> HTMLResponse:
     )
 
 
+@app.get("/chart", response_class=HTMLResponse)
+async def chart_terminal_page() -> HTMLResponse:
+    chart_file = STATIC_DIR / "chart.html"
+    return HTMLResponse(
+        chart_file.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {

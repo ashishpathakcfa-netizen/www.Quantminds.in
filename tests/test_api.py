@@ -33,6 +33,10 @@ def test_health_and_html():
     assert home.status_code == 200
     assert "Quantlabs" in home.text
 
+    chart_pg = client.get("/chart?symbol=NSE:RELIANCE-EQ&label=RELIANCE")
+    assert chart_pg.status_code == 200
+    assert "Quantlabs Charts" in chart_pg.text
+
 
 def test_state_payoff_and_screener():
     client = TestClient(app)
@@ -199,3 +203,7 @@ def test_chart_ohlcv_endpoint():
         body = res.json()
         assert len(body["candles"]) >= 50
         assert "open" in body["candles"][0] and "close" in body["candles"][0]
+
+    res30 = client.get("/api/chart/ohlcv?symbol=NSE:RELIANCE-EQ&interval=30m")
+    assert res30.status_code == 200
+    assert len(res30.json()["candles"]) >= 50
