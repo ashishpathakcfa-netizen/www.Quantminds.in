@@ -449,6 +449,46 @@ body {
   overflow-y: auto;
 }
 
+.rail-opt-group {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px 2px;
+}
+.rail-opt-toggle {
+  width: 100%;
+  background: var(--bg-rail-elev);
+  border: 1px solid #262e3c;
+  border-radius: 7px;
+  margin-bottom: 4px;
+}
+.rail-opt-toggle:hover {
+  border-color: var(--emerald-bright);
+}
+.ropt-chev {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-left: 2px;
+  transition: transform 0.15s;
+}
+.rail-opt-group.collapsed .ropt-chev {
+  transform: rotate(-90deg);
+}
+.rail-opt-body {
+  display: flex;
+  flex-direction: column;
+}
+.rail-opt-group.collapsed .rail-opt-body {
+  display: none;
+}
+.rail-opt-body .rail-tabs-week {
+  margin-left: 2px;
+  margin-right: 2px;
+}
+.rail-opt-body .rail-oc-wrap {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
 .top-expiry-select {
   border: 1px solid var(--border);
   background: var(--bg-app);

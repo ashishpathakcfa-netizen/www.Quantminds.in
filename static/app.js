@@ -507,6 +507,10 @@ function renderPayload(data) {
   }
 
   document.getElementById("clockDisplay").textContent = data.timestamp || "--:--:--";
+  const optBadge = document.getElementById("roptSummaryBadge");
+  if (optBadge) {
+    optBadge.textContent = data.spot > 0 ? `${data.active_index} ${fmtInt(data.spot)}` : data.active_index;
+  }
 
   // Source badges (Sidebar + Topbar)
   const srcLabel = data.source === "fyers" ? "FYERS LIVE" : data.source === "nse" ? "NSE LIVE" : "SIM";
@@ -1603,6 +1607,21 @@ function setupEventHandlers() {
   });
   document.getElementById("railToolsBtn").addEventListener("click", () => {
     switchMainView("tools");
+  });
+
+  const optGroup = document.getElementById("railOptAnalyticsGroup");
+  const optBtn = document.getElementById("railOptAnalyticsBtn");
+  const setOptAnalyticsOpen = (isOpen) => {
+    if (!optGroup || !optBtn) return;
+    optGroup.classList.toggle("collapsed", !isOpen);
+    optBtn.setAttribute("aria-expanded", String(Boolean(isOpen)));
+    localStorage.setItem("stratdesk_opt_analytics_open", isOpen ? "1" : "0");
+  };
+  const savedOptOpen = localStorage.getItem("stratdesk_opt_analytics_open");
+  if (savedOptOpen === "0") setOptAnalyticsOpen(false);
+  optBtn?.addEventListener("click", () => {
+    const isCollapsed = optGroup?.classList.contains("collapsed");
+    setOptAnalyticsOpen(Boolean(isCollapsed));
   });
   document.querySelectorAll(".rail-menu-item[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => {

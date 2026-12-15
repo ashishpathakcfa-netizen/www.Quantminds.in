@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216k" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216l" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -37,30 +37,42 @@
         <button id="leftRailToggleBtn" class="rail-head-toggle" type="button" title="Hide Left Sidebar">◀</button>
       </div>
 
-      <!-- Sheet Tabs: Current Week / Next Week + Option Chain -->
-      <div class="rail-tabs-week">
-        <button id="tabCurrentWeek" class="rail-tab active" data-week="0" type="button">⚡ Current Week</button>
-        <button id="tabNextWeek" class="rail-tab" data-week="1" type="button">⚡ Next Week</button>
-      </div>
-      <div class="rail-oc-wrap rail-oc-split">
-        <button id="railOptionChainBtn" class="rail-oc-btn" data-view="optionchain" type="button">
-          <span>📊 Option Chain</span>
-          <span class="oc-active-tag" id="ocActiveTag">81</span>
+      <!-- Collapsible Option Analytics Section (above Watchlist) -->
+      <div class="rail-opt-group" id="railOptAnalyticsGroup">
+        <button id="railOptAnalyticsBtn" class="rail-menu-item rail-opt-toggle open" type="button" aria-expanded="true" title="Drop down / Hide Option Analytics">
+          <span class="rm-icon" style="background:rgba(16,185,129,0.18);color:#34d399;">⚡</span>
+          <span class="rm-label">Option Analytics</span>
+          <span id="roptSummaryBadge" class="rm-badge">NIFTY</span>
+          <span id="roptChev" class="ropt-chev">▾</span>
         </button>
-        <button id="railToolsBtn" class="rail-oc-btn" data-view="tools" type="button">
-          <span>🧰 Tools</span>
-          <span class="oc-active-tag">3</span>
-        </button>
-      </div>
 
-      <!-- Index Watchlist -->
-      <div class="rail-section-head">
-        <span>INDEX</span>
-        <span>DTE</span>
-        <span>SPOT</span>
-        <span>STRADDLE</span>
+        <div id="railOptAnalyticsBody" class="rail-opt-body">
+          <!-- Sheet Tabs: Current Week / Next Week + Option Chain / Tools -->
+          <div class="rail-tabs-week">
+            <button id="tabCurrentWeek" class="rail-tab active" data-week="0" type="button">⚡ Current Week</button>
+            <button id="tabNextWeek" class="rail-tab" data-week="1" type="button">⚡ Next Week</button>
+          </div>
+          <div class="rail-oc-wrap rail-oc-split">
+            <button id="railOptionChainBtn" class="rail-oc-btn" data-view="optionchain" type="button">
+              <span>📊 Option Chain</span>
+              <span class="oc-active-tag" id="ocActiveTag">81</span>
+            </button>
+            <button id="railToolsBtn" class="rail-oc-btn" data-view="tools" type="button">
+              <span>🧰 Tools</span>
+              <span class="oc-active-tag">3</span>
+            </button>
+          </div>
+
+          <!-- Index Watchlist -->
+          <div class="rail-section-head">
+            <span>INDEX</span>
+            <span>DTE</span>
+            <span>SPOT</span>
+            <span>STRADDLE</span>
+          </div>
+          <div id="watchlistContainer" class="watchlist"></div>
+        </div>
       </div>
-      <div id="watchlistContainer" class="watchlist"></div>
 
       <!-- Bottom Options Menu (below all the index straddles) -->
       <nav class="rail-menu-list" aria-label="Market Modules">
@@ -1350,6 +1362,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216k"></script>
+  <script src="/static/app.js?v=20261216l"></script>
 </body>
 </html>
