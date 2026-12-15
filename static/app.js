@@ -304,29 +304,29 @@ function renderStraddleTable(containerId, matrix) {
   let html = `<table class="matrix-table stg-table"><thead>
     <tr>
       <th class="strike-hdr" rowspan="2">STRIKE</th>
-      <th class="stg-hdr-straddle" colspan="2">STRADDLE</th>
+      <th colspan="2">STRADDLE</th>
       <th class="stg-hdr-call" colspan="2">CALL</th>
       <th class="stg-hdr-put" colspan="2">PUT</th>
     </tr>
     <tr>
       <th class="stg-sub-buy">BUY</th>
       <th class="stg-sub-sell">SELL</th>
-      <th class="stg-sub-lbl">BID</th>
-      <th class="stg-sub-lbl">ASK</th>
-      <th class="stg-sub-lbl">BID</th>
-      <th class="stg-sub-lbl">ASK</th>
+      <th>BID</th>
+      <th>ASK</th>
+      <th>BID</th>
+      <th>ASK</th>
     </tr>
   </thead><tbody>`;
   for (const row of matrix.rows || []) {
     const atmTag = row.is_atm ? `<span class="atm-badge">ATM</span>` : "";
     html += `<tr class="${row.is_atm ? "atm-row" : ""}">`;
     html += `<td class="strike-cell">${row.strike}${atmTag}</td>`;
-    html += `<td class="val-cell stg-buy" data-strategy="straddle" data-side="BUY" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.buy}</td>`;
-    html += `<td class="val-cell stg-sell" data-strategy="straddle" data-side="SELL" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.sell}</td>`;
-    html += `<td class="stg-leg-cell">${row.call_bid}</td>`;
-    html += `<td class="stg-leg-cell">${row.call_ask}</td>`;
-    html += `<td class="stg-leg-cell">${row.put_bid}</td>`;
-    html += `<td class="stg-leg-cell">${row.put_ask}</td>`;
+    html += `<td class="val-cell hl" data-strategy="straddle" data-side="BUY" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.buy}</td>`;
+    html += `<td class="val-cell" data-strategy="straddle" data-side="SELL" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.sell}</td>`;
+    html += `<td class="ltp-cell ce">${row.call_bid}</td>`;
+    html += `<td class="ltp-cell ce">${row.call_ask}</td>`;
+    html += `<td class="ltp-cell pe">${row.put_bid}</td>`;
+    html += `<td class="ltp-cell pe">${row.put_ask}</td>`;
     html += `</tr>`;
   }
   html += `</tbody></table>`;
@@ -340,7 +340,7 @@ function renderStrangleTable(containerId, matrix) {
   let hdr1 = `<th class="strike-hdr" rowspan="2">STRIKE</th>`;
   let hdr2 = "";
   for (const w of widths) {
-    hdr1 += `<th class="stg-hdr-width" colspan="2">${w}</th>`;
+    hdr1 += `<th colspan="2">${w}</th>`;
     hdr2 += `<th class="stg-sub-buy">BUY</th><th class="stg-sub-sell">SELL</th>`;
   }
   let html = `<table class="matrix-table stg-table"><thead><tr>${hdr1}</tr><tr>${hdr2}</tr></thead><tbody>`;
@@ -352,8 +352,8 @@ function renderStrangleTable(containerId, matrix) {
       if (c.buy === null || c.buy === undefined) {
         html += `<td class="val-cell empty">-</td><td class="val-cell empty">-</td>`;
       } else {
-        html += `<td class="val-cell stg-buy" data-strategy="strangle" data-side="BUY" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.buy}</td>`;
-        html += `<td class="val-cell stg-sell" data-strategy="strangle" data-side="SELL" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.sell}</td>`;
+        html += `<td class="val-cell hl" data-strategy="strangle" data-side="BUY" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.buy}</td>`;
+        html += `<td class="val-cell" data-strategy="strangle" data-side="SELL" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.sell}</td>`;
       }
     }
     html += `</tr>`;

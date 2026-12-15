@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216f" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216g" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -501,24 +501,24 @@
               </div>
             </div>
             <div class="dual-matrices">
-              <div class="matrix-pane">
-                <div class="pane-head pane-head-flex stg-pane-head">
+              <div class="matrix-pane call-pane">
+                <div class="pane-head call-head pane-head-flex">
                   <div class="strike-shift-btns">
                     <button class="shift-btn" data-target="straddle_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
                     <button class="shift-btn" data-target="straddle_offset" data-dir="2" title="Shift Strikes Down">↓</button>
                   </div>
-                  <span>STRADDLE · CE + PE AT STRIKE</span>
+                  <span>STRADDLE (CE + PE AT STRIKE)</span>
                   <select class="strike-select" data-target="straddle_offset" title="Center Straddle Strike"></select>
                 </div>
                 <div class="matrix-scroll" id="matrix-straddle"></div>
               </div>
-              <div class="matrix-pane">
-                <div class="pane-head pane-head-flex stg-pane-head">
+              <div class="matrix-pane put-pane">
+                <div class="pane-head put-head pane-head-flex">
                   <div class="strike-shift-btns">
                     <button class="shift-btn" data-target="strangle_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
                     <button class="shift-btn" data-target="strangle_offset" data-dir="2" title="Shift Strikes Down">↓</button>
                   </div>
-                  <span>STRANGLE · CE STRIKE + W · PE STRIKE - W</span>
+                  <span>STRANGLE (CE + W / PE - W)</span>
                   <select class="strike-select" data-target="strangle_offset" title="Center Strangle Strike"></select>
                 </div>
                 <div class="matrix-scroll" id="matrix-strangle"></div>
@@ -1106,6 +1106,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216f"></script>
+  <script src="/static/app.js?v=20261216g"></script>
 </body>
 </html>
