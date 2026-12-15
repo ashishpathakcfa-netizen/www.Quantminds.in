@@ -1,0 +1,1069 @@
+"""Fyers API v3 OAuth2, real-time FyersDataSocket WebSocket, and rate-safe Option Chain provider."""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fyers_apiv3 import fyersModel
+from fyers_apiv3.FyersWebsocket import data_ws
+
+from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
+from app.strategies import ExpiryInfo, OptionChainSnapshot, StrikeData
+
+logger = logging.getLogger(__name__)
+IST = timezone(timedelta(hours=5, minutes=30))
+CACHE_DIR = BASE_DIR / "cache"
+MASTER_CACHE_PATH = CACHE_DIR / "fyers_fo_master.json"
+LAST_CHAINS_PATH = CACHE_DIR / "fyers_last_chains.json"
+INDIA_VIX_SYM = "NSE:INDIAVIX-INDEX"
+CORE_INDEX_SYMS = {INDICES[k].fyers_symbol for k in INDEX_ORDER} | {INDIA_VIX_SYM}
+MAX_WS_SYMBOLS = 95
+
+
+def _is_market_hours(now_ist: datetime | None = None) -> bool:
+    now = now_ist or datetime.now(IST)
+    if now.weekday() >= 5:
+        return False
+    hhmm = now.hour * 100 + now.minute
+    return 900 <= hhmm <= 1540
+
+
+def _snapshot_to_cache_dict(snap: OptionChainSnapshot) -> dict[str, Any]:
+    return {
+        "index_key": snap.index_key,
+        "exchange": snap.exchange,
+        "spot": snap.spot,
+        "change": snap.change,
+        "change_pct": snap.change_pct,
+        "atm_strike": snap.atm_strike,
+        "atm_straddle": snap.atm_straddle,
+        "dte": snap.dte,
+        "step": snap.step,
+        "lot_size": snap.lot_size,
+        "vix": snap.vix,
+        "pcr": snap.pcr,
+        "selected_expiry": snap.selected_expiry,
+        "current_straddle": snap.current_straddle,
+        "current_straddle_chg": snap.current_straddle_chg,
+        "current_straddle_chg_pct": snap.current_straddle_chg_pct,
+        "next_straddle": snap.next_straddle,
+        "next_straddle_chg": snap.next_straddle_chg,
+        "next_straddle_chg_pct": snap.next_straddle_chg_pct,
+        "straddle_diff": snap.straddle_diff,
+        "straddle_diff_chg": snap.straddle_diff_chg,
+        "straddle_diff_chg_pct": snap.straddle_diff_chg_pct,
+        "vix_chg": snap.vix_chg,
+        "vix_chg_pct": snap.vix_chg_pct,
+        "pcr_chg": snap.pcr_chg,
+        "expiries": [e.to_dict() for e in snap.expiries],
+        "strikes": [s.to_dict() for s in snap.sorted_strikes()],
+        "source": snap.source,
+        "timestamp": snap.timestamp,
+        "market_open": snap.market_open,
+    }
+
+
+def _snapshot_from_cache_dict(d: dict[str, Any]) -> OptionChainSnapshot:
+    strikes: dict[int, StrikeData] = {}
+    for row in d.get("strikes", []):
+        k = int(row["strike"])
+        strikes[k] = StrikeData(
+            strike=k,
+            call_ltp=float(row.get("call_ltp", 0.0)),
+            put_ltp=float(row.get("put_ltp", 0.0)),
+            call_chg=float(row.get("call_chg", 0.0)),
+            put_chg=float(row.get("put_chg", 0.0)),
+            call_bid=float(row.get("call_bid", 0.0)),
+            call_ask=float(row.get("call_ask", 0.0)),
+            put_bid=float(row.get("put_bid", 0.0)),
+            put_ask=float(row.get("put_ask", 0.0)),
+            call_delta=float(row.get("call_delta", 0.0)),
+            put_delta=float(row.get("put_delta", 0.0)),
+            call_oi=int(row.get("call_oi", 0)),
+            put_oi=int(row.get("put_oi", 0)),
+            call_oich=int(row.get("call_oich", 0)),
+            put_oich=int(row.get("put_oich", 0)),
+            call_iv=float(row.get("call_iv", 0.0)),
+            put_iv=float(row.get("put_iv", 0.0)),
+            call_volume=int(row.get("call_volume", 0)),
+            put_volume=int(row.get("put_volume", 0)),
+            call_symbol=str(row.get("call_symbol", "")),
+            put_symbol=str(row.get("put_symbol", "")),
+        )
+    expiries = [
+        ExpiryInfo(
+            label=str(e.get("label", "")),
+            dte=int(e.get("dte", 0)),
+            token=str(e.get("token", "")),
+            flag=str(e.get("flag", "W")),
+        )
+        for e in d.get("expiries", [])
+    ]
+    return OptionChainSnapshot(
+        index_key=str(d["index_key"]),
+        exchange=str(d["exchange"]),
+        spot=float(d.get("spot", 0.0)),
+        change=float(d.get("change", 0.0)),
+        change_pct=float(d.get("change_pct", 0.0)),
+        atm_strike=int(d.get("atm_strike", 0)),
+        atm_straddle=float(d.get("atm_straddle", 0.0)),
+        dte=int(d.get("dte", 0)),
+        step=int(d.get("step", 50)),
+        lot_size=int(d.get("lot_size", 75)),
+        vix=float(d.get("vix", 0.0)),
+        pcr=float(d.get("pcr", 1.0)),
+        selected_expiry=str(d.get("selected_expiry", "")),
+        current_straddle=float(d.get("current_straddle", 0.0)),
+        current_straddle_chg=float(d.get("current_straddle_chg", 0.0)),
+        current_straddle_chg_pct=float(d.get("current_straddle_chg_pct", 0.0)),
+        next_straddle=float(d.get("next_straddle", 0.0)),
+        next_straddle_chg=float(d.get("next_straddle_chg", 0.0)),
+        next_straddle_chg_pct=float(d.get("next_straddle_chg_pct", 0.0)),
+        straddle_diff=float(d.get("straddle_diff", 0.0)),
+        straddle_diff_chg=float(d.get("straddle_diff_chg", 0.0)),
+        straddle_diff_chg_pct=float(d.get("straddle_diff_chg_pct", 0.0)),
+        vix_chg=float(d.get("vix_chg", 0.0)),
+        vix_chg_pct=float(d.get("vix_chg_pct", 0.0)),
+        pcr_chg=float(d.get("pcr_chg", 0.0)),
+        expiries=expiries,
+        strikes=strikes,
+        source="fyers",
+        timestamp=str(d.get("timestamp", "")),
+        market_open=bool(d.get("market_open", False)),
+    )
+
+
+class FyersProvider:
+    """Wraps Fyers API v3 OAuth2, real-time FyersDataSocket WebSocket, and cached REST endpoints."""
+
+    def __init__(self, config: RuntimeConfig) -> None:
+        self.config = config
+        self._client: fyersModel.FyersModel | None = None
+        self._last_error: str | None = None
+        self._lock = threading.Lock()
+
+        # Real-time WebSocket stream state
+        self._ws_client: data_ws.FyersDataSocket | None = None
+        self._ws_thread: threading.Thread | None = None
+        self._ws_connected: bool = False
+        self._ws_ticks: dict[str, dict[str, Any]] = {}
+        self._ws_subscribed: set[str] = set()
+        self._ws_pending: set[str] = set()
+        self._ws_last_msg: datetime | None = None
+        self._active_ws_index: str = ""
+
+        # Smart caches & rate-limit protection
+        self._chain_cache: dict[tuple[str, str], tuple[datetime, OptionChainSnapshot]] = {}
+        self._quote_cache: dict[str, tuple[datetime, dict[str, float]]] = {}
+        self._rest_blocked_until: datetime | None = None
+        self._last_disk_save: datetime | None = None
+
+        # Daily symbol master (zero REST quota)
+        self._master_by_under: dict[str, dict[str, Any]] = {}
+        self._master_loading: bool = False
+
+        self._rebuild_client()
+        self._load_disk_cache()
+
+    def _rebuild_client(self) -> None:
+        if self.config.fyers_app_id and self.config.fyers_access_token:
+            self._client = fyersModel.FyersModel(
+                client_id=self.config.fyers_app_id,
+                token=self.config.fyers_access_token,
+                is_async=False,
+                log_path="",
+            )
+        else:
+            self._client = None
+
+    def update_config(self, config: RuntimeConfig) -> None:
+        token_changed = config.fyers_access_token != self.config.fyers_access_token
+        self.config = config
+        self._last_error = None
+        self._rest_blocked_until = None
+        self._rebuild_client()
+        if token_changed:
+            self.stop_stream()
+        if self.is_configured and self.config.data_source == "fyers":
+            self.start_stream()
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.config.fyers_app_id and self.config.fyers_access_token)
+
+    @property
+    def ws_connected(self) -> bool:
+        return self._ws_connected
+
+    @property
+    def ws_tick_count(self) -> int:
+        return len(self._ws_ticks)
+
+    @property
+    def rest_cooldown_seconds(self) -> int:
+        if not self._rest_blocked_until:
+            return 0
+        rem = (self._rest_blocked_until - datetime.now(IST)).total_seconds()
+        return max(0, int(rem))
+
+    # ------------------------------------------------------------------
+    # Disk Persistence (Last real Fyers chains + Daily Symbol Master)
+    # ------------------------------------------------------------------
+    def _load_disk_cache(self) -> None:
+        now = datetime.now(IST)
+        if LAST_CHAINS_PATH.exists():
+            try:
+                raw = json.loads(LAST_CHAINS_PATH.read_text(encoding="utf-8"))
+                saved_date = raw.get("date")
+                if saved_date == now.date().isoformat():
+                    for key_str, entry in raw.get("chains", {}).items():
+                        idx_k, exp_tok = key_str.split("|", 1)
+                        snap = _snapshot_from_cache_dict(entry)
+                        # Mark loaded cache stale by 25s so first REST refresh runs if quota allows
+                        self._chain_cache[(idx_k, exp_tok)] = (now - timedelta(seconds=25), snap)
+            except Exception:
+                pass
+        if MASTER_CACHE_PATH.exists():
+            try:
+                raw_m = json.loads(MASTER_CACHE_PATH.read_text(encoding="utf-8"))
+                if raw_m.get("date") == now.date().isoformat():
+                    self._master_by_under = raw_m.get("underlyings", {})
+            except Exception:
+                pass
+
+    def _save_disk_cache(self) -> None:
+        now = datetime.now(IST)
+        if self._last_disk_save and (now - self._last_disk_save).total_seconds() < 15.0:
+            return
+        self._last_disk_save = now
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            out: dict[str, Any] = {}
+            with self._lock:
+                for (idx_k, exp_tok), (_, snap) in self._chain_cache.items():
+                    if snap.spot > 0 and snap.strikes:
+                        out[f"{idx_k}|{exp_tok}"] = _snapshot_to_cache_dict(snap)
+            if out:
+                LAST_CHAINS_PATH.write_text(
+                    json.dumps({"date": now.date().isoformat(), "chains": out}),
+                    encoding="utf-8",
+                )
+        except Exception:
+            pass
+
+    def _ensure_symbol_master_async(self) -> None:
+        if self._master_by_under or self._master_loading:
+            return
+        if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
+            return
+        self._master_loading = True
+
+        def _worker() -> None:
+            try:
+                from app.watchlist import POPULAR_STOCKS
+
+                wanted_nse = set(INDEX_ORDER) | {st["label"].upper() for st in POPULAR_STOCKS}
+                wanted_bse = {"SENSEX", "BANKEX"}
+                parsed: dict[str, dict[str, Any]] = {}
+
+                for url, target_set in (
+                    ("https://public.fyers.in/sym_details/NSE_FO_sym_master.json", wanted_nse),
+                    ("https://public.fyers.in/sym_details/BSE_FO_sym_master.json", wanted_bse),
+                ):
+                    try:
+                        res = httpx.get(url, timeout=20.0)
+                        if res.status_code != 200:
+                            continue
+                        raw_json = res.json()
+                        for rec in raw_json.values():
+                            if not isinstance(rec, dict):
+                                continue
+                            under = str(rec.get("underSym") or "").upper()
+                            if under not in target_set:
+                                continue
+                            opt_type = str(rec.get("optType") or "").upper()
+                            if opt_type not in ("CE", "PE"):
+                                continue
+                            exp_tok = str(rec.get("expiryDate") or "")
+                            exp_disp = str(rec.get("display_format_mob") or "")
+                            exp_flag = str(rec.get("expiryType") or "W")
+                            strike_f = float(rec.get("strikePrice") or 0.0)
+                            strike_i = int(round(strike_f))
+                            sym_t = str(rec.get("symTicker") or "")
+                            lot = int(rec.get("minLotSize") or 1)
+                            if not exp_tok or not sym_t or strike_i <= 0:
+                                continue
+                            u_bucket = parsed.setdefault(under, {"lot": lot, "expiries": {}, "strikes": {}})
+                            u_bucket["lot"] = lot
+                            if exp_tok not in u_bucket["expiries"]:
+                                u_bucket["expiries"][exp_tok] = {
+                                    "token": exp_tok,
+                                    "disp": exp_disp,
+                                    "flag": exp_flag,
+                                }
+                            exp_map = u_bucket["strikes"].setdefault(exp_tok, {})
+                            k_entry = exp_map.setdefault(str(strike_i), {})
+                            k_entry[opt_type] = sym_t
+                    except Exception as exc:
+                        logger.debug("Fyers symbol master fetch skip (%s): %s", url, exc)
+
+                if parsed:
+                    self._master_by_under = parsed
+                    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                    MASTER_CACHE_PATH.write_text(
+                        json.dumps({"date": datetime.now(IST).date().isoformat(), "underlyings": parsed}),
+                        encoding="utf-8",
+                    )
+            finally:
+                self._master_loading = False
+
+        threading.Thread(target=_worker, daemon=True, name="fyers-master-loader").start()
+
+    # ------------------------------------------------------------------
+    # Real-Time FyersDataSocket WebSocket Stream (0 REST Quota)
+    # ------------------------------------------------------------------
+    def start_stream(self) -> None:
+        if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
+            return
+        if not self.is_configured:
+            return
+        self._ensure_symbol_master_async()
+        with self._lock:
+            if self._ws_client is not None:
+                return
+            base_syms = [INDICES[k].fyers_symbol for k in INDEX_ORDER] + [INDIA_VIX_SYM]
+            self._ws_pending.update(base_syms)
+            token_full = f"{self.config.fyers_app_id}:{self.config.fyers_access_token}"
+
+            def _on_connect() -> None:
+                self._ws_connected = True
+                with self._lock:
+                    to_sub = sorted((self._ws_pending | self._ws_subscribed))[:MAX_WS_SYMBOLS]
+                    self._ws_pending.clear()
+                    if to_sub and self._ws_client is not None:
+                        try:
+                            self._ws_client.subscribe(
+                                symbols=to_sub,
+                                data_type="SymbolUpdate",
+                            )
+                            self._ws_subscribed.update(to_sub)
+                        except Exception as exc:
+                            logger.debug("FyersDataSocket subscribe on connect error: %s", exc)
+
+            def _on_close(_msg: Any = None) -> None:
+                self._ws_connected = False
+
+            def _on_error(err: Any) -> None:
+                if isinstance(err, dict) and err.get("code") in (-300, 51001):
+                    logger.debug("Fyers WebSocket subscription notice: %s", err)
+                    return
+                self._last_error = f"Fyers WebSocket: {err}"
+
+            def _on_message(msg: Any) -> None:
+                self._handle_ws_message(msg)
+
+            client = data_ws.FyersDataSocket(
+                access_token=token_full,
+                log_path="",
+                litemode=False,
+                write_to_file=False,
+                reconnect=True,
+                on_connect=_on_connect,
+                on_close=_on_close,
+                on_error=_on_error,
+                on_message=_on_message,
+            )
+            self._ws_client = client
+            t = threading.Thread(target=client.connect, daemon=True, name="fyers-data-ws")
+            self._ws_thread = t
+            t.start()
+
+    def stop_stream(self) -> None:
+        with self._lock:
+            client = self._ws_client
+            self._ws_client = None
+            self._ws_connected = False
+            self._ws_subscribed.clear()
+            self._ws_pending.clear()
+        if client is not None:
+            try:
+                client.close_connection()
+            except Exception:
+                pass
+
+    def _handle_ws_message(self, msg: Any) -> None:
+        items = msg if isinstance(msg, list) else [msg] if isinstance(msg, dict) else []
+        now = datetime.now(IST)
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            sym = str(item.get("symbol") or item.get("n") or "").strip()
+            if not sym:
+                continue
+            raw_ltp = item.get("ltp") if item.get("ltp") is not None else item.get("lp")
+            if raw_ltp is None:
+                continue
+            ltp = float(raw_ltp)
+            prev = float(item.get("prev_close_price") or 0.0)
+            chg = float(item.get("ch")) if item.get("ch") is not None else (round(ltp - prev, 2) if prev > 0 else 0.0)
+            chg_pct = (
+                float(item.get("chp"))
+                if item.get("chp") is not None
+                else (round((chg / prev) * 100.0, 2) if prev > 0 else 0.0)
+            )
+            with self._lock:
+                old = self._ws_ticks.get(sym, {})
+                self._ws_ticks[sym] = {
+                    "ltp": round(ltp, 2),
+                    "change": round(chg, 2),
+                    "change_pct": round(chg_pct, 2),
+                    "bid": float(item.get("bid_price") or old.get("bid") or ltp),
+                    "ask": float(item.get("ask_price") or old.get("ask") or ltp),
+                    "volume": int(item.get("vol_traded_today") or old.get("volume") or 0),
+                    "oi": int(item.get("OI") or item.get("oi") or old.get("oi") or 0),
+                    "ts": now,
+                }
+                self._ws_last_msg = now
+                if self._last_error and self._last_error.startswith("Fyers WebSocket:"):
+                    self._last_error = None
+
+    def subscribe_symbols(
+        self,
+        symbols: list[str],
+        *,
+        replace_options: bool = False,
+        owner_index: str = "",
+    ) -> None:
+        indian = [
+            s
+            for s in dict.fromkeys(symbols)
+            if isinstance(s, str) and (s.startswith("NSE:") or s.startswith("BSE:"))
+        ]
+        if not indian:
+            return
+        with self._lock:
+            idx_changed = bool(owner_index and self._active_ws_index and owner_index != self._active_ws_index)
+            if owner_index:
+                self._active_ws_index = owner_index
+
+            new_syms = [s for s in indian if s not in self._ws_subscribed and s not in self._ws_pending]
+            if (replace_options and idx_changed) or (
+                replace_options and len(self._ws_subscribed) + len(new_syms) > MAX_WS_SYMBOLS
+            ):
+                if self._ws_connected and self._ws_client is not None:
+                    keep_set = CORE_INDEX_SYMS | set(indian)
+                    to_unsub = sorted(s for s in self._ws_subscribed if s not in keep_set)
+                    if to_unsub:
+                        try:
+                            self._ws_client.unsubscribe(symbols=to_unsub, data_type="SymbolUpdate")
+                        except Exception:
+                            pass
+                        self._ws_subscribed.difference_update(to_unsub)
+                new_syms = [s for s in indian if s not in self._ws_subscribed and s not in self._ws_pending]
+
+            if not new_syms:
+                return
+            room = max(0, MAX_WS_SYMBOLS - len(self._ws_subscribed) - len(self._ws_pending))
+            if room <= 0:
+                return
+            batch = new_syms[:room]
+            if self._ws_connected and self._ws_client is not None:
+                try:
+                    self._ws_client.subscribe(symbols=batch, data_type="SymbolUpdate")
+                    self._ws_subscribed.update(batch)
+                except Exception:
+                    self._ws_pending.update(batch)
+            else:
+                self._ws_pending.update(batch)
+
+    def apply_ws_ticks(self, snap: OptionChainSnapshot) -> OptionChainSnapshot:
+        """Overlay live FyersDataSocket ticks onto a Fyers OptionChainSnapshot."""
+        u_key = snap.index_key.upper()
+        spot_sym = INDICES[u_key].fyers_symbol if u_key in INDICES else (
+            u_key if ":" in u_key else f"NSE:{u_key}-EQ"
+        )
+        with self._lock:
+            ticks = dict(self._ws_ticks)
+
+        if spot_sym in ticks and ticks[spot_sym]["ltp"] > 0:
+            t = ticks[spot_sym]
+            snap.spot = round(t["ltp"], 2)
+            if t["change"] != 0 or t["change_pct"] != 0:
+                snap.change = round(t["change"], 2)
+                snap.change_pct = round(t["change_pct"], 2)
+
+        if INDIA_VIX_SYM in ticks and ticks[INDIA_VIX_SYM]["ltp"] > 0:
+            tv = ticks[INDIA_VIX_SYM]
+            snap.vix = round(tv["ltp"], 2)
+            if tv["change"] != 0 or tv["change_pct"] != 0:
+                snap.vix_chg = round(tv["change"], 2)
+                snap.vix_chg_pct = round(tv["change_pct"], 2)
+
+        updated_strikes = False
+        for row in snap.strikes.values():
+            if row.call_symbol and row.call_symbol in ticks:
+                tc = ticks[row.call_symbol]
+                if tc["ltp"] > 0:
+                    row.call_ltp = tc["ltp"]
+                    row.call_chg = tc["change"]
+                    row.call_bid = tc["bid"]
+                    row.call_ask = tc["ask"]
+                    if tc["volume"] > 0:
+                        row.call_volume = tc["volume"]
+                    if tc["oi"] > 0:
+                        row.call_oi = tc["oi"]
+                    updated_strikes = True
+            if row.put_symbol and row.put_symbol in ticks:
+                tp = ticks[row.put_symbol]
+                if tp["ltp"] > 0:
+                    row.put_ltp = tp["ltp"]
+                    row.put_chg = tp["change"]
+                    row.put_bid = tp["bid"]
+                    row.put_ask = tp["ask"]
+                    if tp["volume"] > 0:
+                        row.put_volume = tp["volume"]
+                    if tp["oi"] > 0:
+                        row.put_oi = tp["oi"]
+                    updated_strikes = True
+
+        if snap.strikes and snap.spot > 0:
+            snap.atm_strike = min(snap.strikes.keys(), key=lambda x: abs(x - snap.spot))
+            atm_row = snap.strikes.get(snap.atm_strike)
+            if atm_row:
+                snap.atm_straddle = round(atm_row.straddle, 2)
+                if snap.expiries and snap.selected_expiry == snap.expiries[0].label:
+                    snap.current_straddle = snap.atm_straddle
+                    if snap.next_straddle > 0:
+                        snap.straddle_diff = round(snap.next_straddle - snap.current_straddle, 2)
+                elif len(snap.expiries) > 1 and snap.selected_expiry == snap.expiries[1].label:
+                    snap.next_straddle = snap.atm_straddle
+                    if snap.current_straddle > 0:
+                        snap.straddle_diff = round(snap.next_straddle - snap.current_straddle, 2)
+        if updated_strikes or (spot_sym in ticks):
+            snap.timestamp = datetime.now(IST).strftime("%I:%M:%S %p")
+        return snap
+
+    # ------------------------------------------------------------------
+    # OAuth2 & Profile
+    # ------------------------------------------------------------------
+    def generate_auth_url(self) -> str:
+        if not self.config.fyers_app_id or not self.config.fyers_secret_id:
+            raise ValueError("Both FYERS_APP_ID and FYERS_SECRET_ID are required for OAuth login.")
+        session = fyersModel.SessionModel(
+            client_id=self.config.fyers_app_id,
+            secret_key=self.config.fyers_secret_id,
+            redirect_uri=self.config.fyers_redirect_uri,
+            response_type="code",
+            grant_type="authorization_code",
+        )
+        return session.generate_authcode()
+
+    def exchange_auth_code(self, auth_code: str) -> str:
+        if not self.config.fyers_app_id or not self.config.fyers_secret_id:
+            raise ValueError("FYERS_APP_ID and FYERS_SECRET_ID must be configured.")
+        session = fyersModel.SessionModel(
+            client_id=self.config.fyers_app_id,
+            secret_key=self.config.fyers_secret_id,
+            redirect_uri=self.config.fyers_redirect_uri,
+            response_type="code",
+            grant_type="authorization_code",
+        )
+        session.set_token(auth_code)
+        response = session.generate_token()
+        if response.get("s") != "ok" or not response.get("access_token"):
+            msg = response.get("message") or str(response)
+            raise RuntimeError(f"Fyers token exchange failed: {msg}")
+        token = response["access_token"]
+        self.config.fyers_access_token = token
+        self.config.data_source = "fyers"
+        self.config.save()
+        self._rest_blocked_until = None
+        self._rebuild_client()
+        self._last_error = None
+        self.stop_stream()
+        self.start_stream()
+        return token
+
+    def test_profile(self) -> dict[str, Any]:
+        if not self._client:
+            raise RuntimeError("Fyers client not initialized (missing App ID or Access Token).")
+        res = self._client.get_profile()
+        if res.get("s") != "ok":
+            raise RuntimeError(res.get("message") or str(res))
+        return res.get("data", {})
+
+    # ------------------------------------------------------------------
+    # Quotes (Fyers WebSocket ticks + cached REST fallback)
+    # ------------------------------------------------------------------
+    def fetch_quotes(self, symbols: list[str]) -> dict[str, dict[str, float]]:
+        if not symbols:
+            return {}
+        now = datetime.now(IST)
+        out: dict[str, dict[str, float]] = {}
+        missing: list[str] = []
+
+        with self._lock:
+            for s in symbols:
+                if s in self._ws_ticks and self._ws_ticks[s]["ltp"] > 0:
+                    t = self._ws_ticks[s]
+                    out[s] = {
+                        "ltp": round(t["ltp"], 2),
+                        "change": round(t["change"], 2),
+                        "change_pct": round(t["change_pct"], 2),
+                    }
+                elif s in self._quote_cache:
+                    ts, q = self._quote_cache[s]
+                    if (now - ts).total_seconds() < 30.0:
+                        out[s] = q
+                    else:
+                        missing.append(s)
+                else:
+                    missing.append(s)
+
+        if missing and self._client and (self._rest_blocked_until is None or now >= self._rest_blocked_until):
+            for i in range(0, len(missing), 50):
+                chunk = missing[i : i + 50]
+                res = self._client.quotes(data={"symbols": ",".join(chunk)})
+                if not isinstance(res, dict) or res.get("s") != "ok":
+                    if isinstance(res, dict) and res.get("code") == -360:
+                        self._rest_blocked_until = now + timedelta(minutes=10)
+                    break
+                for item in res.get("d", []):
+                    sym = str(item.get("n") or "")
+                    v = item.get("v") or {}
+                    ltp = float(v.get("lp") or v.get("ltp") or 0.0)
+                    chg = float(v.get("ch") or 0.0)
+                    chg_pct = float(v.get("chp") or 0.0)
+                    if sym:
+                        q_obj = {
+                            "ltp": round(ltp, 2),
+                            "change": round(chg, 2),
+                            "change_pct": round(chg_pct, 2),
+                        }
+                        out[sym] = q_obj
+                        with self._lock:
+                            self._quote_cache[sym] = (now, q_obj)
+        return out
+
+    # ------------------------------------------------------------------
+    # Cached + Streaming Option Chain
+    # ------------------------------------------------------------------
+    def _build_master_ws_snapshot(
+        self,
+        u_key: str,
+        expiry_token: str | None,
+        err_msg: str | None = None,
+        *,
+        subscribe_options: bool = True,
+    ) -> OptionChainSnapshot | None:
+        bucket = self._master_by_under.get(u_key)
+        if not bucket:
+            return None
+        spec = INDICES.get(u_key)
+        fyers_sym = spec.fyers_symbol if spec else f"NSE:{u_key}-EQ"
+        step = spec.step if spec else 50
+        exchange = spec.exchange if spec else "NSE"
+        lot_size = int(bucket.get("lot") or (spec.lot_size if spec else 1))
+
+        now_ist = datetime.now(IST)
+        today_date = now_ist.date()
+        expiries: list[ExpiryInfo] = []
+        raw_exps = sorted(bucket.get("expiries", {}).values(), key=lambda x: int(x["token"]))
+        for item in raw_exps[:8]:
+            tok = str(item["token"])
+            dte = 0
+            label = str(item.get("disp") or tok)
+            try:
+                dt = datetime.strptime(label, "%d %b %Y").date()
+                dte = max(0, (dt - today_date).days)
+                label = f"{dt.strftime('%d %b')} - {dte}d"
+            except Exception:
+                pass
+            if dte >= 0:
+                expiries.append(ExpiryInfo(label=label, dte=dte, token=tok, flag=str(item.get("flag") or "W")))
+        if not expiries:
+            return None
+
+        selected_exp = expiries[0]
+        if expiry_token:
+            for e in expiries:
+                if e.token == str(expiry_token) or e.label == str(expiry_token):
+                    selected_exp = e
+                    break
+
+        with self._lock:
+            ws_spot_tick = self._ws_ticks.get(fyers_sym)
+            ws_vix_tick = self._ws_ticks.get(INDIA_VIX_SYM)
+        spot = float(ws_spot_tick["ltp"]) if ws_spot_tick and ws_spot_tick["ltp"] > 0 else 0.0
+        chg = float(ws_spot_tick["change"]) if ws_spot_tick else 0.0
+        chg_pct = float(ws_spot_tick["change_pct"]) if ws_spot_tick else 0.0
+
+        exp_strikes_map: dict[str, dict[str, str]] = bucket.get("strikes", {}).get(selected_exp.token, {})
+        all_k = sorted(int(k) for k in exp_strikes_map.keys())
+        if len(all_k) >= 2 and u_key not in INDICES:
+            step = max(1, all_k[1] - all_k[0])
+        if spot > 0 and all_k:
+            atm = min(all_k, key=lambda x: abs(x - spot))
+        elif all_k:
+            atm = all_k[len(all_k) // 2]
+        else:
+            atm = 0
+
+        if atm in all_k:
+            idx = all_k.index(atm)
+            lo = max(0, idx - 24)
+            hi = min(len(all_k), idx + 25)
+            window_k = all_k[lo:hi]
+        else:
+            window_k = all_k[:49]
+
+        sub_syms: list[str] = [fyers_sym, INDIA_VIX_SYM]
+        strikes: dict[int, StrikeData] = {}
+        atm_pos = window_k.index(atm) if atm in window_k else len(window_k) // 2
+        for pos, k in enumerate(window_k):
+            pair = exp_strikes_map.get(str(k), {})
+            c_sym = pair.get("CE", "")
+            p_sym = pair.get("PE", "")
+            if abs(pos - atm_pos) <= 10:
+                if c_sym:
+                    sub_syms.append(c_sym)
+                if p_sym:
+                    sub_syms.append(p_sym)
+            strikes[k] = StrikeData(strike=k, call_symbol=c_sym, put_symbol=p_sym)
+        if subscribe_options:
+            # Also subscribe Next Week (expiries[1]) near-ATM strikes so Next Straddle updates live
+            if len(expiries) >= 2:
+                nxt_map = bucket.get("strikes", {}).get(expiries[1].token, {})
+                for dk in (-step, 0, step):
+                    npair = nxt_map.get(str(atm + dk), {})
+                    if npair.get("CE"):
+                        sub_syms.append(npair["CE"])
+                    if npair.get("PE"):
+                        sub_syms.append(npair["PE"])
+            self.subscribe_symbols(sub_syms, replace_options=True, owner_index=u_key)
+        else:
+            self.subscribe_symbols([fyers_sym, INDIA_VIX_SYM])
+
+        snap = OptionChainSnapshot(
+            index_key=u_key,
+            exchange=exchange,
+            spot=round(spot, 2),
+            change=round(chg, 2),
+            change_pct=round(chg_pct, 2),
+            atm_strike=atm,
+            atm_straddle=0.0,
+            dte=selected_exp.dte,
+            step=step,
+            lot_size=lot_size,
+            vix=round(float(ws_vix_tick["ltp"]), 2) if ws_vix_tick else 0.0,
+            pcr=0.0,
+            selected_expiry=selected_exp.label,
+            expiries=expiries,
+            strikes=strikes,
+            source="fyers",
+            timestamp=now_ist.strftime("%I:%M:%S %p"),
+            market_open=_is_market_hours(now_ist),
+            error=err_msg,
+        )
+        self.apply_ws_ticks(snap)
+        if len(expiries) >= 2 and atm > 0:
+            nxt_tok = expiries[1].token
+            nxt_map = bucket.get("strikes", {}).get(nxt_tok, {})
+            npair = nxt_map.get(str(atm), {})
+            ce_s, pe_s = npair.get("CE", ""), npair.get("PE", "")
+            with self._lock:
+                ce_t = self._ws_ticks.get(ce_s)
+                pe_t = self._ws_ticks.get(pe_s)
+                nxt_cached = self._chain_cache.get((u_key, nxt_tok))
+            if ce_t and pe_t and ce_t["ltp"] > 0 and pe_t["ltp"] > 0:
+                snap.next_straddle = round(ce_t["ltp"] + pe_t["ltp"], 2)
+                snap.next_straddle_chg = round(ce_t["change"] + pe_t["change"], 2)
+            elif nxt_cached and nxt_cached[1].atm_straddle > 0:
+                snap.next_straddle = round(nxt_cached[1].atm_straddle, 2)
+                snap.next_straddle_chg = round(nxt_cached[1].current_straddle_chg, 2)
+            if snap.next_straddle > 0 and snap.current_straddle > 0:
+                snap.straddle_diff = round(snap.next_straddle - snap.current_straddle, 2)
+                snap.straddle_diff_chg = round(snap.next_straddle_chg - snap.current_straddle_chg, 2)
+        return snap
+
+    def fetch_chain(
+        self,
+        index_key: str,
+        expiry_token: str | None = None,
+        strike_count: int = 24,
+        *,
+        max_age_seconds: float | None = None,
+        fetch_next_straddle: bool = True,
+        subscribe_options: bool = True,
+    ) -> OptionChainSnapshot:
+        if not self._client:
+            raise RuntimeError("Fyers credentials not configured.")
+
+        self.start_stream()
+        u_key = index_key.upper()
+        req_tok = str(expiry_token or "")
+        if req_tok.startswith("sim_"):
+            req_tok = ""
+        now_ist = datetime.now(IST)
+        ttl = max_age_seconds if max_age_seconds is not None else (20.0 if _is_market_hours(now_ist) else 60.0)
+
+        # 1. Serve fresh cached Fyers chain + live WebSocket tick overlay (0 REST calls)
+        with self._lock:
+            cached = self._chain_cache.get((u_key, req_tok))
+        if cached is not None:
+            cached_at, cached_snap = cached
+            age = (now_ist - cached_at).total_seconds()
+            enough_strikes = len(cached_snap.strikes) >= min(strike_count * 2, 21)
+            in_cooldown = self._rest_blocked_until is not None and now_ist < self._rest_blocked_until
+            if (age < ttl or in_cooldown) and (enough_strikes or in_cooldown):
+                snap_copy = copy.deepcopy(cached_snap)
+                if in_cooldown and self._last_error:
+                    snap_copy.error = f"{self._last_error} (Fyers WebSocket active)"
+                return self.apply_ws_ticks(snap_copy)
+
+        # 2. If REST is cooling down due to -360 daily limit, return last real Fyers cache or master+WS
+        if self._rest_blocked_until is not None and now_ist < self._rest_blocked_until:
+            ws_snap = self._build_master_ws_snapshot(
+                u_key,
+                req_tok or None,
+                self._last_error,
+                subscribe_options=subscribe_options,
+            )
+            if ws_snap is not None:
+                return ws_snap
+            raise RuntimeError(self._last_error or "Fyers REST rate-limit cooldown active")
+
+        if u_key in INDICES:
+            spec = INDICES[u_key]
+            fyers_sym = spec.fyers_symbol
+            step = spec.step
+            lot_size = spec.lot_size
+            exchange = spec.exchange
+            default_spot = spec.default_spot
+            label_key = u_key
+        else:
+            fyers_sym = u_key if ":" in u_key else f"NSE:{u_key}-EQ"
+            step = 10
+            lot_size = 1
+            exchange = fyers_sym.split(":", 1)[0]
+            default_spot = 0.0
+            label_key = fyers_sym.split(":", 1)[-1].replace("-EQ", "")
+
+        payload: dict[str, Any] = {
+            "symbol": fyers_sym,
+            "strikecount": min(50, max(10, strike_count)),
+        }
+        if req_tok:
+            payload["timestamp"] = req_tok
+
+        res = self._client.optionchain(data=payload)
+        if not isinstance(res, dict) or res.get("s") != "ok":
+            msg = res.get("message") if isinstance(res, dict) else str(res)
+            code = res.get("code") if isinstance(res, dict) else None
+            self._last_error = msg or "Fyers optionchain error"
+            if code == -360 or "requests/day" in (self._last_error or "").lower():
+                self._rest_blocked_until = now_ist + timedelta(minutes=10)
+            # Reuse last real Fyers snapshot or Symbol Master + WebSocket before raising
+            with self._lock:
+                fallback_cached = self._chain_cache.get((u_key, req_tok)) or self._chain_cache.get((u_key, ""))
+            if fallback_cached is not None:
+                snap_copy = copy.deepcopy(fallback_cached[1])
+                snap_copy.error = f"Fyers API notice: {self._last_error}"
+                return self.apply_ws_ticks(snap_copy)
+            ws_snap = self._build_master_ws_snapshot(u_key, req_tok or None, f"Fyers API notice: {self._last_error}")
+            if ws_snap is not None:
+                return ws_snap
+            raise RuntimeError(self._last_error)
+
+        self._last_error = None
+        self._rest_blocked_until = None
+        data = res.get("data", {})
+        raw_chain: list[dict[str, Any]] = data.get("optionsChain", [])
+        raw_expiries: list[dict[str, Any]] = data.get("expiryData", [])
+        vix_data: dict[str, Any] = data.get("indiavixData", {})
+
+        today_date = now_ist.date()
+        expiries: list[ExpiryInfo] = []
+        for item in raw_expiries[:8]:
+            date_str = str(item.get("date", ""))
+            epoch_str = str(item.get("expiry", ""))
+            flag = str(item.get("expiry_flag", "W"))
+            dte = 0
+            label = date_str
+            try:
+                dt = datetime.strptime(date_str, "%d-%m-%Y").date()
+                dte = max(0, (dt - today_date).days)
+                label = f"{dt.strftime('%d %b')} - {dte}d"
+            except Exception:
+                pass
+            expiries.append(ExpiryInfo(label=label, dte=dte, token=epoch_str, flag=flag))
+
+        selected_exp = expiries[0] if expiries else ExpiryInfo(label="Current", dte=0, token="")
+        if req_tok and expiries:
+            for e in expiries:
+                if e.token == req_tok or e.label == req_tok:
+                    selected_exp = e
+                    break
+
+        spot = default_spot
+        change = 0.0
+        change_pct = 0.0
+        strikes: dict[int, StrikeData] = {}
+        ltp_changes: dict[tuple[int, str], float] = {}
+        opt_symbols: list[str] = [fyers_sym, INDIA_VIX_SYM]
+
+        for row in raw_chain:
+            k_raw = row.get("strike_price", -1)
+            opt_type = str(row.get("option_type", "")).upper()
+            if k_raw == -1 or opt_type == "":
+                spot = float(row.get("ltp") or row.get("fp") or spot)
+                change = float(row.get("ltpch") or 0.0)
+                change_pct = float(row.get("ltpchp") or 0.0)
+                continue
+
+            k = int(round(float(k_raw)))
+            entry = strikes.setdefault(k, StrikeData(strike=k))
+            ltp = float(row.get("ltp") or 0.0)
+            ltp_ch = float(row.get("ltpch") or 0.0)
+            bid = float(row.get("bid") or ltp)
+            ask = float(row.get("ask") or ltp)
+            delta_v = float(row.get("delta") or 0.0)
+            oi = int(row.get("oi") or 0)
+            oich = int(row.get("oich") or 0)
+            vol = int(row.get("volume") or 0)
+            iv = float(row.get("iv") or 0.0)
+            sym = str(row.get("symbol") or "")
+
+            ltp_changes[(k, opt_type)] = ltp_ch
+            if opt_type == "CE":
+                entry.call_ltp = ltp
+                entry.call_chg = ltp_ch
+                entry.call_bid = bid
+                entry.call_ask = ask
+                entry.call_delta = delta_v
+                entry.call_oi = oi
+                entry.call_oich = oich
+                entry.call_volume = vol
+                entry.call_iv = iv
+                entry.call_symbol = sym
+            elif opt_type == "PE":
+                entry.put_ltp = ltp
+                entry.put_chg = ltp_ch
+                entry.put_bid = bid
+                entry.put_ask = ask
+                entry.put_delta = delta_v
+                entry.put_oi = oi
+                entry.put_oich = oich
+                entry.put_volume = vol
+                entry.put_iv = iv
+                entry.put_symbol = sym
+
+        sorted_k = sorted(strikes.keys())
+        if len(sorted_k) >= 2 and u_key not in INDICES:
+            step = max(1, sorted_k[1] - sorted_k[0])
+
+        atm = int(round(spot / max(1, step)) * max(1, step))
+        if strikes:
+            atm = min(strikes.keys(), key=lambda x: abs(x - spot))
+
+        # Subscribe ATM +- 10 strikes (21 strikes) to FyersDataSocket within 100-symbol Standard plan cap
+        if atm in sorted_k:
+            idx_atm = sorted_k.index(atm)
+            for k in sorted_k[max(0, idx_atm - 10) : min(len(sorted_k), idx_atm + 11)]:
+                st_row = strikes[k]
+                if st_row.call_symbol:
+                    opt_symbols.append(st_row.call_symbol)
+                if st_row.put_symbol:
+                    opt_symbols.append(st_row.put_symbol)
+        if subscribe_options:
+            self.subscribe_symbols(opt_symbols, replace_options=True, owner_index=u_key)
+        else:
+            self.subscribe_symbols([fyers_sym, INDIA_VIX_SYM])
+
+        atm_row = strikes.get(atm)
+        atm_straddle = atm_row.straddle if atm_row else 0.0
+        atm_straddle_chg = round(
+            ltp_changes.get((atm, "CE"), 0.0) + ltp_changes.get((atm, "PE"), 0.0), 2
+        )
+        atm_straddle_prev = atm_straddle - atm_straddle_chg
+        atm_straddle_chg_pct = (
+            round((atm_straddle_chg / atm_straddle_prev) * 100.0, 2)
+            if atm_straddle_prev > 0
+            else 0.0
+        )
+
+        call_oi_tot = float(data.get("callOi") or sum(s.call_oi for s in strikes.values()))
+        put_oi_tot = float(data.get("putOi") or sum(s.put_oi for s in strikes.values()))
+        pcr = round(put_oi_tot / max(1.0, call_oi_tot), 2)
+        vix = float(vix_data.get("ltp") or 0.0)
+        vix_chg = float(vix_data.get("ltpch") or 0.0)
+        vix_chg_pct = float(vix_data.get("ltpchp") or 0.0)
+
+        snap = OptionChainSnapshot(
+            index_key=label_key,
+            exchange=exchange,
+            spot=round(spot, 2),
+            change=round(change, 2),
+            change_pct=round(change_pct, 2),
+            atm_strike=atm,
+            atm_straddle=round(atm_straddle, 2),
+            dte=selected_exp.dte,
+            step=step,
+            lot_size=lot_size,
+            vix=round(vix, 2),
+            pcr=pcr,
+            selected_expiry=selected_exp.label,
+            current_straddle=round(atm_straddle, 2),
+            current_straddle_chg=round(atm_straddle_chg, 2),
+            current_straddle_chg_pct=round(atm_straddle_chg_pct, 2),
+            vix_chg=round(vix_chg, 2),
+            vix_chg_pct=round(vix_chg_pct, 2),
+            expiries=expiries,
+            strikes=strikes,
+            source="fyers",
+            timestamp=now_ist.strftime("%I:%M:%S %p"),
+            market_open=_is_market_hours(now_ist),
+        )
+
+        # Save in cache before populating paired Current/Next straddles from cache
+        with self._lock:
+            self._chain_cache[(u_key, selected_exp.token)] = (now_ist, snap)
+            if not req_tok or (expiries and selected_exp.token == expiries[0].token):
+                self._chain_cache[(u_key, "")] = (now_ist, snap)
+
+        # Reuse cached Current/Next expiry chain (only fetch Week 2 once every 30s if missing)
+        if fetch_next_straddle and len(expiries) >= 2:
+            cur_tok = expiries[0].token
+            nxt_tok = expiries[1].token
+            cur_snap = snap if selected_exp.token == cur_tok else self.fetch_chain(
+                u_key, cur_tok, strike_count=24, max_age_seconds=30.0, fetch_next_straddle=False
+            )
+            nxt_snap = snap if selected_exp.token == nxt_tok else self.fetch_chain(
+                u_key, nxt_tok, strike_count=24, max_age_seconds=30.0, fetch_next_straddle=False
+            )
+            snap.current_straddle = round(cur_snap.atm_straddle, 2)
+            snap.current_straddle_chg = round(cur_snap.current_straddle_chg, 2)
+            snap.current_straddle_chg_pct = round(cur_snap.current_straddle_chg_pct, 2)
+            snap.next_straddle = round(nxt_snap.atm_straddle, 2)
+            snap.next_straddle_chg = round(nxt_snap.current_straddle_chg, 2)
+            snap.next_straddle_chg_pct = round(nxt_snap.current_straddle_chg_pct, 2)
+            snap.straddle_diff = round(snap.next_straddle - snap.current_straddle, 2)
+            snap.straddle_diff_chg = round(snap.next_straddle_chg - snap.current_straddle_chg, 2)
+            prev_diff = snap.straddle_diff - snap.straddle_diff_chg
+            snap.straddle_diff_chg_pct = (
+                round((snap.straddle_diff_chg / abs(prev_diff)) * 100.0, 2)
+                if snap.next_straddle and prev_diff != 0
+                else 0.0
+            )
+
+        self.apply_ws_ticks(snap)
+        self._save_disk_cache()
+        return snap

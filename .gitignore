@@ -1,0 +1,11 @@
+.env
+runtime_settings.json
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+cache/
+*.log
+fyers*.log
+trading_journal.json
+watchlist_store.json

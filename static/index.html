@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quantlabs — www.Quantlabs.in</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='17' cy='17' r='13' fill='%2312151a' stroke='%2310c96f' stroke-width='3.6'/%3E%3Crect x='10' y='18' width='3' height='7' rx='1' fill='%23ffffff'/%3E%3Crect x='15.5' y='14' width='3' height='11' rx='1' fill='%23ffffff'/%3E%3Crect x='21' y='10' width='3' height='15' rx='1' fill='%23ffffff'/%3E%3Cpath d='M21 21 L29 29' stroke='%2310c96f' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216e" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- LEFT INSTITUTIONAL RAIL -->
+    <aside class="sidebar" id="leftSidebar">
+      <div class="brand-row">
+        <div class="brand-mark">
+          <svg class="ql-logo" viewBox="0 0 38 38" width="30" height="30" aria-hidden="true">
+            <defs>
+              <clipPath id="qlInnerClip">
+                <circle cx="17" cy="17" r="11.4" />
+              </clipPath>
+            </defs>
+            <circle cx="17" cy="17" r="13.5" fill="#12151a" stroke="#10c96f" stroke-width="3.6" />
+            <g clip-path="url(#qlInnerClip)">
+              <rect x="9.5" y="18" width="3.2" height="10" rx="0.8" fill="#10c96f" />
+              <rect x="14.5" y="14" width="3.2" height="14" rx="0.8" fill="#10c96f" />
+              <rect x="19.5" y="9.5" width="3.2" height="18.5" rx="0.8" fill="#10c96f" />
+              <path d="M5 24 L11 19 L16 21.5 L24 13 L29 17 L29 30 L5 30 Z" fill="#e2e8f0" />
+              <path d="M6.5 23.5 L11.5 18.5 L16 21 L23.5 13" fill="none" stroke="#0f172a" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+            </g>
+            <path d="M21.5 21.5 L30.5 30.5" stroke="#10c96f" stroke-width="3.8" stroke-linecap="round" />
+          </svg>
+          <div class="brand-title ql-wordmark"><span class="ql-quant">Quant</span><span class="ql-labs">labs</span></div>
+        </div>
+        <button id="leftRailToggleBtn" class="rail-head-toggle" type="button" title="Hide Left Sidebar">◀</button>
+      </div>
+
+      <!-- Sheet Tabs: Current Week / Next Week + Option Chain -->
+      <div class="rail-tabs-week">
+        <button id="tabCurrentWeek" class="rail-tab active" data-week="0" type="button">⚡ Current Week</button>
+        <button id="tabNextWeek" class="rail-tab" data-week="1" type="button">⚡ Next Week</button>
+      </div>
+      <div class="rail-oc-wrap">
+        <button id="railOptionChainBtn" class="rail-oc-btn" data-view="optionchain" type="button">
+          <span>📊 Option Chain</span>
+          <span class="oc-active-tag" id="ocActiveTag">81</span>
+        </button>
+      </div>
+
+      <!-- Index Watchlist -->
+      <div class="rail-section-head">
+        <span>INDEX</span>
+        <span>DTE</span>
+        <span>SPOT</span>
+        <span>STRADDLE</span>
+      </div>
+      <div id="watchlistContainer" class="watchlist"></div>
+
+      <!-- Bottom Options Menu (below all the index straddles) -->
+      <nav class="rail-menu-list" aria-label="Market Modules">
+        <button id="railWatchlistBtn" class="rail-menu-item" data-view="watchlist" type="button">
+          <span class="rm-icon" style="background:rgba(20,184,166,0.18);color:#2dd4bf;">📋</span>
+          <span class="rm-label">Watchlist</span>
+          <span id="rwlRailCount" class="rm-badge">WL 1</span>
+        </button>
+        <button id="railFiiDiiCard" class="rail-menu-item" data-view="fiidii" type="button">
+          <span class="rm-icon" style="background:rgba(59,130,246,0.18);color:#60a5fa;">📊</span>
+          <span class="rm-label">FII DII</span>
+          <span id="rfiiFiiNet" class="rm-badge">--</span>
+        </button>
+        <button id="railSectorsCard" class="rail-menu-item" data-view="sectors" type="button">
+          <span class="rm-icon" style="background:rgba(16,185,129,0.18);color:#34d399;">🟩</span>
+          <span class="rm-label">Sector Scope</span>
+          <span id="rsecBreadth" class="rm-badge">--▲ / --▼</span>
+        </button>
+        <button id="railJournalCard" class="rail-menu-item" data-view="journal" type="button">
+          <span class="rm-icon" style="background:rgba(239,68,68,0.18);color:#f87171;">📕</span>
+          <span class="rm-label">Trading Journal</span>
+          <span id="rjTradesCount" class="rm-badge">0</span>
+        </button>
+      </nav>
+    </aside>
+
+    <!-- MAIN WORKSPACE -->
+    <main class="workspace">
+      <!-- Top Ticker & Controls Bar -->
+      <header class="topbar">
+        <div class="ticker-strip">
+          <button id="leftRailOpenBtn" class="top-rail-open hidden" type="button" title="Open Left Sidebar">▶</button>
+          <!-- 1. Spot Price -->
+          <div class="ticker-spot">
+            <span class="live-dot" id="wsDot" title="WebSocket Stream"></span>
+            <span id="activeIndexLabel" class="spot-index">NIFTY</span>
+            <span id="activeSpot" class="spot-price">25,921.20</span>
+            <span id="activeChange" class="delta-pill pos">+222.30 (+0.87%)</span>
+            <select id="topExpirySelect" class="top-expiry-select" title="Active Expiry Cycle"></select>
+          </div>
+
+          <!-- 2. Current Straddle -->
+          <div class="ticker-metric">
+            <span class="metric-lbl lbl-cur">Current Straddle</span>
+            <div class="metric-val-row">
+              <strong id="curStraddleVal" class="metric-num">597.75</strong>
+              <span id="curStraddleChg" class="delta-pill neg">-50.60 (-7.80%)</span>
+            </div>
+          </div>
+
+          <!-- 3. Next Straddle -->
+          <div class="ticker-metric">
+            <span class="metric-lbl lbl-nxt">Next Straddle</span>
+            <div class="metric-val-row">
+              <strong id="nxtStraddleVal" class="metric-num">731.05</strong>
+              <span id="nxtStraddleChg" class="delta-pill neg">-19.30 (-2.57%)</span>
+            </div>
+          </div>
+
+          <!-- 4. Difference -->
+          <div class="ticker-metric">
+            <span class="metric-lbl lbl-diff">Difference</span>
+            <div class="metric-val-row">
+              <strong id="diffStraddleVal" class="metric-num diff-accent">+133.30</strong>
+              <span id="diffStraddleChg" class="delta-pill pos">+31.30 (+30.69%)</span>
+            </div>
+          </div>
+
+          <!-- 5. India VIX -->
+          <div class="ticker-metric">
+            <span class="metric-lbl lbl-vix">India VIX</span>
+            <div class="metric-val-row">
+              <strong id="vixLabel" class="metric-num">15.16</strong>
+              <span id="vixChg" class="delta-pill pos">+0.10 (+0.66%)</span>
+            </div>
+          </div>
+
+          <!-- 6. PCR Value -->
+          <div class="ticker-metric">
+            <span class="metric-lbl lbl-pcr">PCR</span>
+            <div class="metric-val-row">
+              <strong id="pcrLabel" class="metric-num">1.08</strong>
+              <span id="pcrBadge" class="delta-pill neutral">Neutral</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <span id="topFeedPill" class="top-feed-pill sim"><span class="pill-dot"></span> <span id="topFeedText">SIM</span></span>
+          <div class="clock-pill mono" id="clockDisplay">07:41:26 PM</div>
+
+          <button id="fyersBtn" class="btn btn-fyers" title="Configure Fyers API v3">
+            <span class="fyers-dot" id="fyersStatusDot"></span>
+            Fyers
+          </button>
+
+          <select id="sourceSelect" class="source-select" title="Active Data Source">
+            <option value="fyers" selected>Fyers Live</option>
+            <option value="nse">NSE Public</option>
+            <option value="simulator">Live Sim</option>
+          </select>
+
+          <button id="resetBtn" class="btn btn-icon" title="Reset Matrix Ranges">↻</button>
+          <button id="themeBtn" class="btn btn-icon" title="Toggle Dark / Light Theme">◐</button>
+          <button id="fullSheetBtn" class="btn btn-icon" title="Full Screen Complete Sheet">⛶</button>
+        </div>
+      </header>
+
+      <!-- Warning / Status Banner (only shown on error/fallback) -->
+      <div id="alertBanner" class="alert-banner hidden"></div>
+
+      <!-- VIEW 1: LIVE STRATEGY SHEETS (FULL WIDTH 2x2 GRID) -->
+      <section id="view-sheets" class="view-panel active">
+        <div class="sheets-split" id="sheetsSplit">
+          <div class="sheets-grid">
+          <!-- CARD 1: RATIO (1:1.5, 1:2, 1:3, 1:4, 2:3) -->
+          <article class="strategy-card" data-card="ratio">
+            <div class="card-toolbar ratio-dark-toolbar">
+              <div class="card-title-group">
+                <h2 class="card-title">
+                  <span class="ratio-accent-bar"></span>
+                  <span id="ratioCardTitle">RATIO (1:4)</span>
+                </h2>
+                <div class="stepper-group">
+                  <span class="ctrl-lbl">Range:</span>
+                  <button class="step-btn" data-action="step" data-key="ratio_min_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-ratio_min_w">50</span>
+                  <button class="step-btn" data-action="step" data-key="ratio_min_w" data-dir="1">+</button>
+                  <span class="ctrl-sep">–</span>
+                  <button class="step-btn" data-action="step" data-key="ratio_max_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-ratio_max_w">300</span>
+                  <button class="step-btn" data-action="step" data-key="ratio_max_w" data-dir="1">+</button>
+                </div>
+                <div class="ratio-pills-wrap">
+                  <span class="ctrl-lbl">Ratio:</span>
+                  <div class="ratio-pills" id="ratioModePills">
+                    <button class="ratio-pill" data-ratio="1:1.5">1:1.5</button>
+                    <button class="ratio-pill" data-ratio="1:2">1:2</button>
+                    <button class="ratio-pill" data-ratio="1:3">1:3</button>
+                    <button class="ratio-pill active" data-ratio="1:4">1:4</button>
+                    <button class="ratio-pill" data-ratio="2:3">2:3</button>
+                  </div>
+                </div>
+              </div>
+              <div class="card-actions">
+                <button class="card-action-btn" data-card-action="fullscreen" data-card="ratio" title="Full Screen Strategy">⛶</button>
+                <button class="card-action-btn" data-card-action="collapse" data-card="ratio" title="Hide Strategy">⌃</button>
+              </div>
+            </div>
+            <div class="dual-matrices">
+              <div class="matrix-pane call-pane">
+                <div class="pane-head call-head pane-head-flex">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="ratio_call_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="ratio_call_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span id="head-ratio-call">CALL RATIO (1:4)</span>
+                  <select class="strike-select" data-target="ratio_call_offset" title="Center Call Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-ratio-call"></div>
+              </div>
+              <div class="matrix-pane put-pane">
+                <div class="pane-head put-head pane-head-flex">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="ratio_put_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="ratio_put_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span id="head-ratio-put">PUT RATIO (1:4)</span>
+                  <select class="strike-select" data-target="ratio_put_offset" title="Center Put Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-ratio-put"></div>
+              </div>
+            </div>
+          </article>
+
+          <!-- CARD 2: CUSTOM BUTTERFLY -->
+          <article class="strategy-card" data-card="custom_butterfly">
+            <div class="card-toolbar ratio-dark-toolbar">
+              <div class="card-title-group">
+                <h2 class="card-title">
+                  <span class="ratio-accent-bar"></span>
+                  <span id="cbCardTitle">CUSTOM BF (1:2:1)</span>
+                </h2>
+                <div class="stepper-group">
+                  <span class="ctrl-lbl">Range:</span>
+                  <button class="step-btn" data-action="step" data-key="c_bfly_min_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-c_bfly_min_w">50</span>
+                  <button class="step-btn" data-action="step" data-key="c_bfly_min_w" data-dir="1">+</button>
+                  <span class="ctrl-sep">–</span>
+                  <button class="step-btn" data-action="step" data-key="c_bfly_max_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-c_bfly_max_w">300</span>
+                  <button class="step-btn" data-action="step" data-key="c_bfly_max_w" data-dir="1">+</button>
+                </div>
+                <div class="ratio-pills" id="customRatioPills">
+                  <button class="ratio-pill active" data-ratio="1:2:1">1:2:1</button>
+                  <button class="ratio-pill" data-ratio="1:3:2">1:3:2</button>
+                  <button class="ratio-pill" data-ratio="1:4:3">1:4:3</button>
+                  <button class="ratio-pill" data-ratio="1:5:4">1:5:4</button>
+                  <button class="ratio-pill" data-ratio="2:5:3">2:5:3</button>
+                </div>
+              </div>
+              <div class="card-actions">
+                <button class="card-action-btn" data-card-action="fullscreen" data-card="custom_butterfly" title="Full Screen Strategy">⛶</button>
+                <button class="card-action-btn" data-card-action="collapse" data-card="custom_butterfly" title="Hide Strategy">⌃</button>
+              </div>
+            </div>
+            <div class="dual-matrices">
+              <div class="matrix-pane call-pane">
+                <div class="pane-head call-head pane-head-flex">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="cb_call_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="cb_call_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span id="head-cb-call">CALL BUTTERFLY (1:2:1)</span>
+                  <select class="strike-select" data-target="cb_call_offset" title="Center Call Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-cb-call"></div>
+              </div>
+              <div class="matrix-pane put-pane">
+                <div class="pane-head put-head pane-head-flex">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="cb_put_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="cb_put_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span id="head-cb-put">PUT BUTTERFLY (1:2:1)</span>
+                  <select class="strike-select" data-target="cb_put_offset" title="Center Put Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-cb-put"></div>
+              </div>
+            </div>
+          </article>
+
+          <!-- CARD 3: BROKENWING BF -->
+          <article class="strategy-card" data-card="broken_wing_butterfly">
+            <div class="card-toolbar ratio-dark-toolbar bwb-toolbar">
+              <div class="card-title-group bwb-title-group">
+                <h2 class="card-title">
+                  <span class="ratio-accent-bar"></span>
+                  <span id="bwbCardTitle">BROKENWING BF (1:2:1)</span>
+                </h2>
+                <div class="stepper-group">
+                  <span class="ctrl-lbl">Range:</span>
+                  <button class="step-btn" data-action="step" data-key="bwb_min_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-bwb_min_w">50</span>
+                  <button class="step-btn" data-action="step" data-key="bwb_min_w" data-dir="1">+</button>
+                  <span class="ctrl-sep">–</span>
+                  <button class="step-btn" data-action="step" data-key="bwb_max_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-bwb_max_w">300</span>
+                  <button class="step-btn" data-action="step" data-key="bwb_max_w" data-dir="1">+</button>
+                </div>
+                <div class="stepper-group" title="3rd Leg Wing Offset (0 = Equal 2W)">
+                  <span class="ctrl-lbl">3rd Leg:</span>
+                  <button class="step-btn" data-action="step" data-key="bwb_3rd_offset" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-bwb_3rd_offset">0</span>
+                  <button class="step-btn" data-action="step" data-key="bwb_3rd_offset" data-dir="1">+</button>
+                </div>
+                <div class="ratio-pills-wrap">
+                  <span class="ctrl-lbl">Ratio:</span>
+                  <div class="ratio-pills" id="bwbRatioPills">
+                    <button class="ratio-pill active" data-ratio="1:2:1">1:2:1</button>
+                    <button class="ratio-pill" data-ratio="1:1:1">1:1:1</button>
+                  </div>
+                </div>
+              </div>
+              <div class="card-actions">
+                <button class="card-action-btn" data-card-action="fullscreen" data-card="broken_wing_butterfly" title="Full Screen Strategy">⛶</button>
+                <button class="card-action-btn" data-card-action="collapse" data-card="broken_wing_butterfly" title="Hide Strategy">⌃</button>
+              </div>
+            </div>
+            <div class="dual-matrices">
+              <div class="matrix-pane call-pane">
+                <div class="pane-head call-head pane-head-flex">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="bwb_call_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="bwb_call_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span id="head-bwb-call">CALL BROKENWING BF (1:2:1)</span>
+                  <select class="strike-select" data-target="bwb_call_offset" title="Center Call Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-bwb-call"></div>
+              </div>
+              <div class="matrix-pane put-pane">
+                <div class="pane-head put-head pane-head-flex">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="bwb_put_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="bwb_put_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span id="head-bwb-put">PUT BROKENWING BF (1:2:1)</span>
+                  <select class="strike-select" data-target="bwb_put_offset" title="Center Put Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-bwb-put"></div>
+              </div>
+            </div>
+          </article>
+
+          <!-- CARD 4: CALENDAR / DIAGONAL / DOUBLE DIAGONAL -->
+          <article class="strategy-card" data-card="calendar">
+            <div class="card-toolbar ratio-dark-toolbar">
+              <div class="card-title-group">
+                <h2 class="card-title">
+                  <span class="ratio-accent-bar cal-bar"></span>
+                  <span id="calCardTitle">DIAGONAL</span>
+                </h2>
+                <div class="ratio-pills" id="calModePills">
+                  <button class="ratio-pill" data-mode="calendar">Calendar</button>
+                  <button class="ratio-pill active" data-mode="diagonal">Diagonal</button>
+                  <button class="ratio-pill" data-mode="double_diagonal">Dbl Diag</button>
+                </div>
+                <div class="cal-exp-selects">
+                  <span class="ctrl-lbl">Exp:</span>
+                  <select id="calExpiryPair" class="cal-exp-select" title="Near → Far Expiry"></select>
+                </div>
+                <div class="stepper-group" id="calRangeWrap">
+                  <span class="ctrl-lbl">Range:</span>
+                  <button class="step-btn" data-action="step" data-key="cal_min_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-cal_min_w">50</span>
+                  <button class="step-btn" data-action="step" data-key="cal_min_w" data-dir="1">+</button>
+                  <span class="ctrl-sep">–</span>
+                  <button class="step-btn" data-action="step" data-key="cal_max_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-cal_max_w">300</span>
+                  <button class="step-btn" data-action="step" data-key="cal_max_w" data-dir="1">+</button>
+                </div>
+              </div>
+              <div class="card-actions">
+                <button class="card-action-btn" data-card-action="fullscreen" data-card="calendar" title="Full Screen Strategy">⛶</button>
+                <button class="card-action-btn" data-card-action="collapse" data-card="calendar" title="Hide Strategy">⌃</button>
+              </div>
+            </div>
+            <div class="dual-matrices">
+              <div class="matrix-pane call-pane">
+                <div class="pane-head call-head pane-head-flex">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="cal_call_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="cal_call_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span id="head-cal-call">CALL DIAGONAL</span>
+                  <select class="strike-select" data-target="cal_call_offset" title="Center Call Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-cal-call"></div>
+              </div>
+              <div class="matrix-pane put-pane">
+                <div class="pane-head put-head pane-head-flex">
+                  <div class="strike-shift-btns">
+                    <button class="shift-btn" data-target="cal_put_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                    <button class="shift-btn" data-target="cal_put_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  </div>
+                  <span id="head-cal-put">PUT DIAGONAL</span>
+                  <select class="strike-select" data-target="cal_put_offset" title="Center Put Strike"></select>
+                </div>
+                <div class="matrix-scroll" id="matrix-cal-put"></div>
+              </div>
+            </div>
+          </article>
+
+          <!-- CARD 5: IRON FLY STRATEGY (TWO WEEKS: CURRENT & NEXT) -->
+          <article class="strategy-card ifly-card" data-card="iron_fly">
+            <div class="card-toolbar ratio-dark-toolbar ifly-toolbar">
+              <div class="card-title-group ifly-title-group">
+                <h2 class="card-title">
+                  <span class="ratio-accent-bar ifly-bar"></span>
+                  <span id="iflyCardTitle">IRON FLY · RISK</span>
+                </h2>
+                <div class="ratio-pills" id="iflyViewPills">
+                  <button class="ratio-pill active" data-view="both">2W</button>
+                  <button class="ratio-pill" data-view="w1" id="iflyW1Tab">W1</button>
+                  <button class="ratio-pill" data-view="w2" id="iflyW2Tab">W2</button>
+                </div>
+                <div class="stepper-group">
+                  <span class="ctrl-lbl">Wings:</span>
+                  <button class="step-btn" data-action="step" data-key="ifly_min_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-ifly_min_w">200</span>
+                  <button class="step-btn" data-action="step" data-key="ifly_min_w" data-dir="1">+</button>
+                  <span class="ctrl-sep">–</span>
+                  <button class="step-btn" data-action="step" data-key="ifly_max_w" data-dir="-1">−</button>
+                  <span class="ctrl-val" id="val-ifly_max_w">500</span>
+                  <button class="step-btn" data-action="step" data-key="ifly_max_w" data-dir="1">+</button>
+                </div>
+                <div class="ifly-shift-wrap">
+                  <span class="ctrl-lbl">Shift:</span>
+                  <button class="shift-btn" data-target="ifly_offset" data-dir="2" title="Shift Strikes Down">↓</button>
+                  <select class="strike-select" data-target="ifly_offset" title="Center Iron Fly Strike"></select>
+                  <button class="shift-btn" data-target="ifly_offset" data-dir="-2" title="Shift Strikes Up">↑</button>
+                </div>
+                <div class="ratio-pills" id="iflyModePills">
+                  <button class="ratio-pill active" data-mode="risk" title="Net - Width (Risk)">Risk</button>
+                  <button class="ratio-pill" data-mode="credit" title="Net Credit">Credit</button>
+                </div>
+              </div>
+              <div class="card-actions">
+                <button class="card-action-btn" data-card-action="fullscreen" data-card="iron_fly" title="Full Screen Strategy">⛶</button>
+                <button class="card-action-btn" data-card-action="collapse" data-card="iron_fly" title="Hide Strategy">⌃</button>
+              </div>
+            </div>
+
+            <div class="ifly-two-weeks" id="iflyWeeksGrid">
+              <div class="matrix-pane ifly-week-pane" id="iflyPaneW1">
+                <div class="pane-head ifly-w1-head">
+                  <div class="ifly-wk-title">
+                    <span class="ifly-wk-badge w1">WEEK 1: CURRENT</span>
+                    <span class="ifly-wk-exp" id="iflyW1Meta">—</span>
+                  </div>
+                  <span class="ifly-wk-straddle" id="iflyW1Straddle">Straddle: —</span>
+                </div>
+                <div class="matrix-scroll" id="matrix-ifly-w1"></div>
+              </div>
+
+              <div class="matrix-pane ifly-week-pane" id="iflyPaneW2">
+                <div class="pane-head ifly-w2-head">
+                  <div class="ifly-wk-title">
+                    <span class="ifly-wk-badge w2">WEEK 2: NEXT</span>
+                    <span class="ifly-wk-exp" id="iflyW2Meta">—</span>
+                  </div>
+                  <span class="ifly-wk-straddle" id="iflyW2Straddle">Straddle: —</span>
+                </div>
+                <div class="matrix-scroll" id="matrix-ifly-w2"></div>
+              </div>
+            </div>
+          </article>
+        </div>
+        </div>
+      </section>
+
+      <!-- VIEW: TRADINGVIEW CHARTING TERMINAL + ADJACENT HIDE/OPEN WATCHLIST -->
+      <section id="view-watchlist" class="view-panel">
+        <div class="tv-terminal" id="tvTerminal">
+          <!-- 1. LEFT DRAWING TOOLBAR -->
+          <aside class="tv-draw-bar" id="tvDrawBar" aria-label="Drawing Tools">
+            <button class="tv-tool-btn active" data-tool="crosshair" title="Crosshair">✛</button>
+            <button class="tv-tool-btn" data-tool="trendline" title="Trend Line (click 2 points)">╱</button>
+            <button class="tv-tool-btn" data-tool="hline" title="Horizontal Line">─</button>
+            <button class="tv-tool-btn" data-tool="fib" title="Fib Retracement (click 2 points)">≡</button>
+            <button class="tv-tool-btn" data-tool="box" title="Range Rectangle (click 2 corners)">▭</button>
+            <button class="tv-tool-btn" data-tool="measure" title="Measure % &amp; Points (click 2 points)">⇅</button>
+            <div class="tv-tool-sep"></div>
+            <button class="tv-tool-btn" id="tvUndoDrawBtn" title="Undo Last Drawing">↶</button>
+            <button class="tv-tool-btn" id="tvClearDrawBtn" title="Clear All Drawings on Symbol">🗑</button>
+          </aside>
+
+          <!-- 2. CENTER CHART WORKSPACE -->
+          <div class="tv-main-col">
+            <!-- Top Chart Bar -->
+            <div class="tv-topbar">
+              <div class="tv-top-left">
+                <div class="tv-sym-badge" id="tvSymBadge">
+                  <strong id="tvActiveLabel">S&amp;P 500</strong>
+                  <span id="tvActiveSym" class="muted-lbl mono">^GSPC</span>
+                </div>
+                <div class="tv-tf-group" id="tvTfGroup">
+                  <button class="tv-tf-btn" data-tf="1m">1m</button>
+                  <button class="tv-tf-btn" data-tf="5m">5m</button>
+                  <button class="tv-tf-btn" data-tf="15m">15m</button>
+                  <button class="tv-tf-btn" data-tf="1h">1h</button>
+                  <button class="tv-tf-btn" data-tf="4h">4h</button>
+                  <button class="tv-tf-btn active" data-tf="1D">1D</button>
+                  <button class="tv-tf-btn" data-tf="1W">1W</button>
+                </div>
+                <select id="tvChartType" class="tv-mini-sel" title="Chart Style">
+                  <option value="candles">Candles</option>
+                  <option value="hollow">Hollow</option>
+                  <option value="line">Line</option>
+                  <option value="area">Area</option>
+                </select>
+                <div class="tv-ind-pills" id="tvIndPills">
+                  <button class="tv-ind-btn active" data-ind="ema9">EMA 9</button>
+                  <button class="tv-ind-btn active" data-ind="ema21">EMA 21</button>
+                  <button class="tv-ind-btn" data-ind="sma50">SMA 50</button>
+                  <button class="tv-ind-btn" data-ind="bb">BB</button>
+                  <button class="tv-ind-btn active" data-ind="vol">Vol</button>
+                </div>
+              </div>
+              <div class="tv-top-right">
+                <button id="tvResetZoomBtn" class="btn btn-ghost" type="button" title="Reset Chart View">Fit</button>
+                <button id="tvWlToggleBtn" class="btn btn-wl-soft" type="button" title="Hide / Open Watchlist">📋 Watchlist ▶</button>
+              </div>
+            </div>
+
+            <!-- Chart Canvas Area -->
+            <div class="tv-canvas-wrap" id="tvCanvasWrap">
+              <div class="tv-ohlc-overlay" id="tvOhlcOverlay">
+                <span id="tvOhlcTitle" style="font-weight:700;">S&amp;P 500 · 1D</span>
+                <span id="tvOhlcVals" class="mono">O -- H -- L -- C --</span>
+                <span id="tvOhlcDelta" class="delta-pill pos">--</span>
+                <span id="tvDrawHint" class="tv-draw-hint hidden">Click start point</span>
+              </div>
+              <canvas id="tvCanvas"></canvas>
+            </div>
+
+            <!-- Bottom Range & Clock Bar -->
+            <div class="tv-bottom-bar">
+              <div class="tv-range-group" id="tvRangeGroup">
+                <button class="tv-range-btn" data-bars="24">1D</button>
+                <button class="tv-range-btn" data-bars="45">5D</button>
+                <button class="tv-range-btn" data-bars="65">1M</button>
+                <button class="tv-range-btn" data-bars="95">3M</button>
+                <button class="tv-range-btn" data-bars="130">6M</button>
+                <button class="tv-range-btn active" data-bars="180">ALL</button>
+              </div>
+              <div class="tv-bottom-meta mono">
+                <span id="tvChartSource">SIM</span>
+                <span>·</span>
+                <span id="tvClock">UTC+5:30</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. RIGHT ADJACENT HIDE/OPEN WATCHLIST PANEL -->
+          <aside class="tv-wl-panel" id="tvWlPanel">
+            <div class="tv-wl-head">
+              <div class="wl-pill-group" id="rwlSlotsBar">
+                <button class="wl-circle-pill active" data-slot="1" type="button">W1</button>
+                <button class="wl-circle-pill" data-slot="2" type="button">W2</button>
+                <button class="wl-circle-pill" data-slot="3" type="button">W3</button>
+                <button class="wl-circle-pill" data-slot="4" type="button">W4</button>
+                <button class="wl-circle-pill" data-slot="5" type="button">W5</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <button id="wlOpenAddBtn" class="rail-head-toggle top-wl-toggle" type="button" title="Add Instruments &amp; Categories">+</button>
+                <button id="tvWlHideBtn" class="rail-head-toggle top-wl-toggle" type="button" title="Hide Watchlist">▶</button>
+              </div>
+            </div>
+
+            <div class="tv-wl-sub">
+              <input id="rwlNameInput" class="tv-wl-name" type="text" value="Watchlist 1" title="Click to rename watchlist" />
+              <span id="wlFullCountLbl" class="muted-lbl">0</span>
+            </div>
+
+            <!-- Add Instruments & 8 Asset Categories Drawer -->
+            <div id="wlAddBar" class="tv-wl-addbar hidden">
+              <div class="rwl-input-row">
+                <input id="rwlSearchInput" type="text" placeholder="Search symbol (AAPL, NIFTY, BTCUSDT, GC=F...)" autocomplete="off" />
+                <button id="rwlAddBtn" class="btn btn-primary" type="button">+</button>
+              </div>
+              <div class="tv-cat-row">
+                <select id="wlCategorySelect" class="source-select" style="flex:1;" title="Asset Category">
+                  <option value="ALL">All Categories</option>
+                  <option value="INDIAN_INDEX">Indian Indices</option>
+                  <option value="INDIAN_STOCK">Indian Stocks</option>
+                  <option value="GLOBAL_INDEX">Global Indices</option>
+                  <option value="GLOBAL_STOCK">Global Stocks</option>
+                  <option value="COMMODITY">Commodities</option>
+                  <option value="CRYPTO">Cryptocurrencies</option>
+                  <option value="FOREX">Forex</option>
+                  <option value="VOLATILITY">Volatility Indexes</option>
+                  <option value="OPTION">Options</option>
+                </select>
+                <button id="wlAddAllCatBtn" class="btn btn-outline" type="button" title="Add entire selected category">+ Category</button>
+              </div>
+              <div class="wl-tab-cats-strip" id="wlTabCatsStrip">
+                <button type="button" class="wl-cat-btn" data-kind="INDIAN_INDEX">Indian Indices</button>
+                <button type="button" class="wl-cat-btn" data-kind="INDIAN_STOCK">Indian Stocks</button>
+                <button type="button" class="wl-cat-btn" data-kind="GLOBAL_INDEX">Global Indices</button>
+                <button type="button" class="wl-cat-btn" data-kind="GLOBAL_STOCK">Global Stocks</button>
+                <button type="button" class="wl-cat-btn" data-kind="COMMODITY">Commodities</button>
+                <button type="button" class="wl-cat-btn" data-kind="CRYPTO">Crypto</button>
+                <button type="button" class="wl-cat-btn" data-kind="FOREX">Forex</button>
+                <button type="button" class="wl-cat-btn" data-kind="VOLATILITY">Volatility</button>
+                <button type="button" class="wl-cat-btn" data-kind="OPTION">Options</button>
+              </div>
+              <div id="rwlSuggestBox" class="rwl-suggest-box hidden"></div>
+            </div>
+
+            <div class="tv-wl-cols">
+              <span>Symbol</span>
+              <span>Last</span>
+              <span>Chg</span>
+              <span>Chg%</span>
+              <span></span>
+            </div>
+
+            <div id="wlEmptyState" class="wl-empty-state hidden">
+              <div class="wl-empty-icon">🔍</div>
+              <strong>Your Watchlist is Empty</strong>
+              <p class="muted-lbl">Click + above to add symbols</p>
+            </div>
+
+            <div id="wlFullTableWrap" class="tv-wl-scroll">
+              <div id="rwlItemsBody"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 4: FII / DII DAILY CAPITAL MARKET ACTIVITY -->
+      <section id="view-fiidii" class="view-panel">
+        <div class="subview-header">
+          <div>
+            <h2>Capital Market Activity (in Cr.)</h2>
+            <p class="muted-lbl" id="fiiSourceSub">Daily FII / DII Institutional Cash Market Activity</p>
+          </div>
+          <div class="fii-head-actions">
+            <button id="fiiRefreshBtn" class="btn btn-primary" type="button">↻ Refresh NSE</button>
+          </div>
+        </div>
+        <div class="fii-summary-strip" id="fiiSummaryStrip"></div>
+        <div class="table-card" style="display:flex;flex-direction:column;">
+          <div class="fii-table-wrap">
+            <table class="fii-table fii-table-full">
+              <thead>
+                <tr>
+                  <th>DATE</th>
+                  <th>FII BUY</th>
+                  <th>FII SELL</th>
+                  <th>FII NET</th>
+                  <th>IN MARKET</th>
+                  <th>DII NET</th>
+                  <th>DII BUY</th>
+                  <th>DII SELL</th>
+                </tr>
+              </thead>
+              <tbody id="fiiDiiBody"></tbody>
+            </table>
+          </div>
+          <div class="fii-footer">
+            <span id="fiiTotalCount" class="muted-lbl">Total Count: 0</span>
+            <div class="fii-pager">
+              <span class="muted-lbl">Rows</span>
+              <select id="fiiPageSize" class="fii-page-select">
+                <option value="10" selected>10</option>
+                <option value="20">20</option>
+              </select>
+              <span id="fiiRangeLbl" class="muted-lbl">1–10</span>
+              <button id="fiiPrevBtn" class="step-btn" type="button">‹</button>
+              <span id="fiiPageNumLbl" class="muted-lbl">1/1</span>
+              <button id="fiiNextBtn" class="step-btn" type="button">›</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: SECTORS HEATMAP, SCORE CHART & UP/DOWN TABLE -->
+      <section id="view-sectors" class="view-panel">
+        <div class="subview-header">
+          <div>
+            <h2>Sector Scope · Live Heatmap &amp; Breadth</h2>
+            <p class="muted-lbl">Treemap heatmap across 11 NSE sectors, Sector Score bar chart, and Up / Down stock counts</p>
+          </div>
+          <div class="fii-head-actions">
+            <span id="sectorsTotalBreadth" class="delta-pill pos">-- Up / -- Down</span>
+            <button id="sectorsRefreshBtn" class="btn btn-primary" type="button">↻ Refresh</button>
+          </div>
+        </div>
+
+        <!-- 1. Treemap Heatmap -->
+        <div class="sector-treemap-card">
+          <div id="sectorHeatmapGrid" class="sector-treemap-grid"></div>
+          <div id="treemapTooltip" class="treemap-tooltip hidden"></div>
+        </div>
+
+        <!-- 2. Single Sector Up / Down Table -->
+        <div class="table-card" style="flex:none;overflow:visible;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Sector</th>
+                <th>Total</th>
+                <th>Stocks Up (▲)</th>
+                <th>Stocks Down (▼)</th>
+                <th>Advance / Decline</th>
+                <th>Sector Score</th>
+                <th>Avg % Chg</th>
+                <th>Top Gainer</th>
+                <th>Top Loser</th>
+              </tr>
+            </thead>
+            <tbody id="sectorBreadthBody"></tbody>
+          </table>
+        </div>
+
+        <!-- Selected Sector Stocks Drilldown -->
+        <div id="sectorDrilldownCard" class="table-card hidden" style="margin-top:10px;flex:none;overflow:visible;">
+          <div class="fii-header" style="padding:8px 12px;">
+            <strong id="sectorDrillTitle">Sector Constituents</strong>
+            <button id="sectorDrillClose" class="rwl-close-btn" type="button">✕</button>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Stock</th>
+                <th>Fyers Symbol</th>
+                <th>LTP</th>
+                <th>Change</th>
+                <th>% Change</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="sectorDrillBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 6: TRADING JOURNAL (NO HOW-TO-USE VIDEO BUTTON) -->
+      <section id="view-journal" class="view-panel">
+        <div class="journal-topbar">
+          <div class="journal-top-left">
+            <button id="newTradeBtn" class="btn btn-journal-primary" type="button">+ New trade</button>
+          </div>
+          <div class="journal-date-filters">
+            <label class="j-date-lbl">
+              <span>From</span>
+              <input id="jFromDate" type="date" />
+            </label>
+            <label class="j-date-lbl">
+              <span>To</span>
+              <input id="jToDate" type="date" />
+            </label>
+            <button id="jApplyBtn" class="btn btn-journal-primary" type="button">Apply</button>
+            <button id="jAllBtn" class="btn" type="button">All</button>
+          </div>
+        </div>
+
+        <!-- Tradebook Heatmap -->
+        <div class="journal-card">
+          <div class="journal-card-title">Tradebook</div>
+          <div class="tradebook-wrap">
+            <div class="tradebook-dow">
+              <span>Mo</span>
+              <span>We</span>
+              <span>Fr</span>
+              <span>Su</span>
+            </div>
+            <div id="tradebookMonths" class="tradebook-months"></div>
+          </div>
+          <div class="tradebook-legend">
+            <span>Max Loss</span>
+            <span class="leg-sq l-loss2"></span>
+            <span class="leg-sq l-loss1"></span>
+            <span class="leg-sq l-zero"></span>
+            <span class="leg-sq l-win1"></span>
+            <span class="leg-sq l-win2"></span>
+            <span>Max Profit</span>
+          </div>
+        </div>
+
+        <!-- Calendar + Statistics Row -->
+        <div class="journal-mid-grid">
+          <div class="journal-card">
+            <div class="cal-card-head">
+              <button id="jCalPrev" class="step-btn" type="button">‹</button>
+              <h3 id="jCalTitle">December 2026</h3>
+              <button id="jCalNext" class="step-btn" type="button">›</button>
+            </div>
+            <div class="j-cal-dow">
+              <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+            </div>
+            <div id="jCalGrid" class="j-cal-grid"></div>
+          </div>
+
+          <div class="journal-card">
+            <div class="journal-card-title" style="text-align:center;margin-bottom:14px;">Statistics</div>
+            <div id="jStatsGrid" class="j-stats-grid"></div>
+          </div>
+        </div>
+
+        <!-- Logged Trades Table -->
+        <div class="table-card" style="margin-top:10px;flex:none;overflow:visible;">
+          <div class="fii-header" style="padding:8px 12px;">
+            <strong>Trade Log</strong>
+            <span id="jLogCount" class="muted-lbl">0 entries</span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Symbol</th>
+                <th>Strategy</th>
+                <th>Side</th>
+                <th>Qty</th>
+                <th>Entry</th>
+                <th>Exit</th>
+                <th>Net P&amp;L</th>
+                <th>Notes</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="jTradesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW: LIVE OPTION CHAIN (ALL INDICES & STOCKS, ALL EXPIRIES, CSV DOWNLOAD) -->
+      <section id="view-optionchain" class="view-panel">
+        <div class="oc-toolbar">
+          <div class="oc-left-controls">
+            <select id="ocSymbolSelect" class="oc-select" title="Select Index or F&amp;O Stock"></select>
+            <input id="ocCustomSymInput" class="oc-custom-input" type="text" placeholder="Custom stock (e.g. TATAPOWER)" />
+            <button id="ocCustomGoBtn" class="btn btn-outline" type="button">Load</button>
+            <select id="ocExpirySelect" class="oc-select oc-exp-select" title="Select Expiry"></select>
+            <span id="ocTitleLabel" class="oc-title-lbl">NIFTY Live Option Chain</span>
+            <span id="ocStrikeCountBadge" class="oc-badge-green">81 Strikes</span>
+          </div>
+          <div class="oc-right-controls">
+            <button id="ocJumpAtmBtn" class="btn btn-oc-amber" type="button">🎯 Jump to ATM</button>
+            <div class="oc-range-pills" id="ocRangePills">
+              <button class="ratio-pill active" data-range="all">All (<span id="ocAllCnt">81</span>)</button>
+              <button class="ratio-pill" data-range="atm12">ATM (12)</button>
+            </div>
+            <button id="ocDownloadCsvBtn" class="btn btn-primary" type="button">⬇ Download CSV</button>
+            <button id="ocDownloadAllExpBtn" class="btn btn-outline" type="button" title="Download all expiries for this symbol">⬇ All Expiries</button>
+            <button id="ocDownloadAllSymBtn" class="btn btn-outline" type="button" title="Download all indices &amp; stocks across all expiries">⬇ All Index/Stocks</button>
+          </div>
+        </div>
+
+        <div class="oc-meta-strip">
+          <span class="oc-meta-chip">Spot: <strong id="ocSpotVal">--</strong></span>
+          <span class="oc-meta-chip">ATM: <strong id="ocAtmVal">--</strong></span>
+          <span class="oc-meta-chip">ATM Straddle: <strong id="ocStraddleVal">--</strong></span>
+          <span class="oc-meta-chip">Expiry: <strong id="ocExpiryVal">--</strong></span>
+          <span class="oc-meta-chip" id="ocSourceChip">FEED: SIM</span>
+        </div>
+
+        <div class="oc-table-card">
+          <table class="oc-table">
+            <thead>
+              <tr class="oc-group-hdr">
+                <th colspan="9" class="oc-calls-grp">CALLS</th>
+                <th class="oc-strike-grp">STRIKE</th>
+                <th colspan="9" class="oc-puts-grp">PUTS</th>
+              </tr>
+              <tr class="oc-col-hdr">
+                <th>OI</th>
+                <th>OI Chg</th>
+                <th>Vol</th>
+                <th>IV%</th>
+                <th>Delta</th>
+                <th>Chg</th>
+                <th>Bid</th>
+                <th>Ask</th>
+                <th>LTP</th>
+                <th class="oc-strike-col">STRIKE</th>
+                <th>LTP</th>
+                <th>Bid</th>
+                <th>Ask</th>
+                <th>Chg</th>
+                <th>Delta</th>
+                <th>IV%</th>
+                <th>Vol</th>
+                <th>OI Chg</th>
+                <th>OI</th>
+              </tr>
+            </thead>
+            <tbody id="ocTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- PAYOFF INSPECTOR MODAL -->
+  <div id="payoffModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="payoffTitle">Strategy Payoff Inspector</h3>
+          <p id="payoffSubtitle" class="muted-lbl"></p>
+        </div>
+        <button class="modal-close" data-close="payoffModal">✕</button>
+      </div>
+      <div class="payoff-kpis" id="payoffKpis"></div>
+      <div class="payoff-chart-wrap">
+        <svg id="payoffSvg" viewBox="0 0 720 260" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="legs-table-wrap">
+        <table class="data-table compact">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Lots/Ratio</th>
+              <th>Type</th>
+              <th>Strike</th>
+              <th>LTP</th>
+              <th>Fyers Contract Symbol</th>
+            </tr>
+          </thead>
+          <tbody id="payoffLegsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- NEW TRADE MODAL (TRADING JOURNAL) -->
+  <div id="tradeModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3>Log New Trade</h3>
+          <p class="muted-lbl">Record trade details or enter Net P&amp;L directly</p>
+        </div>
+        <button class="modal-close" data-close="tradeModal">✕</button>
+      </div>
+      <form id="tradeForm" class="fyers-form">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <label>
+            <span>Date</span>
+            <input type="date" id="tDate" required />
+          </label>
+          <label>
+            <span>Symbol / Index</span>
+            <input type="text" id="tSymbol" value="NIFTY" required />
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+          <label>
+            <span>Strategy</span>
+            <select id="tStrategy" class="source-select">
+              <option value="Ratio">Ratio</option>
+              <option value="Custom Butterfly">Custom Butterfly</option>
+              <option value="Broken Wing Butterfly">Broken Wing</option>
+              <option value="Calendar / Diagonal">Calendar / Diagonal</option>
+              <option value="Intraday Directional">Directional</option>
+              <option value="Custom">Custom</option>
+            </select>
+          </label>
+          <label>
+            <span>Side</span>
+            <select id="tSide" class="source-select">
+              <option value="BUY">BUY / LONG</option>
+              <option value="SELL">SELL / SHORT</option>
+            </select>
+          </label>
+          <label>
+            <span>Qty</span>
+            <input type="number" id="tQty" min="1" value="75" required />
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+          <label>
+            <span>Entry Price</span>
+            <input type="number" step="0.05" id="tEntry" value="0" />
+          </label>
+          <label>
+            <span>Exit Price</span>
+            <input type="number" step="0.05" id="tExit" value="0" />
+          </label>
+          <label>
+            <span>Net P&amp;L (₹)</span>
+            <input type="number" step="0.01" id="tPnl" placeholder="Auto or manual" />
+          </label>
+        </div>
+        <label>
+          <span>Notes / Setup</span>
+          <input type="text" id="tNotes" placeholder="e.g. Call Ratio 1:4 near resistance" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn" data-close="tradeModal" onclick="document.getElementById('tradeModal').classList.add('hidden')">Cancel</button>
+          <button type="submit" class="btn btn-journal-primary">Save Trade</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- FYERS API CONFIGURATION MODAL -->
+  <div id="fyersModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3>Fyers API v3 Live Connection</h3>
+          <p class="muted-lbl">Connect your Fyers developer app for real-time NSE &amp; BSE option chains</p>
+        </div>
+        <button class="modal-close" data-close="fyersModal">✕</button>
+      </div>
+      <form id="fyersForm" class="fyers-form">
+        <label>
+          <span>Fyers App ID (Client ID)</span>
+          <input type="text" id="fyersAppId" placeholder="e.g. XXXXXXXX-100" />
+        </label>
+        <label>
+          <span>Fyers Secret Key</span>
+          <input type="password" id="fyersSecretId" placeholder="Leave blank to keep existing secret" />
+        </label>
+        <label>
+          <span>Redirect URI (must match your Fyers Dashboard setting)</span>
+          <input type="text" id="fyersRedirectUri" value="http://localhost:8050/api/fyers/callback" />
+        </label>
+        <label>
+          <span>Paste Redirected URL or auth_code (if Fyers redirects elsewhere)</span>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="fyersAuthCodeInput" style="flex:1;" placeholder="Paste full redirect URL or auth_code=..." />
+            <button type="button" id="exchangeCodeBtn" class="btn btn-outline">Exchange</button>
+          </div>
+        </label>
+        <label>
+          <span>Direct Access Token (auto-filled after OAuth)</span>
+          <textarea id="fyersAccessToken" rows="2" placeholder="Paste Fyers access_token here or click 1-Click Fyers OAuth Login"></textarea>
+        </label>
+        <div class="form-row">
+          <label class="inline-field">
+            <span>Poll Interval (sec)</span>
+            <input type="number" id="pollInterval" min="0.5" max="15" step="0.5" value="1.5" />
+          </label>
+        </div>
+        <div id="fyersFeedback" class="fyers-feedback hidden"></div>
+        <div class="modal-actions">
+          <button type="button" id="fyersOauthBtn" class="btn btn-outline">1-Click Fyers OAuth Login</button>
+          <button type="submit" class="btn btn-primary">Save &amp; Connect</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=20261216e"></script>
+</body>
+</html>

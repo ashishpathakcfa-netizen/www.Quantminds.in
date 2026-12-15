@@ -1,0 +1,2662 @@
+/* StratDesk Pro — Real-time NSE/BSE Strategy Matrices Client */
+
+const state = {
+  activeIndex: "NIFTY",
+  selectedExpiry: null,
+  params: {
+    ratio_min_w: 50,
+    ratio_max_w: 300,
+    ratio_ratio: "1:4",
+    ratio_call_offset: 0,
+    ratio_put_offset: 0,
+    ce_min: 0.0,
+    pe_min: 0.0,
+    c_bfly_min_w: 50,
+    c_bfly_max_w: 300,
+    c_bfly_ratio: "1:2:1",
+    cb_call_offset: 0,
+    cb_put_offset: 0,
+    bwb_min_w: 50,
+    bwb_max_w: 300,
+    bwb_ratio: "1:2:1",
+    bwb_3rd_offset: 0,
+    bwb_call_offset: 0,
+    bwb_put_offset: 0,
+    cal_mode: "diagonal",
+    cal_min_w: 50,
+    cal_max_w: 300,
+    cal_near_expiry: null,
+    cal_far_expiry: null,
+    cal_call_offset: 0,
+    cal_put_offset: 0,
+    ifly_min_w: 200,
+    ifly_max_w: 500,
+    ifly_mode: "risk",
+    ifly_offset: 0,
+  },
+  iflyView: "both",
+  fullscreenCard: null,
+  collapsedCards: {},
+  step: 50,
+  lastPayload: null,
+  ws: null,
+  activeView: "sheets",
+  activeWeek: 0,
+  ocSymbol: "NIFTY",
+  ocExpiry: null,
+  ocRange: "all",
+  ocData: null,
+  leftCollapsed: false,
+  wlOpen: false,
+  fiiOpen: false,
+  fiiData: null,
+  fiiPage: 1,
+  fiiPageSize: 10,
+  sectorsData: null,
+  selectedSector: null,
+  journalData: null,
+  jYear: new Date().getFullYear(),
+  jMonth: new Date().getMonth() + 1,
+  jFrom: "",
+  jTo: "",
+  wlSlot: 1,
+  wlFilterKind: "ALL",
+  wlData: null,
+  tvSymbol: "^GSPC",
+  tvLabel: "S&P 500",
+  tvInterval: "1D",
+  tvChartType: "candles",
+  tvBarsLimit: 180,
+  tvIndicators: { ema9: true, ema21: true, sma50: false, bb: false, vol: true },
+  tvTool: "crosshair",
+  tvPendingPt: null,
+  tvCandles: [],
+  tvSource: "simulated",
+  tvViewOffset: 0,
+  tvHover: null,
+  tvWlVisible: true,
+  tvDrawings: {},
+};
+
+const EXCHANGE_MAP = {
+  SENSEX: "BSE",
+  BANKNIFTY: "NSE",
+  FINNIFTY: "NSE",
+  MIDCPNIFTY: "NSE",
+  BANKEX: "BSE",
+  NIFTY: "NSE",
+};
+
+function getAdminKey() {
+  const qsKey = new URLSearchParams(window.location.search).get("admin_key");
+  if (qsKey) {
+    sessionStorage.setItem("ql_admin_key", qsKey.trim());
+  }
+  return sessionStorage.getItem("ql_admin_key") || "";
+}
+
+function adminHeaders(extra = {}) {
+  const k = getAdminKey();
+  return k ? { ...extra, "X-Admin-Key": k } : { ...extra };
+}
+
+function fmtNum(v, decimals = 2) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "-";
+  return Number(v).toLocaleString("en-IN", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+function fmtInt(v) {
+  if (v === null || v === undefined) return "-";
+  return Math.round(Number(v)).toLocaleString("en-IN");
+}
+
+function resetParamsForStep(step) {
+  state.params = {
+    ratio_min_w: step,
+    ratio_max_w: step * 6,
+    ratio_ratio: state.params.ratio_ratio || "1:4",
+    ratio_call_offset: 0,
+    ratio_put_offset: 0,
+    ce_min: 0.0,
+    pe_min: 0.0,
+    c_bfly_min_w: step,
+    c_bfly_max_w: step * 6,
+    c_bfly_ratio: state.params.c_bfly_ratio || "1:2:1",
+    cb_call_offset: 0,
+    cb_put_offset: 0,
+    bwb_min_w: step,
+    bwb_max_w: step * 6,
+    bwb_ratio: state.params.bwb_ratio || "1:2:1",
+    bwb_3rd_offset: 0,
+    bwb_call_offset: 0,
+    bwb_put_offset: 0,
+    cal_mode: state.params.cal_mode || "diagonal",
+    cal_min_w: step,
+    cal_max_w: step * 6,
+    cal_near_expiry: null,
+    cal_far_expiry: null,
+    cal_call_offset: 0,
+    cal_put_offset: 0,
+    ifly_min_w: step * 4,
+    ifly_max_w: step * 10,
+    ifly_mode: state.params.ifly_mode || "risk",
+    ifly_offset: 0,
+  };
+  syncControlsUI();
+}
+
+function syncControlsUI() {
+  const keys = [
+    "ratio_min_w",
+    "ratio_max_w",
+    "c_bfly_min_w",
+    "c_bfly_max_w",
+    "bwb_min_w",
+    "bwb_max_w",
+    "cal_min_w",
+    "cal_max_w",
+    "ifly_min_w",
+    "ifly_max_w",
+  ];
+  for (const k of keys) {
+    const el = document.getElementById(`val-${k}`);
+    if (el) el.textContent = state.params[k];
+  }
+  const bwb3El = document.getElementById("val-bwb_3rd_offset");
+  if (bwb3El) {
+    const off = Number(state.params.bwb_3rd_offset || 0);
+    bwb3El.textContent = off === 0 ? "0" : `${off > 0 ? "+" : ""}${off}`;
+  }
+
+  document.querySelectorAll("#ratioModePills .ratio-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.ratio === state.params.ratio_ratio);
+  });
+  const ratioTitle = document.getElementById("ratioCardTitle");
+  if (ratioTitle) ratioTitle.textContent = `RATIO (${state.params.ratio_ratio})`;
+  document.getElementById("head-ratio-call").textContent = `CALL RATIO (${state.params.ratio_ratio})`;
+  document.getElementById("head-ratio-put").textContent = `PUT RATIO (${state.params.ratio_ratio})`;
+
+  document.querySelectorAll("#customRatioPills .ratio-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.ratio === state.params.c_bfly_ratio);
+  });
+  const cbTitle = document.getElementById("cbCardTitle");
+  if (cbTitle) cbTitle.textContent = `CUSTOM BF (${state.params.c_bfly_ratio})`;
+  document.getElementById("head-cb-call").textContent = `CALL BUTTERFLY (${state.params.c_bfly_ratio})`;
+  document.getElementById("head-cb-put").textContent = `PUT BUTTERFLY (${state.params.c_bfly_ratio})`;
+
+  document.querySelectorAll("#bwbRatioPills .ratio-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.ratio === state.params.bwb_ratio);
+  });
+  const bwbTitle = document.getElementById("bwbCardTitle");
+  if (bwbTitle) bwbTitle.textContent = `BROKENWING BF (${state.params.bwb_ratio})`;
+  document.getElementById("head-bwb-call").textContent = `CALL BROKENWING BF (${state.params.bwb_ratio})`;
+  document.getElementById("head-bwb-put").textContent = `PUT BROKENWING BF (${state.params.bwb_ratio})`;
+
+  const calMode = state.params.cal_mode || "diagonal";
+  document.querySelectorAll("#calModePills .ratio-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === calMode);
+  });
+  const calTitle = document.getElementById("calCardTitle");
+  if (calTitle) {
+    calTitle.textContent =
+      calMode === "calendar" ? "CALENDAR" : calMode === "double_diagonal" ? "DOUBLE DIAGONAL" : "DIAGONAL";
+  }
+  document.getElementById("calRangeWrap").classList.toggle("hidden", calMode === "calendar");
+  if (calMode === "calendar") {
+    document.getElementById("head-cal-call").textContent = "CALL CALENDAR";
+    document.getElementById("head-cal-put").textContent = "PUT CALENDAR";
+  } else if (calMode === "double_diagonal") {
+    document.getElementById("head-cal-call").textContent = "DOUBLE DIAGONAL";
+    document.getElementById("head-cal-put").textContent = "STRANGLE DIAGONAL";
+  } else {
+    document.getElementById("head-cal-call").textContent = "CALL DIAGONAL";
+    document.getElementById("head-cal-put").textContent = "PUT DIAGONAL";
+  }
+
+  const iflyMode = state.params.ifly_mode || "risk";
+  const iflyTitle = document.getElementById("iflyCardTitle");
+  if (iflyTitle) {
+    iflyTitle.textContent = iflyMode === "credit" ? "IRON FLY · CREDIT" : "IRON FLY · RISK";
+  }
+  document.querySelectorAll("#iflyModePills .ratio-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === iflyMode);
+  });
+  document.querySelectorAll("#iflyViewPills .ratio-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === state.iflyView);
+  });
+  const w1Pane = document.getElementById("iflyPaneW1");
+  const w2Pane = document.getElementById("iflyPaneW2");
+  const wGrid = document.getElementById("iflyWeeksGrid");
+  if (w1Pane && w2Pane && wGrid) {
+    w1Pane.classList.toggle("hidden", state.iflyView === "w2");
+    w2Pane.classList.toggle("hidden", state.iflyView === "w1");
+    wGrid.classList.toggle("single-week", state.iflyView !== "both");
+  }
+}
+
+function renderMatrixTable(containerId, matrix, strategyKey, ratioStr, ltpMode = null, nearExpiryToken = null) {
+  const el = document.getElementById(containerId);
+  if (!el || !matrix) return;
+
+  const isCalendar = strategyKey === "calendar";
+  const widths = matrix.widths || [];
+  let html = `<table class="matrix-table"><thead><tr><th class="strike-hdr">STRIKE</th>`;
+  if (ltpMode === "ltp") {
+    html += `<th>LTP</th>`;
+  } else if (ltpMode === "both_ltp") {
+    html += `<th>CE LTP</th><th>PE LTP</th>`;
+  } else if (ltpMode === "near_ltp") {
+    html += `<th>${matrix.side === "CE" ? "NEAR CE" : "NEAR PE"}</th>`;
+    if (isCalendar) {
+      html += `<th>${matrix.side === "CE" ? "FAR CE" : "FAR PE"}</th>`;
+    }
+  }
+  for (const w of widths) {
+    html += `<th>${isCalendar ? "DEBIT/CR" : w}</th>`;
+  }
+  html += `</tr></thead><tbody>`;
+
+  for (const row of matrix.rows || []) {
+    const atmTag = row.is_atm ? `<span class="atm-badge">ATM</span>` : "";
+    html += `<tr class="${row.is_atm ? "atm-row" : ""}">`;
+    html += `<td class="strike-cell">${row.strike}${atmTag}</td>`;
+    if (ltpMode === "both_ltp") {
+      html += `<td class="ltp-cell ce">${Math.round(row.call_ltp || 0)}</td>`;
+      html += `<td class="ltp-cell pe">${Math.round(row.put_ltp || 0)}</td>`;
+    } else if (ltpMode === "ltp" || ltpMode === "near_ltp") {
+      const sideCls = matrix.side === "CE" ? "ce" : "pe";
+      html += `<td class="ltp-cell ${sideCls}">${Math.round(row.ltp || 0)}</td>`;
+      if (isCalendar) {
+        html += `<td class="ltp-cell ${sideCls}">${Math.round(row.far_ltp || 0)}</td>`;
+      }
+    }
+    for (const c of row.cells) {
+      if (c.value === null || c.display === "-") {
+        html += `<td class="val-cell empty">-</td>`;
+      } else {
+        const hl = c.highlight ? "hl" : "";
+        const expAttr = nearExpiryToken ? ` data-near-expiry="${nearExpiryToken}"` : "";
+        html += `<td class="val-cell ${hl}" data-strategy="${strategyKey}" data-side="${matrix.side}" data-strike="${row.strike}" data-width="${c.width}" data-ratio="${ratioStr}"${expAttr}>${c.display}</td>`;
+      }
+    }
+    html += `</tr>`;
+  }
+  html += `</tbody></table>`;
+  el.innerHTML = html;
+}
+
+function renderWatchlist(watchlist) {
+  const container = document.getElementById("watchlistContainer");
+  container.innerHTML = watchlist
+    .map((item) => {
+      const active = item.index_key === state.activeIndex ? "active" : "";
+      const exch = EXCHANGE_MAP[item.index_key] || item.exchange;
+      return `
+        <div class="watchlist-row ${active}" data-index="${item.index_key}">
+          <span class="wl-name">${item.index_key} <span class="wl-exch">${exch}</span></span>
+          <span><span class="dte-pill">${item.dte}</span></span>
+          <span>${fmtInt(item.spot)}</span>
+          <span>${fmtInt(item.straddle)}</span>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderExpiries(expiries, selectedLabel) {
+  const sel = document.getElementById("topExpirySelect");
+  if (!sel || !expiries.length) return;
+  const sig = expiries.map((e) => e.token).join(",");
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.innerHTML = expiries
+      .map((exp) => `<option value="${exp.token}">${exp.label}</option>`)
+      .join("");
+  }
+  const activeExp = expiries.find((e) => e.label === selectedLabel);
+  if (activeExp && document.activeElement !== sel) {
+    sel.value = activeExp.token;
+  }
+  const cwBtn = document.getElementById("tabCurrentWeek");
+  const nwBtn = document.getElementById("tabNextWeek");
+  if (cwBtn && expiries[0]) cwBtn.title = `Current Week (${expiries[0].label})`;
+  if (nwBtn && expiries[1]) nwBtn.title = `Next Week (${expiries[1].label})`;
+}
+
+function renderMiniChain() {
+  // Removed from sidebar
+}
+
+function renderFullChain(chain, atmStrike) {
+  const tbody = document.getElementById("fullChainBody");
+  if (!tbody) return;
+  document.getElementById("toolsTitle").textContent = `${state.activeIndex} Full Option Chain & OI Profile`;
+  tbody.innerHTML = chain
+    .map((r) => {
+      const cls = r.strike === atmStrike ? "atm-row" : "";
+      return `
+        <tr class="${cls}">
+          <td>${fmtInt(r.call_oi)}</td>
+          <td>${r.call_iv ? r.call_iv.toFixed(1) + "%" : "-"}</td>
+          <td class="pos-txt">${r.call_ltp.toFixed(2)}</td>
+          <td style="text-align:center;font-weight:700">${r.strike}</td>
+          <td class="neg-txt">${r.put_ltp.toFixed(2)}</td>
+          <td>${r.put_iv ? r.put_iv.toFixed(1) + "%" : "-"}</td>
+          <td>${fmtInt(r.put_oi)}</td>
+          <td><strong>${r.straddle.toFixed(2)}</strong></td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function formatDeltaPill(el, chg, chgPct) {
+  if (!el) return;
+  const val = Number(chg || 0);
+  const pct = Number(chgPct || 0);
+  const sign = val >= 0 ? "+" : "";
+  el.textContent = `${sign}${fmtNum(val, 2)} (${sign}${fmtNum(pct, 2)}%)`;
+  el.className = `delta-pill ${val >= 0 ? "pos" : "neg"}`;
+}
+
+function renderPayload(data) {
+  if (!data) return;
+  state.lastPayload = data;
+  state.step = data.step || 50;
+
+  // 1. Live Spot Rate
+  document.getElementById("activeIndexLabel").textContent = data.active_index;
+  document.getElementById("activeSpot").textContent = fmtNum(data.spot, 2);
+  formatDeltaPill(document.getElementById("activeChange"), data.change, data.change_pct);
+
+  // 2. Current Straddle
+  const curS = data.current_straddle ?? data.atm_straddle ?? 0;
+  document.getElementById("curStraddleVal").textContent = fmtNum(curS, 2);
+  formatDeltaPill(
+    document.getElementById("curStraddleChg"),
+    data.current_straddle_chg,
+    data.current_straddle_chg_pct
+  );
+
+  // 3. Next Straddle
+  const nxtS = data.next_straddle ?? 0;
+  document.getElementById("nxtStraddleVal").textContent = nxtS ? fmtNum(nxtS, 2) : "—";
+  formatDeltaPill(
+    document.getElementById("nxtStraddleChg"),
+    data.next_straddle_chg,
+    data.next_straddle_chg_pct
+  );
+
+  // 4. Diff (Next - Cur)
+  const diffS = data.straddle_diff ?? 0;
+  const diffSign = diffS >= 0 ? "+" : "";
+  document.getElementById("diffStraddleVal").textContent = nxtS ? `${diffSign}${fmtNum(diffS, 2)}` : "—";
+  formatDeltaPill(
+    document.getElementById("diffStraddleChg"),
+    data.straddle_diff_chg,
+    data.straddle_diff_chg_pct
+  );
+
+  // 5. India VIX
+  document.getElementById("vixLabel").textContent = data.vix ? fmtNum(data.vix, 2) : "—";
+  formatDeltaPill(document.getElementById("vixChg"), data.vix_chg, data.vix_chg_pct);
+
+  // 6. PCR Value
+  const pcrVal = Number(data.pcr || 0);
+  document.getElementById("pcrLabel").textContent = pcrVal ? pcrVal.toFixed(2) : "—";
+  const pcrBadge = document.getElementById("pcrBadge");
+  if (pcrVal >= 1.15) {
+    pcrBadge.textContent = "Bullish";
+    pcrBadge.className = "delta-pill pos";
+  } else if (pcrVal > 0 && pcrVal <= 0.85) {
+    pcrBadge.textContent = "Bearish";
+    pcrBadge.className = "delta-pill neg";
+  } else {
+    pcrBadge.textContent = "Neutral";
+    pcrBadge.className = "delta-pill neutral";
+  }
+
+  document.getElementById("clockDisplay").textContent = data.timestamp || "--:--:--";
+
+  // Source badges (Sidebar + Topbar)
+  const srcLabel = data.source === "fyers" ? "FYERS LIVE" : data.source === "nse" ? "NSE LIVE" : "SIM";
+  const badge = document.getElementById("feedBadge");
+  if (badge) {
+    badge.className = `feed-badge ${data.source}`;
+    badge.textContent = srcLabel;
+  }
+
+  const topPill = document.getElementById("topFeedPill");
+  topPill.className = `top-feed-pill ${data.source}`;
+  document.getElementById("topFeedText").textContent = srcLabel;
+
+  const srcSelect = document.getElementById("sourceSelect");
+  if (srcSelect.value !== data.configured_source) {
+    srcSelect.value = data.configured_source;
+  }
+  const isPublicMode = Boolean(data.public_view_mode) && !getAdminKey();
+  const fyersBtnEl = document.getElementById("fyersBtn");
+  if (fyersBtnEl) fyersBtnEl.classList.toggle("hidden", isPublicMode);
+  srcSelect.classList.toggle("hidden", isPublicMode);
+
+  document.getElementById("fyersStatusDot").classList.toggle("ready", Boolean(data.fyers_ready));
+
+  const alertBanner = document.getElementById("alertBanner");
+  if (data.error) {
+    alertBanner.textContent = data.error;
+    alertBanner.classList.remove("hidden");
+  } else {
+    alertBanner.classList.add("hidden");
+  }
+
+  renderWatchlist(data.watchlist || []);
+  renderExpiries(data.expiries || [], data.selected_expiry);
+  if (state.activeView === "optionchain") {
+    loadFullOptionChain();
+  }
+
+  const m = data.matrices || {};
+
+  renderMatrixTable("matrix-ratio-call", m.ratio?.call, "ratio", state.params.ratio_ratio, "ltp");
+  renderMatrixTable("matrix-ratio-put", m.ratio?.put, "ratio", state.params.ratio_ratio, "ltp");
+  renderMatrixTable("matrix-cb-call", m.custom_butterfly?.call, "custom_butterfly", state.params.c_bfly_ratio, "ltp");
+  renderMatrixTable("matrix-cb-put", m.custom_butterfly?.put, "custom_butterfly", state.params.c_bfly_ratio, "ltp");
+  renderMatrixTable("matrix-bwb-call", m.broken_wing_butterfly?.call, "broken_wing_butterfly", state.params.bwb_ratio, "ltp");
+  renderMatrixTable("matrix-bwb-put", m.broken_wing_butterfly?.put, "broken_wing_butterfly", state.params.bwb_ratio, "ltp");
+
+  const calStrat = state.params.cal_mode || "diagonal";
+  renderMatrixTable("matrix-cal-call", m.calendar?.call, calStrat, "1:1", "near_ltp");
+  renderMatrixTable("matrix-cal-put", m.calendar?.put, calStrat, "1:1", "near_ltp");
+
+  const ifly = m.iron_fly || {};
+  const expList = data.expiries || [];
+  const w1ExpToken = expList[0]?.token || state.selectedExpiry || "";
+  const w2ExpToken = expList[1]?.token || w1ExpToken;
+  const w1Tab = document.getElementById("iflyW1Tab");
+  const w2Tab = document.getElementById("iflyW2Tab");
+  const shortExp = (lbl) => String(lbl || "").split(" - ")[0];
+  if (w1Tab && ifly.week1_label) w1Tab.textContent = `W1: ${shortExp(ifly.week1_label)}`;
+  if (w2Tab && ifly.week2_label) w2Tab.textContent = `W2: ${shortExp(ifly.week2_label)}`;
+  const w1Meta = document.getElementById("iflyW1Meta");
+  const w2Meta = document.getElementById("iflyW2Meta");
+  if (w1Meta) w1Meta.textContent = `${ifly.week1_label || "-"} (${ifly.week1_dte || "-"})`;
+  if (w2Meta) w2Meta.textContent = `${ifly.week2_label || "-"} (${ifly.week2_dte || "-"})`;
+  const w1Str = document.getElementById("iflyW1Straddle");
+  const w2Str = document.getElementById("iflyW2Straddle");
+  if (w1Str) w1Str.textContent = `Straddle: ₹${fmtNum(ifly.week1_straddle, 2)}`;
+  if (w2Str) w2Str.textContent = `Straddle: ₹${fmtNum(ifly.week2_straddle, 2)}`;
+
+  const iflyMode = state.params.ifly_mode || "risk";
+  renderMatrixTable("matrix-ifly-w1", ifly.week1, "iron_fly", iflyMode, "both_ltp", w1ExpToken);
+  renderMatrixTable("matrix-ifly-w2", ifly.week2, "iron_fly", iflyMode, "both_ltp", w2ExpToken);
+
+  populateCalendarExpiries(data.expiries || []);
+  populateStrikeSelects(data.option_chain || [], data.atm_strike, m);
+
+  if (data.custom_watchlist) {
+    renderCustomWatchlist(data.custom_watchlist);
+    const wlCountEl = document.getElementById("rwlRailCount");
+    if (wlCountEl) wlCountEl.textContent = `WL ${data.custom_watchlist.active_slot || 1}`;
+  }
+  if (data.fii_dii_latest && data.fii_dii_latest.fii_net !== undefined) {
+    const l = data.fii_dii_latest;
+    const fiiEl = document.getElementById("rfiiFiiNet");
+    if (fiiEl) {
+      const n = Number(l.fii_net || 0);
+      const s = n >= 0 ? "+" : "";
+      fiiEl.textContent = `${s}${fmtInt(n)}`;
+      fiiEl.className = `rm-badge ${n >= 0 ? "pos" : "neg"}`;
+    }
+  }
+  if (data.sectors_summary) {
+    const ss = data.sectors_summary;
+    const secEl = document.getElementById("rsecBreadth");
+    if (secEl) secEl.textContent = `${ss.total_up}▲ ${ss.total_down}▼`;
+  }
+  if (state.activeView === "sectors") {
+    if (!state._secTick || state._secTick % 2 === 0) {
+      loadSectors();
+    }
+    state._secTick = (state._secTick || 0) + 1;
+  }
+  if (data.journal_summary) {
+    const js = data.journal_summary;
+    const tCnt = js.total_trades || 0;
+    const cntEl = document.getElementById("rjTradesCount");
+    if (cntEl) cntEl.textContent = String(tCnt);
+  }
+}
+
+function populateCalendarExpiries(expiries) {
+  const pairSel = document.getElementById("calExpiryPair");
+  if (!pairSel || !expiries.length) return;
+  const sig = expiries.map((e) => e.token).join(",");
+  if (pairSel.dataset.sig !== sig) {
+    pairSel.dataset.sig = sig;
+    const pairs = [];
+    for (let i = 0; i < expiries.length; i += 1) {
+      for (let j = i + 1; j < expiries.length; j += 1) {
+        pairs.push({ near: expiries[i], far: expiries[j] });
+      }
+    }
+    if (!pairs.length) {
+      pairs.push({ near: expiries[0], far: expiries[0] });
+    }
+    const shortLbl = (lbl) => String(lbl || "").split(" - ")[0];
+    pairSel.innerHTML = pairs
+      .map((p) => `<option value="${p.near.token}|${p.far.token}">${shortLbl(p.near.label)} → ${shortLbl(p.far.label)}</option>`)
+      .join("");
+    state.params.cal_near_expiry = state.params.cal_near_expiry || pairs[0].near.token;
+    state.params.cal_far_expiry = state.params.cal_far_expiry || pairs[0].far.token;
+  }
+  const combined = `${state.params.cal_near_expiry || ""}|${state.params.cal_far_expiry || ""}`;
+  if (document.activeElement !== pairSel && combined !== "|") {
+    pairSel.value = combined;
+  }
+}
+
+function populateStrikeSelects(chain, atmStrike, matrices) {
+  const centerByTarget = {
+    ratio_call_offset: matrices?.ratio?.call?.center_strike ?? atmStrike,
+    ratio_put_offset: matrices?.ratio?.put?.center_strike ?? atmStrike,
+    cb_call_offset: matrices?.custom_butterfly?.call?.center_strike ?? atmStrike,
+    cb_put_offset: matrices?.custom_butterfly?.put?.center_strike ?? atmStrike,
+    bwb_call_offset: matrices?.broken_wing_butterfly?.call?.center_strike ?? atmStrike,
+    bwb_put_offset: matrices?.broken_wing_butterfly?.put?.center_strike ?? atmStrike,
+    cal_call_offset: matrices?.calendar?.call?.center_strike ?? atmStrike,
+    cal_put_offset: matrices?.calendar?.put?.center_strike ?? atmStrike,
+    ifly_offset: matrices?.iron_fly?.week1?.center_strike ?? atmStrike,
+  };
+  const strikes = chain.map((r) => r.strike);
+  document.querySelectorAll(".strike-select").forEach((sel) => {
+    const target = sel.dataset.target;
+    const selectedCenter = String(centerByTarget[target] ?? atmStrike);
+    const sig = `${strikes.join(",")}|${atmStrike}`;
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.innerHTML = strikes
+        .map((k) => `<option value="${k}">${k}${k === atmStrike ? " ATM" : ""}</option>`)
+        .join("");
+    }
+    if (document.activeElement !== sel && sel.value !== selectedCenter) {
+      sel.value = selectedCenter;
+    }
+  });
+}
+
+function switchMainView(view) {
+  state.activeView = view;
+  document.querySelectorAll(".rail-tabs-week .rail-tab").forEach((b) => {
+    b.classList.toggle("active", view === "sheets" && Number(b.dataset.week) === state.activeWeek);
+  });
+  const ocBtn = document.getElementById("railOptionChainBtn");
+  if (ocBtn) ocBtn.classList.toggle("active", view === "optionchain");
+  document.querySelectorAll(".rail-menu-item[data-view]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === view);
+  });
+  document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `view-${view}`));
+  if (view === "fiidii") loadFiiDii(false);
+  if (view === "sectors") loadSectors();
+  if (view === "journal") loadJournal();
+  if (view === "optionchain") loadFullOptionChain();
+  if (view === "watchlist") {
+    requestAnimationFrame(() => loadTvChart());
+  }
+}
+
+async function loadFiiDii(forceRefresh = false) {
+  const res = await fetch(`/api/fii-dii?refresh=${forceRefresh ? "true" : "false"}`);
+  if (!res.ok) return;
+  state.fiiData = await res.json();
+  renderFiiDii();
+}
+
+function renderFiiDii() {
+  const data = state.fiiData;
+  if (!data) return;
+  const rows = data.rows || [];
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / state.fiiPageSize));
+  state.fiiPage = Math.min(Math.max(1, state.fiiPage), totalPages);
+  const start = (state.fiiPage - 1) * state.fiiPageSize;
+  const pageRows = rows.slice(start, start + state.fiiPageSize);
+
+  document.getElementById("fiiSourceSub").textContent =
+    data.source === "nse_live" ? "Live NSE Capital Market Activity" : "Capital Market Activity (Latest Cached / NSE)";
+
+  const latest = data.latest || rows[0];
+  if (latest) {
+    const mk = (lbl, val) => {
+      const sign = val >= 0 ? "+" : "";
+      const cls = val >= 0 ? "pos-txt" : "neg-txt";
+      return `<div class="fii-kpi"><div class="fii-kpi-lbl">${lbl} (${latest.date})</div><div class="fii-kpi-val ${cls}">${sign}${fmtNum(val, 2)} Cr</div></div>`;
+    };
+    document.getElementById("fiiSummaryStrip").innerHTML =
+      mk("FII NET", latest.fii_net) +
+      mk("IN MARKET", latest.in_market) +
+      mk("DII NET", latest.dii_net);
+  }
+
+  document.getElementById("fiiDiiBody").innerHTML = pageRows
+    .map((r) => {
+      const fiiCls = r.fii_net >= 0 ? "pos-txt" : "neg-txt";
+      const diiCls = r.dii_net >= 0 ? "pos-txt" : "neg-txt";
+      const mktCls = r.in_market >= 0 ? "pos" : "neg";
+      return `
+        <tr>
+          <td>${r.date}</td>
+          <td>${fmtNum(r.fii_buy, 2)}</td>
+          <td>${fmtNum(r.fii_sell, 2)}</td>
+          <td class="${fiiCls}">${fmtNum(r.fii_net, 2)}</td>
+          <td><span class="in-mkt-pill ${mktCls}">${fmtNum(r.in_market, 2)}</span></td>
+          <td class="${diiCls}">${fmtNum(r.dii_net, 2)}</td>
+          <td>${fmtNum(r.dii_buy, 2)}</td>
+          <td>${fmtNum(r.dii_sell, 2)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  document.getElementById("fiiTotalCount").textContent = `Total Count: ${data.total_count || total}`;
+  const endIdx = Math.min(total, start + pageRows.length);
+  document.getElementById("fiiRangeLbl").textContent = total ? `${start + 1}–${endIdx} of ${total}` : "0";
+  document.getElementById("fiiPageNumLbl").textContent = `${state.fiiPage}/${totalPages}`;
+}
+
+async function loadSectors() {
+  const res = await fetch("/api/sectors");
+  if (!res.ok) return;
+  state.sectorsData = await res.json();
+  renderSectorsView();
+}
+
+function computeTreemapRects(items, x, y, w, h) {
+  // Slice-and-dice balanced treemap layout for clean crisp boxes
+  if (!items.length) return [];
+  const total = items.reduce((acc, it) => acc + Math.max(0.01, it.val), 0);
+  const rects = [];
+  let cx = x;
+  let cy = y;
+  let cw = w;
+  let ch = h;
+
+  const recurse = (sub, rx, ry, rw, rh) => {
+    if (sub.length === 1) {
+      rects.push({ item: sub[0].ref, x: rx, y: ry, w: rw, h: rh });
+      return;
+    }
+    const subSum = sub.reduce((a, b) => a + b.val, 0) || 1;
+    let half = 0;
+    let splitIdx = 1;
+    for (let i = 0; i < sub.length - 1; i++) {
+      half += sub[i].val;
+      splitIdx = i + 1;
+      if (half >= subSum * 0.45) break;
+    }
+    const left = sub.slice(0, splitIdx);
+    const right = sub.slice(splitIdx);
+    const ratio = left.reduce((a, b) => a + b.val, 0) / subSum;
+    if (rw >= rh) {
+      const lw = rw * ratio;
+      recurse(left, rx, ry, lw, rh);
+      recurse(right, rx + lw, ry, rw - lw, rh);
+    } else {
+      const lh = rh * ratio;
+      recurse(left, rx, ry, rw, lh);
+      recurse(right, rx, ry + lh, rw, rh - lh);
+    }
+  };
+  recurse(
+    items.map((it) => ({ val: Math.max(0.01, it.val), ref: it })),
+    cx,
+    cy,
+    cw,
+    ch
+  );
+  return rects;
+}
+
+function tileBgColor(pct) {
+  if (pct >= 3) return "#0d7a3e";
+  if (pct >= 1.5) return "#15803d";
+  if (pct > 0) return "#229954";
+  if (pct <= -3) return "#b91c1c";
+  if (pct <= -1.5) return "#c0392b";
+  if (pct < 0) return "#d9534f";
+  return "#64748b";
+}
+
+function renderSectorsView() {
+  const data = state.sectorsData;
+  if (!data) return;
+  const sectors = data.sectors || [];
+
+  const breadthEl = document.getElementById("sectorsTotalBreadth");
+  breadthEl.textContent = `${data.total_up} Up / ${data.total_down} Down`;
+  breadthEl.className = `delta-pill ${data.total_up >= data.total_down ? "pos" : "neg"}`;
+
+  // 1. Treemap Heatmap
+  const grid = document.getElementById("sectorHeatmapGrid");
+  const W = grid.clientWidth || 1040;
+  const H = grid.clientHeight || 410;
+  const secNodes = computeTreemapRects(
+    sectors.map((s) => ({ ...s, val: s.stocks.length + Math.abs(s.score) * 1.4 })),
+    0,
+    0,
+    W,
+    H
+  );
+
+  let tmHtml = "";
+  for (const sn of secNodes) {
+    const s = sn.item;
+    const innerW = Math.max(20, sn.w - 4);
+    const innerH = Math.max(20, sn.h - 20);
+    const stockNodes = computeTreemapRects(
+      s.stocks.map((st) => ({ ...st, val: st.weight })),
+      0,
+      0,
+      innerW,
+      innerH
+    );
+    const tilesHtml = stockNodes
+      .map((tn) => {
+        const st = tn.item;
+        const showPct = tn.w > 46 && tn.h > 28;
+        const showLbl = tn.w > 28 && tn.h > 16;
+        const sign = st.change_pct >= 0 ? "+" : "";
+        return `
+          <div class="tm-tile"
+               data-sector="${s.sector}"
+               data-label="${st.label}"
+               data-symbol="${st.symbol}"
+               data-ltp="${st.ltp}"
+               data-pct="${st.change_pct}"
+               style="left:${tn.x.toFixed(1)}px;top:${tn.y.toFixed(1)}px;width:${tn.w.toFixed(1)}px;height:${tn.h.toFixed(1)}px;background:${tileBgColor(st.change_pct)}">
+            ${showLbl ? `<span class="tm-tile-lbl">${st.label}</span>` : ""}
+            ${showPct ? `<span class="tm-tile-pct">${sign}${st.change_pct.toFixed(2)}%</span>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+
+    tmHtml += `
+      <div class="tm-sector-box" style="left:${sn.x.toFixed(1)}px;top:${sn.y.toFixed(1)}px;width:${sn.w.toFixed(1)}px;height:${sn.h.toFixed(1)}px;">
+        <div class="tm-sector-hdr">
+          <span>${s.sector}</span>
+          <span style="color:${s.avg_chg_pct >= 0 ? "var(--pos)" : "var(--neg)"}">${s.up}▲ ${s.down}▼</span>
+        </div>
+        <div class="tm-sector-tiles">${tilesHtml}</div>
+      </div>
+    `;
+  }
+  grid.innerHTML = tmHtml;
+
+  // 2. Single Sector Up / Down Table
+  document.getElementById("sectorBreadthBody").innerHTML = sectors
+    .map((s) => {
+      const upPct = s.total ? (s.up / s.total) * 100 : 50;
+      const scCls = s.score >= 0 ? "pos-txt" : "neg-txt";
+      const avgCls = s.avg_chg_pct >= 0 ? "pos-txt" : "neg-txt";
+      const scSign = s.score >= 0 ? "+" : "";
+      const avgSign = s.avg_chg_pct >= 0 ? "+" : "";
+      return `
+        <tr class="sector-row-click" data-sector="${s.sector}">
+          <td><strong>${s.sector}</strong></td>
+          <td>${s.total}</td>
+          <td class="pos-txt">${s.up}</td>
+          <td class="neg-txt">${s.down}</td>
+          <td>
+            <span class="ad-bar-wrap" title="${s.up} Up / ${s.down} Down">
+              <span class="ad-bar-up" style="display:block;width:${upPct.toFixed(1)}%"></span>
+            </span>
+          </td>
+          <td class="${scCls}">${scSign}${s.score.toFixed(2)}</td>
+          <td class="${avgCls}">${avgSign}${s.avg_chg_pct.toFixed(2)}%</td>
+          <td class="pos-txt">${s.top_gainer.label} (${s.top_gainer.change_pct >= 0 ? "+" : ""}${s.top_gainer.change_pct.toFixed(2)}%)</td>
+          <td class="neg-txt">${s.top_loser.label} (${s.top_loser.change_pct >= 0 ? "+" : ""}${s.top_loser.change_pct.toFixed(2)}%)</td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  if (state.selectedSector) {
+    renderSectorDrilldown(state.selectedSector);
+  }
+}
+
+function renderSectorDrilldown(sectorName) {
+  const sec = (state.sectorsData?.sectors || []).find((s) => s.sector === sectorName);
+  const card = document.getElementById("sectorDrilldownCard");
+  if (!sec) {
+    card.classList.add("hidden");
+    return;
+  }
+  state.selectedSector = sectorName;
+  document.getElementById("sectorDrillTitle").textContent =
+    `${sec.sector} — ${sec.up} Stocks Up / ${sec.down} Stocks Down (${sec.total} Total)`;
+  document.getElementById("sectorDrillBody").innerHTML = sec.stocks
+    .map((st) => {
+      const cls = st.change_pct >= 0 ? "pos-txt" : "neg-txt";
+      const sign = st.change_pct >= 0 ? "+" : "";
+      const status = st.change_pct > 0 ? "UP ▲" : st.change_pct < 0 ? "DOWN ▼" : "FLAT";
+      return `
+        <tr>
+          <td><strong>${st.label}</strong></td>
+          <td class="mono">${st.symbol}</td>
+          <td>₹${fmtNum(st.ltp, 2)}</td>
+          <td class="${cls}">${sign}${fmtNum(st.change, 2)}</td>
+          <td class="${cls}">${sign}${st.change_pct.toFixed(2)}%</td>
+          <td class="${cls}">${status}</td>
+        </tr>
+      `;
+    })
+    .join("");
+  card.classList.remove("hidden");
+}
+
+async function loadJournal() {
+  const qs = new URLSearchParams({
+    year: String(state.jYear),
+    month: String(state.jMonth),
+  });
+  if (state.jFrom) qs.set("from_date", state.jFrom);
+  if (state.jTo) qs.set("to_date", state.jTo);
+  const res = await fetch(`/api/journal?${qs.toString()}`);
+  if (!res.ok) return;
+  state.journalData = await res.json();
+  renderJournal();
+}
+
+function renderJournal() {
+  const j = state.journalData;
+  if (!j) return;
+
+  // 1. Tradebook Heatmap (12 months)
+  const tbEl = document.getElementById("tradebookMonths");
+  tbEl.innerHTML = (j.tradebook_months || [])
+    .map((m) => {
+      const firstWd = m.days[0]?.weekday || 0;
+      const blanks = Array(firstWd).fill(`<span class="tb-cell" style="opacity:0;pointer-events:none;"></span>`).join("");
+      const cells = m.days
+        .map((d) => {
+          let cls = "";
+          if (d.pnl !== null) {
+            if (d.pnl > 5000) cls = "win2";
+            else if (d.pnl > 0) cls = "win1";
+            else if (d.pnl < -5000) cls = "loss2";
+            else if (d.pnl < 0) cls = "loss1";
+            else cls = "flat";
+          }
+          const tip = d.pnl !== null ? `${d.date}: ₹${fmtNum(d.pnl, 2)} (${d.count} trade${d.count > 1 ? "s" : ""})` : `${d.date}: No trades`;
+          return `<span class="tb-cell ${cls}" title="${tip}"></span>`;
+        })
+        .join("");
+      return `
+        <div class="tb-month">
+          <div class="tb-grid">${blanks}${cells}</div>
+          <span class="tb-month-lbl">${m.label}</span>
+        </div>
+      `;
+    })
+    .join("");
+
+  // 2. Monthly Calendar
+  document.getElementById("jCalTitle").textContent = j.month_label;
+  const calEl = document.getElementById("jCalGrid");
+  const leadBlanks = Array(j.first_weekday || 0).fill(`<div></div>`).join("");
+  const calDays = (j.calendar_days || [])
+    .map((d) => {
+      let cls = "";
+      let pnlHtml = "";
+      if (d.pnl !== null) {
+        cls = d.pnl >= 0 ? "win" : "loss";
+        const s = d.pnl >= 0 ? "+" : "";
+        pnlHtml = `<span class="j-cal-day-pnl">${s}${fmtInt(d.pnl)}</span>`;
+      }
+      return `<div class="j-cal-day ${cls}"><span>${d.day}</span>${pnlHtml}</div>`;
+    })
+    .join("");
+  calEl.innerHTML = leadBlanks + calDays;
+
+  // 3. Statistics
+  const st = j.statistics || {};
+  const fmtStat = (v, isCurrency = true) => {
+    if (v === null || v === undefined) return "—";
+    const s = v > 0 ? "+" : "";
+    return isCurrency ? `${s}₹${fmtNum(v, 2)}` : String(v);
+  };
+  const clsStat = (v) => (v === null || v === undefined ? "" : v >= 0 ? "pos-txt" : "neg-txt");
+  const statItems = [
+    { lbl: "Total P&L", val: fmtStat(st.total_pnl), cls: clsStat(st.total_pnl) },
+    { lbl: "Total Trades", val: st.total_trades !== null ? `${st.total_trades}${st.win_rate !== null ? ` (${st.win_rate}% Win)` : ""}` : "—", cls: "" },
+    { lbl: "Biggest Win", val: fmtStat(st.biggest_win), cls: st.biggest_win ? "pos-txt" : "" },
+    { lbl: "Biggest Loss", val: fmtStat(st.biggest_loss), cls: st.biggest_loss ? "neg-txt" : "" },
+    { lbl: "Avg. Winner", val: fmtStat(st.avg_winner), cls: st.avg_winner ? "pos-txt" : "" },
+    { lbl: "Avg. Loser", val: fmtStat(st.avg_loser), cls: st.avg_loser ? "neg-txt" : "" },
+    { lbl: "Risk to Reward", val: st.risk_to_reward !== null && st.risk_to_reward !== undefined ? `1 : ${st.risk_to_reward}` : "—", cls: "" },
+    { lbl: "Avg. P&L", val: fmtStat(st.avg_pnl), cls: clsStat(st.avg_pnl) },
+  ];
+  document.getElementById("jStatsGrid").innerHTML = statItems
+    .map(
+      (it) => `
+      <div class="j-stat-box">
+        <div class="j-stat-lbl">${it.lbl}</div>
+        <div class="j-stat-val ${it.cls}">${it.val}</div>
+      </div>
+    `
+    )
+    .join("");
+
+  // 4. Trade Log table
+  const trades = j.trades || [];
+  document.getElementById("jLogCount").textContent = `${trades.length} entr${trades.length === 1 ? "y" : "ies"}`;
+  document.getElementById("jTradesBody").innerHTML = trades.length
+    ? trades
+        .map((t) => {
+          const cls = t.pnl >= 0 ? "pos-txt" : "neg-txt";
+          const s = t.pnl >= 0 ? "+" : "";
+          return `
+            <tr>
+              <td>${t.date}</td>
+              <td><strong>${t.symbol}</strong></td>
+              <td>${t.strategy}</td>
+              <td>${t.side}</td>
+              <td>${t.qty}</td>
+              <td>${fmtNum(t.entry_price, 2)}</td>
+              <td>${fmtNum(t.exit_price, 2)}</td>
+              <td class="${cls}">${s}₹${fmtNum(t.pnl, 2)}</td>
+              <td style="text-align:left;max-width:200px;overflow:hidden;text-overflow:ellipsis;">${t.notes || "—"}</td>
+              <td><button class="rwl-del j-del-trade" data-id="${t.id}" title="Delete trade">✕</button></td>
+            </tr>
+          `;
+        })
+        .join("")
+    : `<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:18px;">No trades logged yet. Click "+ New trade" above to add your first trade.</td></tr>`;
+}
+
+function setLeftSidebarCollapsed(collapsed) {
+  state.leftCollapsed = Boolean(collapsed);
+  localStorage.setItem("stratdesk_left_collapsed", state.leftCollapsed ? "1" : "0");
+  document.getElementById("appShell").classList.toggle("left-collapsed", state.leftCollapsed);
+  const openBtn = document.getElementById("leftRailOpenBtn");
+  if (openBtn) openBtn.classList.toggle("hidden", !state.leftCollapsed);
+}
+
+function formatWlPrice(it) {
+  const sym = (it.symbol || "").toUpperCase();
+  const isUsd =
+    it.kind === "GLOBAL_STOCK" ||
+    it.kind === "CRYPTO" ||
+    sym.endsWith("=F") ||
+    sym === "EURUSD=X" ||
+    sym === "GBPUSD=X";
+  const isInr =
+    it.kind === "INDIAN_STOCK" ||
+    it.kind === "OPTION" ||
+    sym.startsWith("MCX:") ||
+    sym.endsWith("INR=X");
+  const dec = it.ltp < 10 ? 4 : 2;
+  const prefix = isUsd ? "$" : isInr ? "₹" : "";
+  return `${prefix}${fmtNum(it.ltp, dec)}`;
+}
+
+function setWatchlistCategoryFilter(kind) {
+  state.wlFilterKind = kind || "ALL";
+  const catSel = document.getElementById("wlCategorySelect");
+  if (catSel) catSel.value = state.wlFilterKind;
+  document.querySelectorAll(".rwl-filter").forEach((b) => {
+    b.classList.toggle("active", b.dataset.kind === state.wlFilterKind);
+  });
+  document.querySelectorAll("#wlTabCatsStrip .wl-cat-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.kind === state.wlFilterKind);
+  });
+}
+
+function renderCustomWatchlist(wl) {
+  state.wlData = wl;
+  state.wlSlot = wl.active_slot || 1;
+  const railCnt = document.getElementById("rwlRailCount");
+  if (railCnt) railCnt.textContent = `W${state.wlSlot}`;
+
+  const nameInput = document.getElementById("rwlNameInput");
+  if (nameInput && document.activeElement !== nameInput) {
+    nameInput.value = wl.slot_name || `Watchlist ${state.wlSlot}`;
+  }
+
+  document.querySelectorAll("#rwlSlotsBar .wl-circle-pill").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.slot) === state.wlSlot);
+  });
+
+  const itemsBody = document.getElementById("rwlItemsBody");
+  const emptyEl = document.getElementById("wlEmptyState");
+  const tableWrap = document.getElementById("wlFullTableWrap");
+  const countLbl = document.getElementById("wlFullCountLbl");
+  const items = wl.items || [];
+
+  if (countLbl) {
+    countLbl.textContent = `${items.length} Instrument${items.length === 1 ? "" : "s"}`;
+  }
+
+  if (!items.length) {
+    if (emptyEl) emptyEl.classList.remove("hidden");
+    if (tableWrap) tableWrap.classList.add("hidden");
+    itemsBody.innerHTML = "";
+    return;
+  }
+
+  if (emptyEl) emptyEl.classList.add("hidden");
+  if (tableWrap) tableWrap.classList.remove("hidden");
+
+  // Group items by category like TradingView (INTERNATIONAL / INDICES / COMMODITIES...)
+  const groups = {};
+  for (const it of items) {
+    const grp = (it.kind || "OTHER").replace("_", " ");
+    if (!groups[grp]) groups[grp] = [];
+    groups[grp].push(it);
+  }
+
+  const dotColors = {
+    INDIAN_INDEX: "#10b981",
+    INDIAN_STOCK: "#3b82f6",
+    GLOBAL_INDEX: "#0ea5e9",
+    GLOBAL_STOCK: "#6366f1",
+    COMMODITY: "#f59e0b",
+    CRYPTO: "#f97316",
+    FOREX: "#14b8a6",
+    VOLATILITY: "#ec4899",
+    OPTION: "#a855f7",
+  };
+
+  let html = "";
+  for (const [grpName, grpItems] of Object.entries(groups)) {
+    html += `<div class="tv-wl-cat-hdr">${grpName}</div>`;
+    for (const it of grpItems) {
+      const chgCls = it.change >= 0 ? "pos-txt" : "neg-txt";
+      const sign = it.change >= 0 ? "+" : "";
+      const dec = it.ltp < 10 ? 4 : 2;
+      const isAct = it.symbol.toUpperCase() === state.tvSymbol.toUpperCase() ? "active" : "";
+      const dot = dotColors[it.kind] || "#64748b";
+      html += `
+        <div class="tv-wl-row ${isAct}" data-symbol="${it.symbol}" data-label="${it.label}">
+          <span class="tv-wl-sym"><span class="tv-wl-dot" style="background:${dot}"></span>${it.label}</span>
+          <span class="mono">${fmtNum(it.ltp, dec)}</span>
+          <span class="${chgCls} mono">${sign}${fmtNum(it.change, dec)}</span>
+          <span class="${chgCls} mono">${sign}${fmtNum(it.change_pct, 2)}%</span>
+          <button class="rwl-del" data-symbol="${it.symbol}" title="Remove">✕</button>
+        </div>
+      `;
+    }
+  }
+  itemsBody.innerHTML = html;
+
+  // Keep live last candle synchronized if active symbol is in watchlist
+  const match = items.find((it) => it.symbol.toUpperCase() === state.tvSymbol.toUpperCase());
+  if (match && state.tvCandles.length) {
+    const lastC = state.tvCandles[state.tvCandles.length - 1];
+    lastC.close = match.ltp;
+    lastC.high = Math.max(lastC.high, match.ltp);
+    lastC.low = Math.min(lastC.low, match.ltp);
+    if (state.activeView === "watchlist") drawTvChart();
+  }
+}
+
+function buildSuggestionsList(query) {
+  const q = (query || "").trim().toUpperCase();
+  const baseCatalog = (state.wlData?.catalog || []).slice();
+
+  // Also include live active option chain contracts so users can pick CE/PE strikes easily
+  const chainRows = state.lastPayload?.option_chain || [];
+  for (const row of chainRows) {
+    if (row.call_symbol) {
+      baseCatalog.push({
+        symbol: row.call_symbol,
+        label: `${state.activeIndex} ${row.strike} CE`,
+        kind: "OPTION",
+      });
+    }
+    if (row.put_symbol) {
+      baseCatalog.push({
+        symbol: row.put_symbol,
+        label: `${state.activeIndex} ${row.strike} PE`,
+        kind: "OPTION",
+      });
+    }
+  }
+
+  return baseCatalog
+    .filter((item) => {
+      if (state.wlFilterKind !== "ALL" && item.kind !== state.wlFilterKind) return false;
+      if (!q) return true;
+      return item.label.toUpperCase().includes(q) || item.symbol.toUpperCase().includes(q);
+    })
+    .slice(0, 18);
+}
+
+function renderSuggestions(query) {
+  const box = document.getElementById("rwlSuggestBox");
+  const list = buildSuggestionsList(query);
+  if (!list.length) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.innerHTML = list
+    .map(
+      (it) => `
+      <button type="button" class="rwl-suggest-item" data-symbol="${it.symbol}" data-label="${it.label}" data-kind="${it.kind}">
+        <span><strong>${it.label}</strong> <span style="color:var(--text-muted);font-size:10px">${it.symbol}</span></span>
+        <span class="kind-tag ${it.kind}">${it.kind}</span>
+      </button>
+    `
+    )
+    .join("");
+  box.classList.remove("hidden");
+}
+
+async function selectWatchlistSlot(slotNum, openFull = true) {
+  state.wlSlot = Number(slotNum);
+  if (openFull) switchMainView("watchlist");
+  await fetch(`/api/watchlists/${state.wlSlot}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ activate: true }),
+  });
+  sendWsUpdate();
+}
+
+async function addSymbolToWatchlist(symbol, label = null, kind = null) {
+  if (!symbol || !symbol.trim()) return;
+  const res = await fetch(`/api/watchlists/${state.wlSlot}/items`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol: symbol.trim(), label, kind }),
+  });
+  if (res.ok) {
+    renderCustomWatchlist(await res.json());
+    document.getElementById("rwlSearchInput").value = "";
+    document.getElementById("rwlSuggestBox").classList.add("hidden");
+  }
+}
+
+function sendWsUpdate() {
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    state.ws.send(
+      JSON.stringify({
+        index: state.activeIndex,
+        expiry: state.selectedExpiry,
+        params: state.params,
+        wl_slot: state.wlSlot,
+      })
+    );
+  } else {
+    fetchStateRest();
+  }
+}
+
+async function fetchStateRest() {
+  const qs = new URLSearchParams({
+    index: state.activeIndex,
+    params: JSON.stringify(state.params),
+  });
+  if (state.selectedExpiry) qs.set("expiry", state.selectedExpiry);
+  const res = await fetch(`/api/state?${qs.toString()}`);
+  if (res.ok) {
+    renderPayload(await res.json());
+  }
+}
+
+function connectWebSocket() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  state.ws = ws;
+
+  ws.onopen = () => {
+    document.getElementById("wsDot").classList.add("connected");
+    sendWsUpdate();
+  };
+
+  ws.onmessage = (evt) => {
+    try {
+      const payload = JSON.parse(evt.data);
+      renderPayload(payload);
+    } catch (e) {
+      console.error("WS parse error", e);
+    }
+  };
+
+  ws.onclose = () => {
+    document.getElementById("wsDot").classList.remove("connected");
+    setTimeout(connectWebSocket, 2000);
+  };
+}
+
+async function openPayoffInspector(strategy, side, strike, width, ratio, nearExpiryOverride = null) {
+  const qs = new URLSearchParams({
+    index: state.activeIndex,
+    strategy,
+    side,
+    strike: String(strike),
+    width: String(width),
+    ratio,
+    third_leg_offset: String(state.params.bwb_3rd_offset || 0),
+  });
+  if (nearExpiryOverride) {
+    qs.set("near_expiry", nearExpiryOverride);
+  } else if (state.params.cal_near_expiry) {
+    qs.set("near_expiry", state.params.cal_near_expiry);
+  }
+  if (state.params.cal_far_expiry) qs.set("far_expiry", state.params.cal_far_expiry);
+  const res = await fetch(`/api/payoff?${qs.toString()}`);
+  if (!res.ok) return;
+  const p = await res.json();
+
+  document.getElementById("payoffTitle").textContent =
+    `${p.index_key} ${side} ${strategy.replace("_", " ").toUpperCase()} (${p.ratio})`;
+  document.getElementById("payoffSubtitle").textContent =
+    `Anchor Strike: ${p.strike} | Wing Width: ${p.width} | Spot: ${fmtNum(p.spot)} | Lot Size: ${p.lot_size}`;
+
+  const kpis = [
+    {
+      lbl: "Net Cash (Per Unit)",
+      val: (p.net_credit_unit >= 0 ? "+" : "") + fmtNum(p.net_credit_unit, 2),
+      cls: p.net_credit_unit >= 0 ? "pos-txt" : "neg-txt",
+    },
+    {
+      lbl: "Net Cash (1 Lot)",
+      val: (p.net_credit_lot >= 0 ? "+" : "") + "₹" + fmtInt(p.net_credit_lot),
+      cls: p.net_credit_lot >= 0 ? "pos-txt" : "neg-txt",
+    },
+    {
+      lbl: "Max Profit (1 Lot)",
+      val: p.max_profit_lot === "Unlimited" ? "Unlimited" : "₹" + fmtInt(p.max_profit_lot),
+      cls: "pos-txt",
+    },
+    {
+      lbl: "Max Loss (1 Lot)",
+      val: p.max_loss_lot === "Unlimited" ? "Unlimited" : "₹" + fmtInt(p.max_loss_lot),
+      cls: "neg-txt",
+    },
+  ];
+  document.getElementById("payoffKpis").innerHTML = kpis
+    .map((k) => `<div class="kpi-box"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
+    .join("");
+
+  drawPayoffSvg(p.curve, p.spot, p.breakevens);
+
+  document.getElementById("payoffLegsBody").innerHTML = p.legs
+    .map((l) => {
+      const cls = l.action === "BUY" ? "pos-txt" : "neg-txt";
+      return `
+        <tr>
+          <td class="${cls}">${l.action}</td>
+          <td>${l.qty}x</td>
+          <td>${l.option_type}</td>
+          <td><strong>${l.strike}</strong></td>
+          <td>${l.ltp.toFixed(2)}</td>
+          <td class="mono">${l.symbol}</td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  document.getElementById("payoffModal").classList.remove("hidden");
+}
+
+function drawPayoffSvg(curve, spot, breakevens) {
+  const svg = document.getElementById("payoffSvg");
+  const W = 720;
+  const H = 260;
+  const pad = { l: 55, r: 20, t: 18, b: 28 };
+  const innerW = W - pad.l - pad.r;
+  const innerH = H - pad.t - pad.b;
+
+  const xs = curve.map((c) => c.spot);
+  const ys = curve.map((c) => c.pnl_lot);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys, -100);
+  const maxY = Math.max(...ys, 100);
+  const spanY = maxY - minY || 1;
+
+  const sx = (x) => pad.l + ((x - minX) / (maxX - minX || 1)) * innerW;
+  const sy = (y) => pad.t + ((maxY - y) / spanY) * innerH;
+  const yZero = sy(0);
+  const xSpot = sx(spot);
+
+  const pts = curve.map((c) => `${sx(c.spot).toFixed(1)},${sy(c.pnl_lot).toFixed(1)}`).join(" ");
+
+  let beLines = "";
+  for (const be of breakevens || []) {
+    const xBe = sx(be);
+    beLines += `<line x1="${xBe}" y1="${pad.t}" x2="${xBe}" y2="${H - pad.b}" stroke="#f59e0b" stroke-dasharray="3,3" stroke-width="1"/>`;
+    beLines += `<text x="${xBe}" y="${H - 8}" fill="#f59e0b" font-size="10" text-anchor="middle">BE ${be}</text>`;
+  }
+
+  svg.innerHTML = `
+    <line x1="${pad.l}" y1="${yZero}" x2="${W - pad.r}" y2="${yZero}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,4"/>
+    <line x1="${xSpot}" y1="${pad.t}" x2="${xSpot}" y2="${H - pad.b}" stroke="#3b82f6" stroke-width="1.2" stroke-dasharray="3,3"/>
+    <text x="${xSpot}" y="${pad.t - 4}" fill="#3b82f6" font-size="10" text-anchor="middle">Spot ${fmtInt(spot)}</text>
+    ${beLines}
+    <polyline fill="none" stroke="#10b981" stroke-width="2.5" points="${pts}" />
+    <text x="${pad.l - 6}" y="${pad.t + 8}" fill="#22c55e" font-size="10" text-anchor="end">₹${fmtInt(maxY)}</text>
+    <text x="${pad.l - 6}" y="${yZero + 3}" fill="#64748b" font-size="10" text-anchor="end">0</text>
+    <text x="${pad.l - 6}" y="${H - pad.b}" fill="#ef4444" font-size="10" text-anchor="end">₹${fmtInt(minY)}</text>
+  `;
+}
+
+async function loadFullOptionChain() {
+  const qs = new URLSearchParams({ symbol: state.ocSymbol });
+  if (state.ocExpiry) qs.set("expiry", state.ocExpiry);
+  const res = await fetch(`/api/optionchain?${qs.toString()}`);
+  if (!res.ok) return;
+  state.ocData = await res.json();
+  renderFullOptionChain();
+}
+
+function renderFullOptionChain() {
+  const d = state.ocData;
+  if (!d) return;
+
+  // Populate symbol catalog dropdown
+  const symSel = document.getElementById("ocSymbolSelect");
+  const cat = d.symbols_catalog || [];
+  const catSig = cat.map((c) => c.value).join(",");
+  if (symSel.dataset.sig !== catSig) {
+    symSel.dataset.sig = catSig;
+    symSel.innerHTML = cat
+      .map((c) => `<option value="${c.value}">${c.label}</option>`)
+      .join("");
+  }
+  if (cat.some((c) => c.value === state.ocSymbol)) {
+    symSel.value = state.ocSymbol;
+  }
+
+  // Populate all expiries dropdown
+  const expSel = document.getElementById("ocExpirySelect");
+  const exps = d.expiries || [];
+  const expSig = `${d.symbol}|${exps.map((e) => e.token).join(",")}`;
+  if (expSel.dataset.sig !== expSig) {
+    expSel.dataset.sig = expSig;
+    expSel.innerHTML = exps
+      .map((e) => `<option value="${e.token}">${e.label}</option>`)
+      .join("");
+  }
+  const activeE = exps.find((e) => e.label === d.selected_expiry);
+  if (activeE && document.activeElement !== expSel) {
+    expSel.value = activeE.token;
+    state.ocExpiry = activeE.token;
+  }
+
+  const allStrikes = d.strikes || [];
+  document.getElementById("ocTitleLabel").textContent = `${d.symbol} Live Option Chain (${d.source.toUpperCase()})`;
+  document.getElementById("ocStrikeCountBadge").textContent = `${allStrikes.length} Strikes`;
+  document.getElementById("ocAllCnt").textContent = String(allStrikes.length);
+  document.getElementById("ocActiveTag").textContent = String(allStrikes.length);
+
+  document.getElementById("ocSpotVal").textContent = `₹${fmtNum(d.spot, 2)}`;
+  document.getElementById("ocAtmVal").textContent = String(d.atm_strike);
+  document.getElementById("ocStraddleVal").textContent = `₹${fmtNum(d.atm_straddle, 2)}`;
+  document.getElementById("ocExpiryVal").textContent = d.selected_expiry;
+  document.getElementById("ocSourceChip").textContent = `FEED: ${d.source.toUpperCase()}`;
+
+  let rows = allStrikes;
+  if (state.ocRange === "atm12") {
+    const idx = allStrikes.findIndex((r) => r.strike === d.atm_strike);
+    const mid = idx >= 0 ? idx : Math.floor(allStrikes.length / 2);
+    rows = allStrikes.slice(Math.max(0, mid - 6), mid + 7);
+  }
+
+  document.getElementById("ocTableBody").innerHTML = rows
+    .map((r) => {
+      const isAtm = r.strike === d.atm_strike;
+      const ceChgCls = r.call_chg >= 0 ? "pos-txt" : "neg-txt";
+      const peChgCls = r.put_chg >= 0 ? "pos-txt" : "neg-txt";
+      const ceS = r.call_chg >= 0 ? "+" : "";
+      const peS = r.put_chg >= 0 ? "+" : "";
+      return `
+        <tr class="${isAtm ? "oc-atm-row" : ""}" data-strike="${r.strike}">
+          <td>${fmtInt(r.call_oi)}</td>
+          <td>${r.call_oich >= 0 ? "+" : ""}${fmtInt(r.call_oich)}</td>
+          <td>${fmtInt(r.call_volume)}</td>
+          <td>${r.call_iv ? r.call_iv.toFixed(1) + "%" : "-"}</td>
+          <td>${r.call_delta.toFixed(2)}</td>
+          <td class="${ceChgCls}">${ceS}${r.call_chg.toFixed(2)}</td>
+          <td class="oc-bid">₹${r.call_bid.toFixed(2)}</td>
+          <td class="oc-ask">₹${r.call_ask.toFixed(2)}</td>
+          <td class="oc-ltp-ce">₹${r.call_ltp.toFixed(2)}</td>
+          <td class="oc-strike-cell">${r.strike}</td>
+          <td class="oc-ltp-pe">₹${r.put_ltp.toFixed(2)}</td>
+          <td class="oc-bid">₹${r.put_bid.toFixed(2)}</td>
+          <td class="oc-ask">₹${r.put_ask.toFixed(2)}</td>
+          <td class="${peChgCls}">${peS}${r.put_chg.toFixed(2)}</td>
+          <td>${r.put_delta.toFixed(2)}</td>
+          <td>${r.put_iv ? r.put_iv.toFixed(1) + "%" : "-"}</td>
+          <td>${fmtInt(r.put_volume)}</td>
+          <td>${r.put_oich >= 0 ? "+" : ""}${fmtInt(r.put_oich)}</td>
+          <td>${fmtInt(r.put_oi)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function openFyersModal() {
+  const res = await fetch("/api/config", { headers: adminHeaders() });
+  if (res.ok) {
+    const cfg = await res.json();
+    document.getElementById("fyersAppId").value = cfg.fyers_app_id || "";
+    document.getElementById("fyersRedirectUri").value =
+      cfg.fyers_redirect_uri || `${location.origin}/api/fyers/callback`;
+    document.getElementById("pollInterval").value = cfg.poll_interval_seconds || 1.5;
+  }
+  document.getElementById("fyersFeedback").classList.add("hidden");
+  document.getElementById("fyersModal").classList.remove("hidden");
+}
+
+function setupEventHandlers() {
+  // Current Week / Next Week Sheet Tabs + Option Chain button + Bottom Options Menu
+  document.querySelectorAll(".rail-tabs-week .rail-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const wkIdx = Number(btn.dataset.week || 0);
+      state.activeWeek = wkIdx;
+      const exps = state.lastPayload?.expiries || [];
+      if (exps[wkIdx]) {
+        state.selectedExpiry = exps[wkIdx].token;
+      }
+      switchMainView("sheets");
+      sendWsUpdate();
+    });
+  });
+  document.getElementById("railOptionChainBtn").addEventListener("click", () => {
+    switchMainView("optionchain");
+  });
+  document.querySelectorAll(".rail-menu-item[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.view;
+      switchMainView(state.activeView === target ? "sheets" : target);
+    });
+  });
+
+  // Option Chain view handlers & CSV downloads
+  document.getElementById("ocSymbolSelect").addEventListener("change", (e) => {
+    state.ocSymbol = e.target.value;
+    state.ocExpiry = null;
+    loadFullOptionChain();
+  });
+  document.getElementById("ocCustomGoBtn").addEventListener("click", () => {
+    const val = document.getElementById("ocCustomSymInput").value.trim().toUpperCase();
+    if (!val) return;
+    state.ocSymbol = val;
+    state.ocExpiry = null;
+    loadFullOptionChain();
+  });
+  document.getElementById("ocExpirySelect").addEventListener("change", (e) => {
+    state.ocExpiry = e.target.value;
+    loadFullOptionChain();
+  });
+  document.getElementById("ocRangePills").addEventListener("click", (e) => {
+    const btn = e.target.closest(".ratio-pill");
+    if (!btn) return;
+    state.ocRange = btn.dataset.range;
+    document.querySelectorAll("#ocRangePills .ratio-pill").forEach((b) => b.classList.toggle("active", b === btn));
+    renderFullOptionChain();
+  });
+  document.getElementById("ocJumpAtmBtn").addEventListener("click", () => {
+    const atmRow = document.querySelector("#ocTableBody tr.oc-atm-row");
+    if (atmRow) atmRow.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  document.getElementById("ocDownloadCsvBtn").addEventListener("click", () => {
+    const qs = new URLSearchParams({ symbol: state.ocSymbol, scope: "single" });
+    if (state.ocExpiry) qs.set("expiry", state.ocExpiry);
+    window.location.href = `/api/optionchain/download?${qs.toString()}`;
+  });
+  document.getElementById("ocDownloadAllExpBtn").addEventListener("click", () => {
+    const qs = new URLSearchParams({ symbol: state.ocSymbol, scope: "all_expiries" });
+    window.location.href = `/api/optionchain/download?${qs.toString()}`;
+  });
+  document.getElementById("ocDownloadAllSymBtn").addEventListener("click", () => {
+    window.location.href = `/api/optionchain/download?symbol=${encodeURIComponent(state.ocSymbol)}&scope=all_symbols`;
+  });
+
+  // Watchlist index click
+  document.getElementById("watchlistContainer").addEventListener("click", (e) => {
+    const row = e.target.closest(".watchlist-row");
+    if (!row) return;
+    const nextIdx = row.dataset.index;
+    if (nextIdx === state.activeIndex) return;
+    state.activeIndex = nextIdx;
+    state.selectedExpiry = null;
+
+    // Fetch step defaults for that index
+    const stepMap = { SENSEX: 100, BANKNIFTY: 100, FINNIFTY: 50, MIDCPNIFTY: 25, BANKEX: 100, NIFTY: 50 };
+    state.step = stepMap[nextIdx] || 50;
+    resetParamsForStep(state.step);
+    sendWsUpdate();
+  });
+
+  // Top Bar Expiry Select
+  document.getElementById("topExpirySelect").addEventListener("change", (e) => {
+    state.selectedExpiry = e.target.value;
+    sendWsUpdate();
+  });
+
+  // Range & 3rd Leg Steppers
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".step-btn");
+    if (!btn) return;
+    const key = btn.dataset.key;
+    if (!key) return;
+    const dir = Number(btn.dataset.dir);
+    if (key === "bwb_3rd_offset") {
+      state.params[key] = Number(state.params[key] || 0) + dir * state.step;
+    } else {
+      const delta = dir * state.step;
+      state.params[key] = Math.max(state.step, state.params[key] + delta);
+      if (key.endsWith("_min_w")) {
+        const maxKey = key.replace("_min_w", "_max_w");
+        if (state.params[key] > state.params[maxKey]) state.params[maxKey] = state.params[key];
+      }
+      if (key.endsWith("_max_w")) {
+        const minKey = key.replace("_max_w", "_min_w");
+        if (state.params[key] < state.params[minKey]) state.params[minKey] = state.params[key];
+      }
+    }
+    syncControlsUI();
+    sendWsUpdate();
+  });
+
+  // Broken Wing Butterfly Ratio Pills (1:2:1, 1:1:1)
+  document.getElementById("bwbRatioPills").addEventListener("click", (e) => {
+    const btn = e.target.closest(".ratio-pill");
+    if (!btn) return;
+    state.params.bwb_ratio = btn.dataset.ratio;
+    syncControlsUI();
+    sendWsUpdate();
+  });
+
+  // Calendar / Diagonal / Double Diagonal Mode Pills & Single Expiry Pair Dropdown
+  document.getElementById("calModePills").addEventListener("click", (e) => {
+    const btn = e.target.closest(".ratio-pill");
+    if (!btn) return;
+    state.params.cal_mode = btn.dataset.mode;
+    syncControlsUI();
+    sendWsUpdate();
+  });
+  document.getElementById("calExpiryPair").addEventListener("change", (e) => {
+    const [nearTok, farTok] = String(e.target.value || "").split("|");
+    if (nearTok) state.params.cal_near_expiry = nearTok;
+    if (farTok) state.params.cal_far_expiry = farTok;
+    sendWsUpdate();
+  });
+
+  // Ratio Mode Pills (1:1.5, 1:2, 1:3, 1:4, 2:3)
+  document.getElementById("ratioModePills").addEventListener("click", (e) => {
+    const btn = e.target.closest(".ratio-pill");
+    if (!btn) return;
+    state.params.ratio_ratio = btn.dataset.ratio;
+    syncControlsUI();
+    sendWsUpdate();
+  });
+
+  // Strike Up / Down Shift Buttons
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".shift-btn");
+    if (!btn) return;
+    const key = btn.dataset.target;
+    const dir = Number(btn.dataset.dir);
+    state.params[key] = Math.max(-18, Math.min(18, Number(state.params[key] || 0) + dir));
+    sendWsUpdate();
+  });
+
+  // Strike Dropdown Change (all 4 strategy cards, Call & Put)
+  document.addEventListener("change", (e) => {
+    const sel = e.target.closest(".strike-select");
+    if (!sel) return;
+    const key = sel.dataset.target;
+    const chosenStrike = Number(sel.value);
+    const chain = state.lastPayload?.option_chain || [];
+    const atmStrike = state.lastPayload?.atm_strike;
+    const chosenIdx = chain.findIndex((r) => r.strike === chosenStrike);
+    const atmIdx = chain.findIndex((r) => r.strike === atmStrike);
+    if (chosenIdx >= 0 && atmIdx >= 0) {
+      state.params[key] = chosenIdx - atmIdx;
+      sendWsUpdate();
+    }
+  });
+
+  // Custom Butterfly Ratio Pills
+  document.getElementById("customRatioPills").addEventListener("click", (e) => {
+    const btn = e.target.closest(".ratio-pill");
+    if (!btn) return;
+    state.params.c_bfly_ratio = btn.dataset.ratio;
+    syncControlsUI();
+    sendWsUpdate();
+  });
+
+  // Iron Fly 2-Week View & Mode Pills
+  document.getElementById("iflyViewPills").addEventListener("click", (e) => {
+    const btn = e.target.closest(".ratio-pill");
+    if (!btn) return;
+    state.iflyView = btn.dataset.view;
+    syncControlsUI();
+  });
+  document.getElementById("iflyModePills").addEventListener("click", (e) => {
+    const btn = e.target.closest(".ratio-pill");
+    if (!btn) return;
+    state.params.ifly_mode = btn.dataset.mode;
+    syncControlsUI();
+    sendWsUpdate();
+  });
+
+  // Single Strategy Hide / Collapse & Full Screen controls
+  function syncCardPanelsUI() {
+    const grid = document.querySelector(".sheets-grid");
+    if (grid) grid.classList.toggle("has-fullscreen", Boolean(state.fullscreenCard));
+    document.querySelectorAll(".strategy-card[data-card]").forEach((card) => {
+      const key = card.dataset.card;
+      const isFs = state.fullscreenCard === key;
+      const isCol = !isFs && Boolean(state.collapsedCards[key]);
+      card.classList.toggle("card-fullscreen", isFs);
+      card.classList.toggle("card-collapsed", isCol);
+      const fsBtn = card.querySelector('.card-action-btn[data-card-action="fullscreen"]');
+      if (fsBtn) {
+        fsBtn.classList.toggle("active", isFs);
+        fsBtn.textContent = isFs ? "✕" : "⛶";
+        fsBtn.title = isFs ? "Exit Full Screen" : "Full Screen Strategy";
+      }
+      const colBtn = card.querySelector('.card-action-btn[data-card-action="collapse"]');
+      if (colBtn) {
+        colBtn.classList.toggle("active", isCol);
+        colBtn.textContent = isCol ? "⌄" : "⌃";
+        colBtn.title = isCol ? "Show Strategy" : "Hide Strategy";
+      }
+    });
+  }
+
+  document.getElementById("view-sheets").addEventListener("click", (e) => {
+    const actionBtn = e.target.closest(".card-action-btn");
+    if (actionBtn) {
+      const cardKey = actionBtn.dataset.card;
+      const act = actionBtn.dataset.cardAction;
+      if (act === "fullscreen") {
+        state.fullscreenCard = state.fullscreenCard === cardKey ? null : cardKey;
+        if (state.fullscreenCard) delete state.collapsedCards[cardKey];
+      } else if (act === "collapse") {
+        if (state.fullscreenCard === cardKey) state.fullscreenCard = null;
+        state.collapsedCards[cardKey] = !state.collapsedCards[cardKey];
+      }
+      syncCardPanelsUI();
+      return;
+    }
+
+    const cell = e.target.closest(".val-cell:not(.empty)");
+    if (!cell) return;
+    openPayoffInspector(
+      cell.dataset.strategy,
+      cell.dataset.side,
+      Number(cell.dataset.strike),
+      Number(cell.dataset.width),
+      cell.dataset.ratio,
+      cell.dataset.nearExpiry || null
+    );
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.fullscreenCard) {
+      state.fullscreenCard = null;
+      syncCardPanelsUI();
+    } else if (e.key === "Escape" && state.sheetFullscreen) {
+      document.getElementById("fullSheetBtn")?.click();
+    }
+  });
+
+  // Reset button
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    resetParamsForStep(state.step);
+    sendWsUpdate();
+  });
+
+  // Theme toggle
+  document.getElementById("themeBtn").addEventListener("click", () => {
+    const html = document.documentElement;
+    const next = html.dataset.theme === "dark" ? "light" : "dark";
+    html.dataset.theme = next;
+    localStorage.setItem("stratdesk_theme", next);
+    if (state.activeView === "watchlist") drawTvChart();
+  });
+
+  // Full Screen Complete Sheet toggle (adjacent to Dark/Light theme button)
+  const fullSheetBtn = document.getElementById("fullSheetBtn");
+  function syncFullSheetUI(active) {
+    state.sheetFullscreen = Boolean(active);
+    document.getElementById("appShell").classList.toggle("sheet-fullscreen", state.sheetFullscreen);
+    if (fullSheetBtn) {
+      fullSheetBtn.classList.toggle("active", state.sheetFullscreen);
+      fullSheetBtn.textContent = state.sheetFullscreen ? "✕" : "⛶";
+      fullSheetBtn.title = state.sheetFullscreen ? "Exit Full Screen Sheet" : "Full Screen Complete Sheet";
+    }
+  }
+  if (fullSheetBtn) {
+    fullSheetBtn.addEventListener("click", () => {
+      const next = !state.sheetFullscreen;
+      syncFullSheetUI(next);
+      if (next) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement && state.sheetFullscreen) {
+        syncFullSheetUI(false);
+      }
+    });
+  }
+
+  // Data source dropdown
+  document.getElementById("sourceSelect").addEventListener("change", async (e) => {
+    const nextSource = e.target.value;
+    const res = await fetch("/api/source", {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ data_source: nextSource }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      alert(err.detail || "Unable to switch data source");
+      if (nextSource === "fyers") openFyersModal();
+      e.target.value = state.lastPayload?.configured_source || "simulator";
+      return;
+    }
+    sendWsUpdate();
+  });
+
+  // Modal close buttons
+  document.querySelectorAll(".modal-close").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById(btn.dataset.close).classList.add("hidden");
+    });
+  });
+
+  // Fyers Modal
+  document.getElementById("fyersBtn").addEventListener("click", openFyersModal);
+
+  document.getElementById("fyersForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("fyersFeedback");
+    fb.classList.remove("hidden", "error");
+    fb.textContent = "Saving & verifying Fyers credentials...";
+
+    const body = {
+      fyers_app_id: document.getElementById("fyersAppId").value.trim(),
+      fyers_secret_id: document.getElementById("fyersSecretId").value.trim(),
+      fyers_redirect_uri: document.getElementById("fyersRedirectUri").value.trim(),
+      fyers_access_token: document.getElementById("fyersAccessToken").value.trim(),
+      poll_interval_seconds: Number(document.getElementById("pollInterval").value || 1.5),
+      data_source: document.getElementById("fyersAccessToken").value.trim() ? "fyers" : undefined,
+    };
+
+    const res = await fetch("/api/config/fyers", {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      fb.classList.add("error");
+      fb.textContent = out.detail || "Admin authorization required.";
+      return;
+    }
+    if (out.profile_error) {
+      fb.classList.add("error");
+      fb.textContent = `Saved, but profile check failed: ${out.profile_error}`;
+    } else if (out.profile) {
+      fb.textContent = `Connected to Fyers as ${out.profile.name || out.profile.fy_id || "Trader"}!`;
+      sendWsUpdate();
+    } else {
+      fb.textContent = "Credentials saved. Click '1-Click Fyers OAuth Login' to authorize.";
+    }
+  });
+
+  document.getElementById("fyersOauthBtn").addEventListener("click", async () => {
+    // Save App ID & Secret first before generating URL
+    const body = {
+      fyers_app_id: document.getElementById("fyersAppId").value.trim(),
+      fyers_secret_id: document.getElementById("fyersSecretId").value.trim(),
+      fyers_redirect_uri: document.getElementById("fyersRedirectUri").value.trim(),
+    };
+    await fetch("/api/config/fyers", {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    });
+
+    const res = await fetch("/api/fyers/auth-url", { headers: adminHeaders() });
+    if (!res.ok) {
+      const err = await res.json();
+      const fb = document.getElementById("fyersFeedback");
+      fb.classList.remove("hidden");
+      fb.classList.add("error");
+      fb.textContent = err.detail || "Enter App ID and Secret Key first.";
+      return;
+    }
+    const { auth_url } = await res.json();
+    window.location.href = auth_url;
+  });
+
+  document.getElementById("exchangeCodeBtn").addEventListener("click", async () => {
+    const fb = document.getElementById("fyersFeedback");
+    fb.classList.remove("hidden", "error");
+    fb.textContent = "Exchanging auth_code for Fyers access token...";
+    const raw = document.getElementById("fyersAuthCodeInput").value.trim();
+    const res = await fetch("/api/fyers/exchange-code", {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ auth_code_or_url: raw }),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      fb.classList.add("error");
+      fb.textContent = out.detail || "Auth code exchange failed.";
+      return;
+    }
+    fb.textContent = `Connected to Fyers as ${out.profile?.name || out.profile?.fy_id || "Trader"}! Live feed active.`;
+    sendWsUpdate();
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#wlAddBar")) {
+      document.getElementById("rwlSuggestBox").classList.add("hidden");
+    }
+  });
+
+  document.getElementById("wlTabCatsStrip").addEventListener("click", (e) => {
+    const btn = e.target.closest(".wl-cat-btn");
+    if (!btn) return;
+    document.getElementById("wlAddBar").classList.remove("hidden");
+    setWatchlistCategoryFilter(btn.dataset.kind);
+    renderSuggestions(document.getElementById("rwlSearchInput").value);
+    document.getElementById("rwlSearchInput").focus();
+  });
+
+  document.getElementById("wlCategorySelect").addEventListener("change", (e) => {
+    setWatchlistCategoryFilter(e.target.value);
+    renderSuggestions(document.getElementById("rwlSearchInput").value);
+  });
+
+  document.getElementById("wlAddAllCatBtn").addEventListener("click", async () => {
+    if (state.wlFilterKind === "ALL" || state.wlFilterKind === "OPTION") return;
+    const res = await fetch(
+      `/api/watchlists/${state.wlSlot}/category?category=${encodeURIComponent(state.wlFilterKind)}`,
+      { method: "POST" }
+    );
+    if (res.ok) {
+      renderCustomWatchlist(await res.json());
+      sendWsUpdate();
+    }
+  });
+
+  document.getElementById("leftRailToggleBtn").addEventListener("click", () => {
+    setLeftSidebarCollapsed(true);
+  });
+  document.getElementById("leftRailOpenBtn").addEventListener("click", () => {
+    setLeftSidebarCollapsed(false);
+  });
+  document.getElementById("wlOpenAddBtn").addEventListener("click", () => {
+    const bar = document.getElementById("wlAddBar");
+    bar.classList.toggle("hidden");
+    if (!bar.classList.contains("hidden")) {
+      document.getElementById("rwlSearchInput").focus();
+    }
+  });
+
+  // FII / DII table controls
+  document.getElementById("fiiRefreshBtn").addEventListener("click", () => loadFiiDii(true));
+  document.getElementById("fiiPageSize").addEventListener("change", (e) => {
+    state.fiiPageSize = Number(e.target.value || 10);
+    state.fiiPage = 1;
+    renderFiiDii();
+  });
+  document.getElementById("fiiPrevBtn").addEventListener("click", () => {
+    if (state.fiiPage > 1) {
+      state.fiiPage -= 1;
+      renderFiiDii();
+    }
+  });
+  document.getElementById("fiiNextBtn").addEventListener("click", () => {
+    const total = (state.fiiData?.rows || []).length;
+    const totalPages = Math.max(1, Math.ceil(total / state.fiiPageSize));
+    if (state.fiiPage < totalPages) {
+      state.fiiPage += 1;
+      renderFiiDii();
+    }
+  });
+
+  // Sector Scope handlers (Treemap tooltip + single sector table drilldown)
+  document.getElementById("sectorsRefreshBtn").addEventListener("click", loadSectors);
+  document.getElementById("sectorDrillClose").addEventListener("click", () => {
+    state.selectedSector = null;
+    document.getElementById("sectorDrilldownCard").classList.add("hidden");
+  });
+  document.getElementById("sectorBreadthBody").addEventListener("click", (e) => {
+    const row = e.target.closest(".sector-row-click");
+    if (!row) return;
+    renderSectorDrilldown(row.dataset.sector);
+  });
+  const hmGrid = document.getElementById("sectorHeatmapGrid");
+  const tmTip = document.getElementById("treemapTooltip");
+  hmGrid.addEventListener("mousemove", (e) => {
+    const tile = e.target.closest(".tm-tile");
+    if (!tile) {
+      tmTip.classList.add("hidden");
+      return;
+    }
+    const pct = Number(tile.dataset.pct || 0);
+    const sign = pct >= 0 ? "+" : "";
+    tmTip.innerHTML = `<strong>${tile.dataset.label}</strong> (${tile.dataset.sector})<br/>% chg: <span style="color:${pct >= 0 ? "#4ade80" : "#f87171"}">${sign}${pct.toFixed(2)}%</span> · ₹${fmtNum(tile.dataset.ltp, 2)}`;
+    tmTip.style.left = `${e.clientX + 12}px`;
+    tmTip.style.top = `${e.clientY + 12}px`;
+    tmTip.classList.remove("hidden");
+  });
+  hmGrid.addEventListener("mouseleave", () => tmTip.classList.add("hidden"));
+  hmGrid.addEventListener("click", (e) => {
+    const tile = e.target.closest(".tm-tile");
+    if (tile) renderSectorDrilldown(tile.dataset.sector);
+  });
+
+  // Trading Journal handlers
+  document.getElementById("newTradeBtn").addEventListener("click", () => {
+    document.getElementById("tDate").value = new Date().toISOString().slice(0, 10);
+    document.getElementById("tPnl").value = "";
+    document.getElementById("tradeModal").classList.remove("hidden");
+  });
+
+  document.getElementById("tradeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pnlRaw = document.getElementById("tPnl").value.trim();
+    const body = {
+      date: document.getElementById("tDate").value,
+      symbol: document.getElementById("tSymbol").value.trim(),
+      strategy: document.getElementById("tStrategy").value,
+      side: document.getElementById("tSide").value,
+      qty: Number(document.getElementById("tQty").value || 1),
+      entry_price: Number(document.getElementById("tEntry").value || 0),
+      exit_price: Number(document.getElementById("tExit").value || 0),
+      pnl: pnlRaw === "" ? null : Number(pnlRaw),
+      notes: document.getElementById("tNotes").value.trim(),
+    };
+    const res = await fetch("/api/journal/trades", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      document.getElementById("tradeModal").classList.add("hidden");
+      await loadJournal();
+      sendWsUpdate();
+    }
+  });
+
+  document.getElementById("jApplyBtn").addEventListener("click", () => {
+    state.jFrom = document.getElementById("jFromDate").value;
+    state.jTo = document.getElementById("jToDate").value;
+    loadJournal();
+  });
+
+  document.getElementById("jAllBtn").addEventListener("click", () => {
+    state.jFrom = "";
+    state.jTo = "";
+    document.getElementById("jFromDate").value = "";
+    document.getElementById("jToDate").value = "";
+    loadJournal();
+  });
+
+  document.getElementById("jCalPrev").addEventListener("click", () => {
+    state.jMonth -= 1;
+    if (state.jMonth < 1) {
+      state.jMonth = 12;
+      state.jYear -= 1;
+    }
+    loadJournal();
+  });
+
+  document.getElementById("jCalNext").addEventListener("click", () => {
+    state.jMonth += 1;
+    if (state.jMonth > 12) {
+      state.jMonth = 1;
+      state.jYear += 1;
+    }
+    loadJournal();
+  });
+
+  document.getElementById("jTradesBody").addEventListener("click", async (e) => {
+    const btn = e.target.closest(".j-del-trade");
+    if (!btn) return;
+    const res = await fetch(`/api/journal/trades/${btn.dataset.id}`, { method: "DELETE" });
+    if (res.ok) {
+      await loadJournal();
+      sendWsUpdate();
+    }
+  });
+
+  document.getElementById("rwlSlotsBar").addEventListener("click", (e) => {
+    const btn = e.target.closest(".wl-circle-pill");
+    if (!btn) return;
+    selectWatchlistSlot(Number(btn.dataset.slot), true);
+  });
+
+  document.getElementById("rwlNameInput").addEventListener("change", async (e) => {
+    const res = await fetch(`/api/watchlists/${state.wlSlot}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: e.target.value.trim(), activate: true }),
+    });
+    if (res.ok) renderCustomWatchlist(await res.json());
+  });
+
+  const searchInput = document.getElementById("rwlSearchInput");
+  searchInput.addEventListener("focus", () => renderSuggestions(searchInput.value));
+  searchInput.addEventListener("input", () => renderSuggestions(searchInput.value));
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addSymbolToWatchlist(searchInput.value);
+    }
+  });
+
+  document.getElementById("rwlAddBtn").addEventListener("click", () => {
+    addSymbolToWatchlist(searchInput.value);
+  });
+
+  document.querySelectorAll(".rwl-filter").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setWatchlistCategoryFilter(btn.dataset.kind);
+      renderSuggestions(searchInput.value);
+    });
+  });
+
+  document.getElementById("rwlSuggestBox").addEventListener("click", (e) => {
+    const item = e.target.closest(".rwl-suggest-item");
+    if (!item) return;
+    addSymbolToWatchlist(item.dataset.symbol, item.dataset.label, item.dataset.kind);
+  });
+
+  document.getElementById("rwlItemsBody").addEventListener("click", async (e) => {
+    const del = e.target.closest(".rwl-del");
+    if (del) {
+      e.stopPropagation();
+      const sym = encodeURIComponent(del.dataset.symbol);
+      const res = await fetch(`/api/watchlists/${state.wlSlot}/items?symbol=${sym}`, { method: "DELETE" });
+      if (res.ok) renderCustomWatchlist(await res.json());
+      return;
+    }
+    const row = e.target.closest(".tv-wl-row");
+    if (row) {
+      state.tvSymbol = row.dataset.symbol;
+      state.tvLabel = row.dataset.label || row.dataset.symbol;
+      if (state.wlData) renderCustomWatchlist(state.wlData);
+      loadTvChart();
+    }
+  });
+
+  // TradingView Chart Controls + Drawing Toolbar + Watchlist Hide/Open
+  function setTvWatchlistVisible(vis) {
+    state.tvWlVisible = Boolean(vis);
+    localStorage.setItem("stratdesk_tv_wl_vis", state.tvWlVisible ? "1" : "0");
+    document.getElementById("tvTerminal").classList.toggle("wl-hidden", !state.tvWlVisible);
+    document.getElementById("tvWlToggleBtn").textContent = state.tvWlVisible
+      ? "📋 Watchlist ▶"
+      : "📋 Watchlist ◀";
+    requestAnimationFrame(() => drawTvChart());
+  }
+
+  document.getElementById("tvWlToggleBtn").addEventListener("click", () => {
+    setTvWatchlistVisible(!state.tvWlVisible);
+  });
+  document.getElementById("tvWlHideBtn").addEventListener("click", () => {
+    setTvWatchlistVisible(false);
+  });
+
+  document.getElementById("tvTfGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tv-tf-btn");
+    if (!btn) return;
+    state.tvInterval = btn.dataset.tf;
+    document.querySelectorAll("#tvTfGroup .tv-tf-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    loadTvChart();
+  });
+
+  document.getElementById("tvChartType").addEventListener("change", (e) => {
+    state.tvChartType = e.target.value;
+    drawTvChart();
+  });
+
+  document.getElementById("tvIndPills").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tv-ind-btn");
+    if (!btn) return;
+    const ind = btn.dataset.ind;
+    state.tvIndicators[ind] = !state.tvIndicators[ind];
+    btn.classList.toggle("active", state.tvIndicators[ind]);
+    drawTvChart();
+  });
+
+  document.getElementById("tvRangeGroup").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tv-range-btn");
+    if (!btn) return;
+    state.tvBarsLimit = Number(btn.dataset.bars || 180);
+    state.tvViewOffset = 0;
+    document.querySelectorAll("#tvRangeGroup .tv-range-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    drawTvChart();
+  });
+
+  document.getElementById("tvResetZoomBtn").addEventListener("click", () => {
+    state.tvBarsLimit = 180;
+    state.tvViewOffset = 0;
+    drawTvChart();
+  });
+
+  document.getElementById("tvDrawBar").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tv-tool-btn[data-tool]");
+    if (!btn) return;
+    state.tvTool = btn.dataset.tool;
+    state.tvPendingPt = null;
+    document.querySelectorAll("#tvDrawBar .tv-tool-btn[data-tool]").forEach((b) => b.classList.toggle("active", b === btn));
+    updateDrawHint();
+  });
+
+  document.getElementById("tvUndoDrawBtn").addEventListener("click", () => {
+    const list = state.tvDrawings[state.tvSymbol] || [];
+    list.pop();
+    saveTvDrawings();
+    drawTvChart();
+  });
+
+  document.getElementById("tvClearDrawBtn").addEventListener("click", () => {
+    state.tvDrawings[state.tvSymbol] = [];
+    state.tvPendingPt = null;
+    saveTvDrawings();
+    updateDrawHint();
+    drawTvChart();
+  });
+
+  setupTvCanvasInteraction();
+
+  const savedTvWl = localStorage.getItem("stratdesk_tv_wl_vis");
+  if (savedTvWl === "0") setTvWatchlistVisible(false);
+}
+
+function loadTvDrawings() {
+  try {
+    state.tvDrawings = JSON.parse(localStorage.getItem("stratdesk_tv_drawings") || "{}");
+  } catch {
+    state.tvDrawings = {};
+  }
+}
+
+function saveTvDrawings() {
+  localStorage.setItem("stratdesk_tv_drawings", JSON.stringify(state.tvDrawings));
+}
+
+function updateDrawHint() {
+  const el = document.getElementById("tvDrawHint");
+  if (!el) return;
+  if (state.tvTool === "crosshair") {
+    el.classList.add("hidden");
+    return;
+  }
+  el.classList.remove("hidden");
+  if (state.tvTool === "hline") {
+    el.textContent = "Click chart to place Horizontal Line";
+  } else if (state.tvPendingPt) {
+    el.textContent = "Click end point";
+  } else {
+    el.textContent = `Click start point (${state.tvTool})`;
+  }
+}
+
+async function loadTvChart() {
+  const qs = new URLSearchParams({ symbol: state.tvSymbol, interval: state.tvInterval });
+  const res = await fetch(`/api/chart/ohlcv?${qs.toString()}`);
+  if (!res.ok) return;
+  const d = await res.json();
+  state.tvCandles = d.candles || [];
+  state.tvSource = d.source || "simulated";
+  state.tvLabel = d.label || state.tvSymbol;
+  state.tvViewOffset = 0;
+
+  document.getElementById("tvActiveLabel").textContent = state.tvLabel;
+  document.getElementById("tvActiveSym").textContent = d.symbol;
+  document.getElementById("tvChartSource").textContent = String(state.tvSource).toUpperCase();
+  document.getElementById("tvClock").textContent = new Date().toLocaleTimeString("en-IN", { hour12: false }) + " IST";
+  drawTvChart();
+}
+
+function calcSma(values, period) {
+  return values.map((_, i) => {
+    if (i + 1 < period) return null;
+    let s = 0;
+    for (let j = i - period + 1; j <= i; j++) s += values[j];
+    return s / period;
+  });
+}
+
+function calcEma(values, period) {
+  const k = 2 / (period + 1);
+  const out = [];
+  let prev = values[0] ?? 0;
+  for (let i = 0; i < values.length; i++) {
+    prev = i === 0 ? values[0] : values[i] * k + prev * (1 - k);
+    out.push(prev);
+  }
+  return out;
+}
+
+function calcBollinger(values, period = 20, mult = 2) {
+  return values.map((_, i) => {
+    if (i + 1 < period) return null;
+    const slice = values.slice(i - period + 1, i + 1);
+    const mean = slice.reduce((a, b) => a + b, 0) / period;
+    const variance = slice.reduce((a, b) => a + (b - mean) ** 2, 0) / period;
+    const std = Math.sqrt(variance);
+    return { mid: mean, upper: mean + mult * std, lower: mean - mult * std };
+  });
+}
+
+function getTvWindow() {
+  const all = state.tvCandles || [];
+  const total = all.length;
+  if (!total) return { start: 0, end: 0, slice: [] };
+  const visCount = Math.min(total, Math.max(15, state.tvBarsLimit));
+  const maxOff = Math.max(0, total - visCount);
+  const off = Math.max(0, Math.min(maxOff, state.tvViewOffset));
+  state.tvViewOffset = off;
+  const end = total - off;
+  const start = Math.max(0, end - visCount);
+  return { start, end, slice: all.slice(start, end) };
+}
+
+function getTvGeometry(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 800;
+  const h = canvas.clientHeight || 420;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const pad = { l: 10, r: 72, t: 36, b: 26 };
+  return { dpr, w, h, pad, plotW: Math.max(50, w - pad.l - pad.r), plotH: Math.max(50, h - pad.t - pad.b) };
+}
+
+function drawTvChart() {
+  const canvas = document.getElementById("tvCanvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const { dpr, w, h, pad, plotW, plotH } = getTvGeometry(canvas);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const isDark = document.documentElement.dataset.theme === "dark";
+  const bg = isDark ? "#0f172a" : "#ffffff";
+  const gridCol = isDark ? "rgba(148,163,184,0.12)" : "rgba(15,23,42,0.06)";
+  const textCol = isDark ? "#94a3b8" : "#475569";
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const all = state.tvCandles || [];
+  if (!all.length) return;
+  const { start, end, slice } = getTvWindow();
+
+  let minP = Infinity;
+  let maxP = -Infinity;
+  let maxV = 1;
+  for (const c of slice) {
+    if (c.low < minP) minP = c.low;
+    if (c.high > maxP) maxP = c.high;
+    if (c.volume > maxV) maxV = c.volume;
+  }
+  const pPad = (maxP - minP || 1) * 0.08;
+  minP -= pPad;
+  maxP += pPad;
+  const spanP = maxP - minP || 1;
+
+  const slot = plotW / Math.max(1, slice.length);
+  const idxToX = (globalIdx) => pad.l + (globalIdx - start + 0.5) * slot;
+  const priceToY = (p) => pad.t + ((maxP - p) / spanP) * plotH;
+  const yToPrice = (y) => maxP - ((y - pad.t) / plotH) * spanP;
+  const xToGlobalIdx = (x) => Math.max(0, Math.min(all.length - 1, Math.round(start + (x - pad.l) / slot - 0.5)));
+
+  state._tvGeo = { pad, plotW, plotH, start, end, minP, maxP, idxToX, priceToY, yToPrice, xToGlobalIdx };
+
+  // Grid & Y-axis ticks
+  ctx.strokeStyle = gridCol;
+  ctx.lineWidth = 1;
+  ctx.font = "11px JetBrains Mono, monospace";
+  ctx.fillStyle = textCol;
+  ctx.textAlign = "left";
+  const yTicks = 7;
+  for (let i = 0; i <= yTicks; i++) {
+    const val = minP + (spanP * i) / yTicks;
+    const y = priceToY(val);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(pad.l + plotW, y);
+    ctx.stroke();
+    ctx.fillText(val < 10 ? val.toFixed(4) : val.toFixed(2), pad.l + plotW + 6, y + 4);
+  }
+
+  // X-axis vertical grid & dates
+  const xStep = Math.max(1, Math.floor(slice.length / 7));
+  ctx.textAlign = "center";
+  for (let i = 0; i < slice.length; i += xStep) {
+    const x = pad.l + (i + 0.5) * slot;
+    ctx.beginPath();
+    ctx.moveTo(x, pad.t);
+    ctx.lineTo(x, pad.t + plotH);
+    ctx.stroke();
+    ctx.fillText(slice[i].time, x, pad.t + plotH + 17);
+  }
+
+  // Volume Histogram (bottom 18% of plot)
+  if (state.tvIndicators.vol) {
+    const volH = plotH * 0.18;
+    const barW = Math.max(2, slot * 0.6);
+    for (let i = 0; i < slice.length; i++) {
+      const c = slice[i];
+      const x = pad.l + (i + 0.5) * slot;
+      const vh = (c.volume / maxV) * volH;
+      ctx.fillStyle = c.close >= c.open ? "rgba(16, 185, 129, 0.25)" : "rgba(239, 68, 68, 0.25)";
+      ctx.fillRect(x - barW / 2, pad.t + plotH - vh, barW, vh);
+    }
+  }
+
+  // Price series: Line / Area / Candles / Hollow
+  const closesAll = all.map((c) => c.close);
+  if (state.tvChartType === "line" || state.tvChartType === "area") {
+    ctx.beginPath();
+    for (let i = start; i < end; i++) {
+      const x = idxToX(i);
+      const y = priceToY(all[i].close);
+      if (i === start) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "#2563eb";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (state.tvChartType === "area") {
+      ctx.lineTo(idxToX(end - 1), pad.t + plotH);
+      ctx.lineTo(idxToX(start), pad.t + plotH);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
+      ctx.fill();
+    }
+  } else {
+    const bodyW = Math.max(2.5, Math.min(14, slot * 0.66));
+    for (let i = start; i < end; i++) {
+      const c = all[i];
+      const x = idxToX(i);
+      const up = c.close >= c.open;
+      const col = up ? "#089981" : "#f23645";
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x, priceToY(c.high));
+      ctx.lineTo(x, priceToY(c.low));
+      ctx.stroke();
+
+      const y1 = priceToY(Math.max(c.open, c.close));
+      const y2 = priceToY(Math.min(c.open, c.close));
+      const bh = Math.max(1.5, y2 - y1);
+      if (state.tvChartType === "hollow" && up) {
+        ctx.strokeRect(x - bodyW / 2, y1, bodyW, bh);
+      } else {
+        ctx.fillRect(x - bodyW / 2, y1, bodyW, bh);
+      }
+    }
+  }
+
+  // Technical Overlays: EMA 9, EMA 21, SMA 50, Bollinger Bands
+  const drawSeriesLine = (arr, color, dash = []) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    let started = false;
+    for (let i = start; i < end; i++) {
+      if (arr[i] === null || arr[i] === undefined) continue;
+      const x = idxToX(i);
+      const y = priceToY(arr[i]);
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  if (state.tvIndicators.ema9) drawSeriesLine(calcEma(closesAll, 9), "#2563eb");
+  if (state.tvIndicators.ema21) drawSeriesLine(calcEma(closesAll, 21), "#f59e0b");
+  if (state.tvIndicators.sma50) drawSeriesLine(calcSma(closesAll, 50), "#8b5cf6");
+  if (state.tvIndicators.bb) {
+    const bb = calcBollinger(closesAll, 20, 2);
+    drawSeriesLine(bb.map((b) => (b ? b.upper : null)), "#06b6d4", [4, 3]);
+    drawSeriesLine(bb.map((b) => (b ? b.lower : null)), "#06b6d4", [4, 3]);
+  }
+
+  // Last Price Dotted Line & Y-axis Pill
+  const lastC = all[all.length - 1];
+  const prevC = all[all.length - 2] || lastC;
+  const lastY = priceToY(lastC.close);
+  const lastUp = lastC.close >= prevC.close;
+  const lastCol = lastUp ? "#089981" : "#f23645";
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = lastCol;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, lastY);
+  ctx.lineTo(pad.l + plotW, lastY);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = lastCol;
+  ctx.fillRect(pad.l + plotW + 2, lastY - 10, 68, 20);
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.fillText(lastC.close < 10 ? lastC.close.toFixed(4) : lastC.close.toFixed(2), pad.l + plotW + 36, lastY + 4);
+
+  // User Drawings (Trendlines, H-Lines, Fibs, Boxes, Measure)
+  const drawings = [...(state.tvDrawings[state.tvSymbol] || [])];
+  if (state.tvPendingPt && state.tvHover) {
+    drawings.push({ type: state.tvTool, p1: state.tvPendingPt, p2: state.tvHover, preview: true });
+  }
+  for (const d of drawings) {
+    ctx.save();
+    if (d.type === "hline") {
+      const y = priceToY(d.price);
+      ctx.strokeStyle = "#2563eb";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + plotW, y);
+      ctx.stroke();
+      ctx.fillStyle = "#2563eb";
+      ctx.fillText(d.price.toFixed(2), pad.l + 32, y - 4);
+    } else if (d.type === "trendline") {
+      ctx.strokeStyle = "#2563eb";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(idxToX(d.p1.idx), priceToY(d.p1.price));
+      ctx.lineTo(idxToX(d.p2.idx), priceToY(d.p2.price));
+      ctx.stroke();
+    } else if (d.type === "fib") {
+      const x1 = Math.min(idxToX(d.p1.idx), idxToX(d.p2.idx));
+      const x2 = Math.max(idxToX(d.p1.idx), idxToX(d.p2.idx), x1 + 60);
+      const levels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+      const dp = d.p2.price - d.p1.price;
+      levels.forEach((lv) => {
+        const pr = d.p1.price + dp * lv;
+        const y = priceToY(pr);
+        ctx.strokeStyle = lv === 0.5 || lv === 0.618 ? "#f59e0b" : "#64748b";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.fillStyle = textCol;
+        ctx.textAlign = "left";
+        ctx.fillText(`${lv} (${pr.toFixed(2)})`, x1 + 4, y - 3);
+      });
+    } else if (d.type === "box" || d.type === "measure") {
+      const x1 = idxToX(d.p1.idx);
+      const y1 = priceToY(d.p1.price);
+      const x2 = idxToX(d.p2.idx);
+      const y2 = priceToY(d.p2.price);
+      const diff = d.p2.price - d.p1.price;
+      const pct = d.p1.price ? (diff / d.p1.price) * 100 : 0;
+      ctx.fillStyle = d.type === "measure" ? (diff >= 0 ? "rgba(16,185,129,0.18)" : "rgba(239,68,68,0.18)") : "rgba(37,99,235,0.14)";
+      ctx.strokeStyle = d.type === "measure" ? (diff >= 0 ? "#10b981" : "#ef4444") : "#2563eb";
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      if (d.type === "measure") {
+        ctx.fillStyle = isDark ? "#f8fafc" : "#0f172a";
+        ctx.textAlign = "center";
+        ctx.fillText(`${diff >= 0 ? "+" : ""}${diff.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`, (x1 + x2) / 2, (y1 + y2) / 2);
+      }
+    }
+    ctx.restore();
+  }
+
+  // Crosshair + Top-left OHLC Readout
+  let inspectC = lastC;
+  if (state.tvHover) {
+    const hx = idxToX(state.tvHover.idx);
+    const hy = priceToY(state.tvHover.price);
+    inspectC = all[state.tvHover.idx] || lastC;
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = textCol;
+    ctx.beginPath();
+    ctx.moveTo(hx, pad.t);
+    ctx.lineTo(hx, pad.t + plotH);
+    ctx.moveTo(pad.l, hy);
+    ctx.lineTo(pad.l + plotW, hy);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const chg = inspectC.close - inspectC.open;
+  const chgPct = inspectC.open ? (chg / inspectC.open) * 100 : 0;
+  const s = chg >= 0 ? "+" : "";
+  document.getElementById("tvOhlcTitle").textContent = `${state.tvLabel} · ${state.tvInterval}`;
+  document.getElementById("tvOhlcVals").textContent = `O ${inspectC.open}  H ${inspectC.high}  L ${inspectC.low}  C ${inspectC.close}`;
+  const dEl = document.getElementById("tvOhlcDelta");
+  dEl.textContent = `${s}${chg.toFixed(2)} (${s}${chgPct.toFixed(2)}%)`;
+  dEl.className = `delta-pill ${chg >= 0 ? "pos" : "neg"}`;
+}
+
+function setupTvCanvasInteraction() {
+  const canvas = document.getElementById("tvCanvas");
+  if (!canvas) return;
+  let dragging = false;
+  let dragStartX = 0;
+  let dragStartOff = 0;
+
+  const eventToPt = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const g = state._tvGeo;
+    if (!g) return null;
+    return { idx: g.xToGlobalIdx(x), price: g.yToPrice(y), x, y };
+  };
+
+  canvas.addEventListener("mousedown", (e) => {
+    const pt = eventToPt(e);
+    if (!pt) return;
+    if (state.tvTool === "crosshair") {
+      dragging = true;
+      dragStartX = e.clientX;
+      dragStartOff = state.tvViewOffset;
+      return;
+    }
+    const list = (state.tvDrawings[state.tvSymbol] = state.tvDrawings[state.tvSymbol] || []);
+    if (state.tvTool === "hline") {
+      list.push({ type: "hline", price: pt.price });
+      saveTvDrawings();
+      drawTvChart();
+      return;
+    }
+    if (!state.tvPendingPt) {
+      state.tvPendingPt = { idx: pt.idx, price: pt.price };
+      updateDrawHint();
+    } else {
+      list.push({ type: state.tvTool, p1: state.tvPendingPt, p2: { idx: pt.idx, price: pt.price } });
+      state.tvPendingPt = null;
+      saveTvDrawings();
+      updateDrawHint();
+      drawTvChart();
+    }
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (state.activeView !== "watchlist") return;
+    if (dragging && state._tvGeo) {
+      const dx = e.clientX - dragStartX;
+      const barPx = state._tvGeo.plotW / Math.max(15, state.tvBarsLimit);
+      state.tvViewOffset = Math.max(0, Math.round(dragStartOff + dx / Math.max(2, barPx)));
+      drawTvChart();
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+      state.tvHover = eventToPt(e);
+      drawTvChart();
+    }
+  });
+
+  window.addEventListener("mouseup", () => {
+    dragging = false;
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    state.tvHover = null;
+    drawTvChart();
+  });
+
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? 10 : -10;
+      state.tvBarsLimit = Math.max(15, Math.min(200, state.tvBarsLimit + delta));
+      drawTvChart();
+    },
+    { passive: false }
+  );
+
+  window.addEventListener("resize", () => {
+    if (state.activeView === "watchlist") drawTvChart();
+  });
+}
+
+// Init
+(function init() {
+  loadTvDrawings();
+  const savedTheme = localStorage.getItem("stratdesk_theme");
+  if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  const savedLeft = localStorage.getItem("stratdesk_left_collapsed");
+  if (savedLeft === "1") setLeftSidebarCollapsed(true);
+  syncControlsUI();
+  setupEventHandlers();
+  connectWebSocket();
+
+  const urlParams = new URLSearchParams(location.search);
+  if (urlParams.get("fyers_connected") === "1") {
+    history.replaceState({}, "", "/");
+  }
+})();

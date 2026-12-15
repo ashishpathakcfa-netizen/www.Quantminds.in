@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: quantlabs-in
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python run_server.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATA_SOURCE
+        value: fyers
+      - key: PUBLIC_VIEW_MODE
+        value: "true"
+      - key: POLL_INTERVAL_SECONDS
+        value: "2.5"
+      - key: FYERS_REDIRECT_URI
+        value: https://www.quantlabs.in/api/fyers/callback
+      - key: FYERS_APP_ID
+        sync: false
+      - key: FYERS_SECRET_ID
+        sync: false
+      - key: FYERS_ACCESS_TOKEN
+        sync: false
+      - key: ADMIN_KEY
+        generateValue: true

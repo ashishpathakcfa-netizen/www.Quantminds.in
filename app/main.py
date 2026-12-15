@@ -1,0 +1,697 @@
+"""FastAPI localhost server for NSE/BSE Live Option Strategy Matrices."""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from app.charting import fetch_ohlcv
+from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
+from app.data_hub import DataHub
+from app.journal import TradingJournalStore
+from app.providers.fii_dii_provider import FiiDiiProvider
+from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
+from app.watchlist import POPULAR_STOCKS, WatchlistStore
+
+STATIC_DIR = BASE_DIR / "static"
+
+config = RuntimeConfig.load()
+hub = DataHub(config)
+watchlists = WatchlistStore()
+fii_dii = FiiDiiProvider()
+journal = TradingJournalStore()
+
+app = FastAPI(title="www.Quantlabs.in — NSE/BSE Live Option Sheets", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _is_admin_authorized(request: Request) -> bool:
+    if config.admin_key:
+        supplied = (
+            request.headers.get("X-Admin-Key")
+            or request.query_params.get("admin_key")
+            or ""
+        ).strip()
+        return supplied == config.admin_key
+    return not config.public_view_mode
+
+
+def _require_admin(request: Request) -> None:
+    if not _is_admin_authorized(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Admin access required to modify Fyers credentials or data source on www.Quantlabs.in.",
+        )
+
+
+class FyersConfigRequest(BaseModel):
+    fyers_app_id: str = ""
+    fyers_secret_id: str = ""
+    fyers_redirect_uri: str = "http://localhost:8000/api/fyers/callback"
+    fyers_access_token: str = ""
+    data_source: str | None = None
+    poll_interval_seconds: float | None = None
+
+
+class SourceSwitchRequest(BaseModel):
+    data_source: str  # "fyers" | "nse" | "simulator"
+    poll_interval_seconds: float | None = None
+
+
+class AuthCodeRequest(BaseModel):
+    auth_code_or_url: str
+
+
+class WatchlistItemRequest(BaseModel):
+    symbol: str
+    label: str | None = None
+    kind: str | None = None
+
+
+class WatchlistUpdateRequest(BaseModel):
+    name: str | None = None
+    activate: bool = False
+
+
+class TradeCreateRequest(BaseModel):
+    date: str
+    symbol: str
+    strategy: str = "Custom"
+    side: str = "BUY"
+    qty: int = 1
+    entry_price: float = 0.0
+    exit_price: float = 0.0
+    pnl: float | None = None
+    notes: str = ""
+
+
+async def _build_watchlist_payload(slot_num: int | None = None) -> dict[str, Any]:
+    target_slot = slot_num or watchlists.active_slot
+    wl = watchlists.get_slot(target_slot)
+    symbols = [it.symbol for it in wl.items]
+    quotes = await hub.get_watchlist_quotes(symbols)
+    items_with_quotes = []
+    for it in wl.items:
+        q = quotes.get(it.symbol, {"ltp": 0.0, "change": 0.0, "change_pct": 0.0})
+        items_with_quotes.append(
+            {
+                "symbol": it.symbol,
+                "label": it.label,
+                "kind": it.kind,
+                "ltp": q["ltp"],
+                "change": q["change"],
+                "change_pct": q["change_pct"],
+            }
+        )
+    summary = watchlists.all_summary()
+    return {
+        "active_slot": target_slot,
+        "slot_name": wl.name,
+        "items": items_with_quotes,
+        "slots": [{"slot": s["slot"], "name": s["name"], "count": s["count"]} for s in summary["slots"]],
+        "categories": summary["categories"],
+        "catalog": summary["catalog"],
+    }
+
+
+async def _build_payload(
+    index_key: str,
+    params: dict[str, Any] | None = None,
+    wl_slot: int | None = None,
+) -> dict[str, Any]:
+    snap = hub.get_snapshot(index_key)
+    p = params or {}
+    near_tok = p.get("cal_near_expiry") or (snap.expiries[0].token if snap.expiries else None)
+    far_tok = p.get("cal_far_expiry") or (
+        snap.expiries[1].token if len(snap.expiries) > 1 else near_tok
+    )
+    near_chain = await hub.get_expiry_chain(index_key, near_tok)
+    far_chain = await hub.get_expiry_chain(index_key, far_tok)
+    matrices = compute_all_matrices(snap, p, near_chain=near_chain, far_chain=far_chain)
+
+    # Keep Current Straddle, Next Straddle, and Difference synchronized with W1/W2 chains
+    w1_tok = snap.expiries[0].token if snap.expiries else None
+    w2_tok = snap.expiries[1].token if len(snap.expiries) > 1 else None
+    w1_chain = near_chain if near_tok == w1_tok else (await hub.get_expiry_chain(index_key, w1_tok) if w1_tok else snap)
+    w2_chain = far_chain if far_tok == w2_tok else (await hub.get_expiry_chain(index_key, w2_tok) if w2_tok else far_chain)
+
+    cur_straddle = w1_chain.atm_straddle or snap.current_straddle or snap.atm_straddle
+    cur_straddle_chg = w1_chain.current_straddle_chg or snap.current_straddle_chg
+    cur_straddle_chg_pct = w1_chain.current_straddle_chg_pct or snap.current_straddle_chg_pct
+    nxt_straddle = (w2_chain.atm_straddle if w2_tok else 0.0) or snap.next_straddle
+    nxt_straddle_chg = (w2_chain.current_straddle_chg if w2_tok else 0.0) or snap.next_straddle_chg
+    nxt_straddle_chg_pct = (w2_chain.current_straddle_chg_pct if w2_tok else 0.0) or snap.next_straddle_chg_pct
+    diff_straddle = round(nxt_straddle - cur_straddle, 2) if nxt_straddle else snap.straddle_diff
+    diff_chg = round(nxt_straddle_chg - cur_straddle_chg, 2) if nxt_straddle else snap.straddle_diff_chg
+    prev_diff = diff_straddle - diff_chg
+    diff_chg_pct = (
+        round((diff_chg / abs(prev_diff)) * 100.0, 2)
+        if nxt_straddle and prev_diff != 0
+        else snap.straddle_diff_chg_pct
+    )
+
+    wl_payload = await _build_watchlist_payload(wl_slot)
+    sectors_payload = await hub.get_sectors_data()
+    return {
+        "active_index": index_key,
+        "source": snap.source,
+        "configured_source": config.data_source,
+        "fyers_ready": hub.fyers.is_configured,
+        "public_view_mode": config.public_view_mode,
+        "error": snap.error or hub.last_error,
+        "timestamp": snap.timestamp,
+        "spot": round(snap.spot, 2),
+        "change": round(snap.change, 2),
+        "change_pct": round(snap.change_pct, 2),
+        "atm_strike": snap.atm_strike,
+        "atm_straddle": round(snap.atm_straddle, 2),
+        "current_straddle": round(cur_straddle, 2),
+        "current_straddle_chg": round(cur_straddle_chg, 2),
+        "current_straddle_chg_pct": round(cur_straddle_chg_pct, 2),
+        "next_straddle": round(nxt_straddle, 2),
+        "next_straddle_chg": round(nxt_straddle_chg, 2),
+        "next_straddle_chg_pct": round(nxt_straddle_chg_pct, 2),
+        "straddle_diff": round(diff_straddle, 2),
+        "straddle_diff_chg": round(diff_chg, 2),
+        "straddle_diff_chg_pct": round(diff_chg_pct, 2),
+        "dte": snap.dte,
+        "step": snap.step,
+        "lot_size": snap.lot_size,
+        "vix": round(snap.vix, 2),
+        "vix_chg": round(snap.vix_chg, 2),
+        "vix_chg_pct": round(snap.vix_chg_pct, 2),
+        "pcr": round(snap.pcr, 2),
+        "pcr_chg": round(snap.pcr_chg, 2),
+        "selected_expiry": snap.selected_expiry,
+        "expiries": [e.to_dict() for e in snap.expiries],
+        "watchlist": hub.watchlist(),
+        "option_chain": [s.to_dict() for s in snap.sorted_strikes()],
+        "matrices": matrices,
+        "custom_watchlist": wl_payload,
+        "fii_dii_latest": fii_dii.get_payload().get("latest", {}),
+        "sectors_summary": {
+            "total_up": sectors_payload["total_up"],
+            "total_down": sectors_payload["total_down"],
+            "top_sector": sectors_payload["top_sector"],
+            "weakest_sector": sectors_payload["weakest_sector"],
+        },
+        "journal_summary": journal.get_summary()["statistics"],
+        "config": config.masked_dict(),
+    }
+
+
+@app.get("/", response_class=HTMLResponse)
+async def root() -> HTMLResponse:
+    index_file = STATIC_DIR / "index.html"
+    return HTMLResponse(
+        index_file.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "site": "www.Quantlabs.in",
+        "source": config.data_source,
+        "fyers_ready": hub.fyers.is_configured,
+        "fyers_ws_connected": hub.fyers.ws_connected,
+        "fyers_ws_ticks": hub.fyers.ws_tick_count,
+        "fyers_rest_cooldown_sec": hub.fyers.rest_cooldown_seconds,
+        "public_view_mode": config.public_view_mode,
+        "last_error": hub.last_error,
+    }
+
+
+@app.get("/api/state")
+async def get_state(
+    index: str = Query("NIFTY"),
+    expiry: str | None = Query(None),
+    params: str | None = Query(None),
+) -> dict[str, Any]:
+    idx = index.upper()
+    if idx not in INDICES:
+        raise HTTPException(status_code=400, detail=f"Unsupported index: {index}")
+    parsed_params = json.loads(params) if params else {}
+    await hub.refresh_active(idx, expiry)
+    return await _build_payload(idx, parsed_params)
+
+
+@app.get("/api/payoff")
+async def get_payoff(
+    index: str = Query("NIFTY"),
+    strategy: str = Query(...),
+    side: str = Query(...),
+    strike: int = Query(...),
+    width: int = Query(...),
+    ratio: str = Query("1:2:1"),
+    third_leg_offset: int = Query(0),
+    near_expiry: str | None = Query(None),
+    far_expiry: str | None = Query(None),
+) -> dict[str, Any]:
+    idx = index.upper()
+    if idx not in INDICES:
+        raise HTTPException(status_code=400, detail=f"Unsupported index: {index}")
+    snap = hub.get_snapshot(idx)
+    near_chain = await hub.get_expiry_chain(idx, near_expiry) if near_expiry else snap
+    far_chain = await hub.get_expiry_chain(idx, far_expiry) if far_expiry else (
+        await hub.get_expiry_chain(idx, snap.expiries[1].token)
+        if len(snap.expiries) > 1
+        else snap
+    )
+    try:
+        return compute_payoff(
+            near_chain,
+            strategy,
+            side.upper(),
+            strike,
+            width,
+            ratio,
+            third_leg_offset=third_leg_offset,
+            far_chain=far_chain,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/optionchain")
+async def get_option_chain(
+    symbol: str = Query("NIFTY"),
+    expiry: str | None = Query(None),
+) -> dict[str, Any]:
+    snap = await hub.get_full_option_chain(symbol, expiry)
+    symbols_catalog = [
+        {"value": k, "label": f"{k} ({INDICES[k].exchange})", "kind": "INDEX"}
+        for k in INDEX_ORDER
+    ] + [
+        {"value": st["label"], "label": f"{st['label']} (NSE EQ)", "kind": "STOCK"}
+        for st in POPULAR_STOCKS
+    ]
+    return {
+        "symbol": snap.index_key,
+        "exchange": snap.exchange,
+        "source": snap.source,
+        "spot": round(snap.spot, 2),
+        "change": round(snap.change, 2),
+        "change_pct": round(snap.change_pct, 2),
+        "atm_strike": snap.atm_strike,
+        "atm_straddle": round(snap.atm_straddle, 2),
+        "selected_expiry": snap.selected_expiry,
+        "expiries": [e.to_dict() for e in snap.expiries],
+        "strikes": [s.to_dict() for s in snap.sorted_strikes()],
+        "symbols_catalog": symbols_catalog,
+        "timestamp": snap.timestamp,
+    }
+
+
+@app.get("/api/optionchain/download")
+async def download_option_chain(
+    symbol: str = Query("NIFTY"),
+    expiry: str | None = Query(None),
+    scope: str = Query("single"),  # single | all_expiries | all_symbols
+) -> StreamingResponse:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "Symbol",
+            "Exchange",
+            "Expiry",
+            "Spot",
+            "CALL_OI",
+            "CALL_OI_Chg",
+            "CALL_Vol",
+            "CALL_IV",
+            "CALL_Delta",
+            "CALL_Chg",
+            "CALL_Bid",
+            "CALL_Ask",
+            "CALL_LTP",
+            "STRIKE",
+            "PUT_LTP",
+            "PUT_Bid",
+            "PUT_Ask",
+            "PUT_Chg",
+            "PUT_Delta",
+            "PUT_IV",
+            "PUT_Vol",
+            "PUT_OI_Chg",
+            "PUT_OI",
+            "Straddle",
+        ]
+    )
+
+    async def _write_snap(sym_name: str, exp_tok: str | None) -> None:
+        s = await hub.get_full_option_chain(sym_name, exp_tok)
+        for row in s.sorted_strikes():
+            writer.writerow(
+                [
+                    s.index_key,
+                    s.exchange,
+                    s.selected_expiry,
+                    s.spot,
+                    row.call_oi,
+                    row.call_oich,
+                    row.call_volume,
+                    row.call_iv,
+                    row.call_delta,
+                    row.call_chg,
+                    row.call_bid,
+                    row.call_ask,
+                    row.call_ltp,
+                    row.strike,
+                    row.put_ltp,
+                    row.put_bid,
+                    row.put_ask,
+                    row.put_chg,
+                    row.put_delta,
+                    row.put_iv,
+                    row.put_volume,
+                    row.put_oich,
+                    row.put_oi,
+                    row.straddle,
+                ]
+            )
+
+    if scope == "all_symbols":
+        targets = list(INDEX_ORDER) + [st["label"] for st in POPULAR_STOCKS]
+        for sym_t in targets:
+            base = await hub.get_full_option_chain(sym_t, None)
+            if base.expiries:
+                for exp in base.expiries:
+                    await _write_snap(sym_t, exp.token)
+            else:
+                await _write_snap(sym_t, None)
+        filename = "all_indices_stocks_all_expiries_option_chain.csv"
+    elif scope == "all_expiries":
+        base = await hub.get_full_option_chain(symbol, None)
+        if base.expiries:
+            for exp in base.expiries:
+                await _write_snap(symbol, exp.token)
+        else:
+            await _write_snap(symbol, None)
+        filename = f"{symbol.upper()}_all_expiries_option_chain.csv"
+    else:
+        await _write_snap(symbol, expiry)
+        filename = f"{symbol.upper()}_option_chain.csv"
+
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/screener")
+async def get_screener() -> dict[str, Any]:
+    chains = hub.get_all_snapshots()
+    opps = scan_opportunities(chains)
+    return {
+        "count": len(opps),
+        "opportunities": opps,
+        "watchlist": hub.watchlist(),
+    }
+
+
+@app.get("/api/config")
+async def get_config(request: Request) -> dict[str, Any]:
+    return config.masked_dict(include_secrets_meta=_is_admin_authorized(request))
+
+
+@app.post("/api/config/fyers")
+async def save_fyers_config(body: FyersConfigRequest, request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    if body.fyers_app_id.strip():
+        config.fyers_app_id = body.fyers_app_id.strip()
+    if body.fyers_secret_id.strip():
+        config.fyers_secret_id = body.fyers_secret_id.strip()
+    if body.fyers_redirect_uri.strip():
+        config.fyers_redirect_uri = body.fyers_redirect_uri.strip()
+    if body.fyers_access_token.strip():
+        config.fyers_access_token = body.fyers_access_token.strip()
+    if body.data_source in ("fyers", "nse", "simulator"):
+        config.data_source = body.data_source
+    if body.poll_interval_seconds is not None:
+        config.poll_interval_seconds = max(0.5, min(30.0, float(body.poll_interval_seconds)))
+
+    config.save()
+    hub.update_config(config)
+
+    profile: dict[str, Any] | None = None
+    profile_error: str | None = None
+    if hub.fyers.is_configured:
+        try:
+            profile = await asyncio.to_thread(hub.fyers.test_profile)
+        except Exception as exc:
+            profile_error = str(exc)
+
+    return {
+        "saved": True,
+        "config": config.masked_dict(),
+        "fyers_ready": hub.fyers.is_configured,
+        "profile": profile,
+        "profile_error": profile_error,
+    }
+
+
+@app.post("/api/source")
+async def switch_source(body: SourceSwitchRequest, request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    src = body.data_source.lower().strip()
+    if src not in ("fyers", "nse", "simulator"):
+        raise HTTPException(status_code=400, detail="Invalid data_source")
+    if src == "fyers" and not hub.fyers.is_configured:
+        raise HTTPException(
+            status_code=400,
+            detail="Fyers API credentials are not configured yet. Add your App ID & Access Token or complete OAuth login.",
+        )
+    config.data_source = src
+    if body.poll_interval_seconds is not None:
+        config.poll_interval_seconds = max(0.5, min(30.0, float(body.poll_interval_seconds)))
+    config.save()
+    hub.update_config(config)
+    return {"data_source": config.data_source, "config": config.masked_dict()}
+
+
+@app.get("/api/fyers/auth-url")
+async def fyers_auth_url(request: Request) -> dict[str, str]:
+    _require_admin(request)
+    try:
+        url = hub.fyers.generate_auth_url()
+        return {"auth_url": url}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/fyers/exchange-code")
+async def fyers_exchange_code(body: AuthCodeRequest, request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    raw = body.auth_code_or_url.strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Paste auth_code or the redirected URL.")
+    auth_code = raw
+    if "auth_code=" in raw:
+        from urllib.parse import parse_qs, urlparse
+
+        parsed = urlparse(raw)
+        qs = parse_qs(parsed.query)
+        if "auth_code" in qs and qs["auth_code"]:
+            auth_code = qs["auth_code"][0]
+        else:
+            # Handle fragment or raw query string
+            auth_code = raw.split("auth_code=", 1)[1].split("&", 1)[0]
+    try:
+        await asyncio.to_thread(hub.fyers.exchange_auth_code, auth_code)
+        profile = await asyncio.to_thread(hub.fyers.test_profile)
+        return {
+            "connected": True,
+            "data_source": config.data_source,
+            "profile": profile,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/fyers/callback")
+async def fyers_callback(
+    auth_code: str | None = Query(None),
+    s: str | None = Query(None),
+    code: int | None = Query(None),
+) -> RedirectResponse:
+    if not auth_code:
+        return RedirectResponse(url="/?fyers_error=missing_auth_code")
+    try:
+        await asyncio.to_thread(hub.fyers.exchange_auth_code, auth_code)
+        return RedirectResponse(url="/?fyers_connected=1")
+    except Exception as exc:
+        return RedirectResponse(url=f"/?fyers_error={str(exc)}")
+
+
+@app.get("/api/fii-dii")
+async def get_fii_dii(refresh: bool = Query(False)) -> dict[str, Any]:
+    return await fii_dii.refresh_from_nse(force=refresh)
+
+
+@app.get("/api/sectors")
+async def get_sectors() -> dict[str, Any]:
+    return await hub.get_sectors_data()
+
+
+@app.get("/api/journal")
+async def get_journal(
+    from_date: str | None = Query(None),
+    to_date: str | None = Query(None),
+    year: int | None = Query(None),
+    month: int | None = Query(None),
+) -> dict[str, Any]:
+    return journal.get_summary(from_date=from_date, to_date=to_date, year=year, month=month)
+
+
+@app.post("/api/journal/trades")
+async def add_journal_trade(body: TradeCreateRequest) -> dict[str, Any]:
+    try:
+        entry = journal.add_trade(body.model_dump())
+        return {"created": entry.id, "journal": journal.get_summary()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/journal/trades/{trade_id}")
+async def delete_journal_trade(trade_id: str) -> dict[str, Any]:
+    if not journal.delete_trade(trade_id):
+        raise HTTPException(status_code=404, detail="Trade not found")
+    return {"deleted": trade_id, "journal": journal.get_summary()}
+
+
+@app.get("/api/chart/ohlcv")
+async def get_chart_ohlcv(
+    symbol: str = Query("^GSPC"),
+    interval: str = Query("1D"),
+) -> dict[str, Any]:
+    live_spot = None
+    sym_u = symbol.strip().upper()
+    if sym_u in INDICES:
+        live_spot = hub.get_snapshot(sym_u).spot
+    else:
+        q = await hub.get_watchlist_quotes([sym_u])
+        if sym_u in q:
+            live_spot = q[sym_u]["ltp"]
+    fyers_client = hub.fyers._client if (config.data_source == "fyers" and hub.fyers.is_configured) else None
+    return await fetch_ohlcv(symbol=symbol, interval=interval, fyers_client=fyers_client, live_spot=live_spot)
+
+
+@app.get("/api/watchlists")
+async def list_watchlists(slot: int | None = Query(None)) -> dict[str, Any]:
+    try:
+        return await _build_watchlist_payload(slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/watchlists/{slot}/items")
+async def add_watchlist_item(slot: int, body: WatchlistItemRequest) -> dict[str, Any]:
+    try:
+        watchlists.add_item(slot, body.symbol, body.label, body.kind)
+        return await _build_watchlist_payload(slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/watchlists/{slot}/category")
+async def add_watchlist_category(slot: int, category: str = Query(...)) -> dict[str, Any]:
+    try:
+        watchlists.add_category(slot, category)
+        return await _build_watchlist_payload(slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/watchlists/{slot}/items")
+async def remove_watchlist_item(slot: int, symbol: str = Query(...)) -> dict[str, Any]:
+    try:
+        watchlists.remove_item(slot, symbol)
+        return await _build_watchlist_payload(slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.patch("/api/watchlists/{slot}")
+async def update_watchlist_slot(slot: int, body: WatchlistUpdateRequest) -> dict[str, Any]:
+    try:
+        if body.name is not None:
+            watchlists.rename_slot(slot, body.name)
+        if body.activate:
+            watchlists.set_active_slot(slot)
+        return await _build_watchlist_payload(slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.websocket("/ws")
+async def websocket_stream(websocket: WebSocket) -> None:
+    await websocket.accept()
+    state: dict[str, Any] = {
+        "index": "NIFTY",
+        "expiry": None,
+        "params": {},
+        "wl_slot": watchlists.active_slot,
+    }
+
+    async def reader() -> None:
+        while True:
+            raw = await websocket.receive_text()
+            msg = json.loads(raw)
+            if "index" in msg and str(msg["index"]).upper() in INDICES:
+                state["index"] = str(msg["index"]).upper()
+            if "expiry" in msg:
+                state["expiry"] = msg["expiry"]
+            if "params" in msg and isinstance(msg["params"], dict):
+                state["params"] = msg["params"]
+            if "wl_slot" in msg and msg["wl_slot"] in (1, 2, 3, 4, 5):
+                state["wl_slot"] = int(msg["wl_slot"])
+                watchlists.set_active_slot(state["wl_slot"])
+            # Immediate push on user interaction
+            await hub.refresh_active(state["index"], state["expiry"])
+            await websocket.send_json(
+                await _build_payload(state["index"], state["params"], state["wl_slot"])
+            )
+
+    reader_task = asyncio.create_task(reader())
+    try:
+        # Send initial snapshot right away
+        await hub.refresh_active(state["index"], state["expiry"])
+        await websocket.send_json(
+            await _build_payload(state["index"], state["params"], state["wl_slot"])
+        )
+
+        while True:
+            await asyncio.sleep(config.poll_interval_seconds)
+            await hub.refresh_active(state["index"], state["expiry"])
+            await websocket.send_json(
+                await _build_payload(state["index"], state["params"], state["wl_slot"])
+            )
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        reader_task.cancel()

@@ -1,0 +1,234 @@
+"""Unit tests verifying option strategy matrix calculations against known values."""
+
+from app.strategies import (
+    ExpiryInfo,
+    OptionChainSnapshot,
+    StrikeData,
+    compute_all_matrices,
+    compute_matrix,
+    compute_payoff,
+)
+
+
+def make_test_chain() -> OptionChainSnapshot:
+    """Build a NIFTY-like 0-DTE option chain matching the reference screenshot."""
+    # Prices matching the reference screenshot around ATM 25900
+    call_prices = {
+        25550: 370.0,
+        25600: 320.0,
+        25650: 270.0,
+        25700: 219.90,
+        25750: 169.50,
+        25800: 119.35,
+        25850: 69.95,
+        25900: 19.50,
+        25950: 0.10,
+        26000: 0.10,
+        26050: 0.10,
+        26100: 0.10,
+        26150: 1.30,
+        26200: 1.40,
+        26250: 0.20,
+        26300: 1.50,
+        26350: 0.10,
+        26400: 0.10,
+        26450: 0.10,
+        26500: 0.10,
+        26550: 0.10,
+        26600: 0.10,
+    }
+    put_prices = {
+        25200: 0.10,
+        25250: 0.10,
+        25300: 0.10,
+        25350: 0.10,
+        25400: 0.10,
+        25450: 0.10,
+        25500: 0.10,
+        25550: 0.10,
+        25600: 0.10,
+        25650: 0.10,
+        25700: 0.10,
+        25750: 0.10,
+        25800: 0.10,
+        25850: 0.10,
+        25900: 0.05,
+        25950: 31.0,
+        26000: 80.5,
+        26050: 131.0,
+        26100: 181.0,
+        26150: 231.0,
+    }
+    all_strikes = sorted(set(call_prices) | set(put_prices))
+    strikes = {}
+    for k in all_strikes:
+        strikes[k] = StrikeData(
+            strike=k,
+            call_ltp=call_prices.get(k, 0.10),
+            put_ltp=put_prices.get(k, 0.10),
+            call_symbol=f"NSE:NIFTY26DEC{k}CE",
+            put_symbol=f"NSE:NIFTY26DEC{k}PE",
+        )
+    return OptionChainSnapshot(
+        index_key="NIFTY",
+        exchange="NSE",
+        spot=25936.45,
+        change=4.95,
+        change_pct=0.02,
+        atm_strike=25900,
+        atm_straddle=19.55,
+        dte=0,
+        step=50,
+        lot_size=75,
+        vix=13.5,
+        pcr=1.08,
+        selected_expiry="15 Dec - 0d",
+        expiries=[ExpiryInfo(label="15 Dec - 0d", dte=0, token="1797342512")],
+        strikes=strikes,
+    )
+
+
+def _cell(matrix: dict, strike: int, width: int) -> dict:
+    for row in matrix["rows"]:
+        if row["strike"] == strike:
+            for c in row["cells"]:
+                if c["width"] == width:
+                    return c
+    raise KeyError((strike, width))
+
+
+def test_call_butterfly_1_4_3():
+    chain = make_test_chain()
+    m = compute_matrix(chain, "custom_butterfly", "CE", 50, 300, "1:4:3")
+    # K=25850, W=50 => -C(25850) + 4*C(25900) - 3*C(25950) = -69.95 + 78 - 0.30 = +7.75 (~8)
+    assert round(_cell(m, 25850, 50)["value"]) == 8
+    # K=25800, W=50 => -119.35 + 4*69.95 - 3*19.50 = +101.95 (~102)
+    assert 98 <= _cell(m, 25800, 50)["value"] <= 103
+    # K=25900, W=100 => -19.50 + 4*0.10 - 3*0.10 = -19.4 (~-19/-20)
+    assert -21 <= _cell(m, 25900, 100)["value"] <= -19
+
+
+def test_put_butterfly_1_4_3():
+    chain = make_test_chain()
+    m = compute_matrix(chain, "custom_butterfly", "PE", 50, 300, "1:4:3")
+    # K=26150, W=50 => -P(26150) + 4*P(26100) - 3*P(26050) = -231 + 724 - 393 = +100
+    assert round(_cell(m, 26150, 50)["value"]) == 100
+    # K=26150, W=100 => -231 + 4*131 - 3*31 = +200
+    assert round(_cell(m, 26150, 100)["value"]) == 200
+    # K=26150, W=150 => -231 + 4*80.5 - 3*0.1 = +90.7
+    assert 88 <= _cell(m, 26150, 150)["value"] <= 92
+
+
+def test_broken_wing_butterfly_and_calendar():
+    chain = make_test_chain()
+    # Broken Wing Butterfly with 3rd leg offset +50:
+    # K=25850 (69.95), W=50 => 25900 (19.50), K+2W+50 = 26000 (0.10)
+    # Net debit = C(25850) - 2*C(25900) + C(26000) = 69.95 - 39.0 + 0.10 = 31.05
+    bwb = compute_matrix(
+        chain, "broken_wing_butterfly", "CE", 50, 300, "1:2:1", third_leg_offset=50
+    )
+    assert round(_cell(bwb, 25850, 50)["value"], 2) == 31.05
+
+    # Diagonal with Far = 2*Near simulated
+    far_chain = make_test_chain()
+    far_chain.strikes[25900].call_ltp = 45.0
+    diag = compute_matrix(chain, "diagonal", "CE", 50, 300, "1:1", far_chain=far_chain)
+    # K=25850 (Near=69.95), W=50 => Far(25900)=45.0 => Far - Near = -24.95
+    assert round(_cell(diag, 25850, 50)["value"], 2) == -24.95
+
+    # Calendar same strike
+    cal = compute_matrix(chain, "calendar", "CE", 50, 300, "1:1", far_chain=far_chain)
+    # K=25900: Far(45.0) - Near(19.50) = 25.50
+    assert round(_cell(cal, 25900, 0)["value"], 2) == 25.50
+
+
+def test_compute_payoff_butterfly():
+    chain = make_test_chain()
+    payoff = compute_payoff(chain, "broken_wing_butterfly", "CE", 25850, 50, "1:2:1", third_leg_offset=50)
+    assert len(payoff["legs"]) == 3
+    assert payoff["lot_size"] == 75
+    assert isinstance(payoff["max_profit_unit"], float)
+    assert isinstance(payoff["max_loss_unit"], float)
+    assert len(payoff["curve"]) == 61
+    all_m = compute_all_matrices(chain)
+    assert set(all_m.keys()) == {"ratio", "custom_butterfly", "broken_wing_butterfly", "calendar", "iron_fly"}
+
+    # With a 49-strike chain (ATM +- 24), all strategy matrices render 21 strikes (1 ATM + 10 ITM + 10 OTM)
+    from app.providers.simulator import MarketSimulator
+
+    full_chain = MarketSimulator().get_chain("NIFTY")
+    full_m = compute_all_matrices(full_chain)
+    assert len(full_m["ratio"]["call"]["rows"]) == 21
+    assert len(full_m["ratio"]["put"]["rows"]) == 21
+    assert len(full_m["custom_butterfly"]["call"]["rows"]) == 21
+    assert len(full_m["custom_butterfly"]["put"]["rows"]) == 21
+    assert len(full_m["broken_wing_butterfly"]["call"]["rows"]) == 21
+    assert len(full_m["broken_wing_butterfly"]["put"]["rows"]) == 21
+    assert len(full_m["calendar"]["call"]["rows"]) == 21
+    assert len(full_m["calendar"]["put"]["rows"]) == 21
+    assert len(full_m["iron_fly"]["week1"]["rows"]) == 21
+    assert len(full_m["iron_fly"]["week2"]["rows"]) == 21
+    assert sum(1 for r in full_m["ratio"]["call"]["rows"] if r["is_atm"]) == 1
+
+
+def test_iron_fly_two_weeks():
+    week1 = make_test_chain()
+    week2 = make_test_chain()
+    week2.selected_expiry = "29 Dec 2026"
+    week2.dte = "14d"
+    # Bump week2 premiums cleanly so Week 2 net credit differs from Week 1
+    for node in week2.strikes.values():
+        node.call_ltp = round(node.call_ltp * 1.25, 2)
+        node.put_ltp = round(node.put_ltp * 1.25, 2)
+
+    all_risk = compute_all_matrices(
+        week1,
+        {"ifly_min_w": 100, "ifly_max_w": 200, "ifly_mode": "risk"},
+        near_chain=week1,
+        far_chain=week2,
+    )
+    ifly = all_risk["iron_fly"]
+    assert ifly["week1_label"] == week1.selected_expiry
+    assert ifly["week2_label"] == "29 Dec 2026"
+    assert ifly["sample"]["strike"] == 25900
+    atm_row = next(r for r in ifly["week1"]["rows"] if r["strike"] == 25900)
+    assert atm_row["call_ltp"] == 19.50
+    assert atm_row["put_ltp"] == 0.05
+
+    # At K=25900, W=100: Sell CE(25900) 19.50 + Sell PE(25900) 0.05 = 19.55;
+    # Buy CE(26000) 0.10 + Buy PE(25800) 0.10 = 0.20 => Net Credit = 19.35, Risk = 19.35 - 100 = -80.65
+    w1_risk_cell = _cell(ifly["week1"], 25900, 100)
+    assert round(w1_risk_cell["value"], 2) == -80.65
+
+    all_credit = compute_all_matrices(
+        week1,
+        {"ifly_min_w": 100, "ifly_max_w": 200, "ifly_mode": "credit"},
+        near_chain=week1,
+        far_chain=week2,
+    )
+    assert round(_cell(all_credit["iron_fly"]["week1"], 25900, 100)["value"], 2) == 19.35
+    assert _cell(all_credit["iron_fly"]["week2"], 25900, 100)["value"] > 19.35
+
+    fly_payoff = compute_payoff(week1, "iron_fly", "CE", 25900, 100, "risk")
+    assert len(fly_payoff["legs"]) == 4
+    assert round(fly_payoff["net_credit_unit"], 2) == 19.35
+
+
+def test_ratio_presets_and_strike_offset():
+    chain = make_test_chain()
+    # 1:4 Call Ratio: K=25850 (LTP=69.95), W=50 => 25900 (LTP=19.50) -> -69.95 + 4*19.50 = +8.05
+    m14 = compute_matrix(chain, "ratio", "CE", 50, 300, "1:4")
+    assert round(_cell(m14, 25850, 50)["value"], 2) == 8.05
+
+    # 1:1.5 Call Ratio: K=25850 (69.95), W=50 => 25900 (19.50) -> -69.95 + 1.5*19.50 = -40.70
+    m115 = compute_matrix(chain, "ratio", "CE", 50, 300, "1:1.5")
+    assert round(_cell(m115, 25850, 50)["value"], 2) == -40.70
+
+    # 2:3 Call Ratio: K=25850 (69.95), W=50 => 25900 (19.50) -> -2*69.95 + 3*19.50 = -81.40
+    m23 = compute_matrix(chain, "ratio", "CE", 50, 300, "2:3")
+    assert round(_cell(m23, 25850, 50)["value"], 2) == -81.40
+
+    # Strike offset shifts visible rows
+    m_base = compute_matrix(chain, "ratio", "CE", 50, 300, "1:4", rows_each_side=4, strike_offset=0)
+    m_up = compute_matrix(chain, "ratio", "CE", 50, 300, "1:4", rows_each_side=4, strike_offset=-2)
+    assert m_up["rows"][0]["strike"] < m_base["rows"][0]["strike"]
