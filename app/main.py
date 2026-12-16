@@ -100,6 +100,7 @@ _PUBLIC_AUTH_PATHS = {
     "/api/auth/session",
     "/api/auth/request-code",
     "/api/auth/verify",
+    "/api/auth/change-password",
     "/api/auth/logout",
     "/api/fyers/callback",
 }
@@ -240,6 +241,12 @@ class AuthVerifyRequest(BaseModel):
 
 class SetPasswordRequest(BaseModel):
     password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    email: str
+    current_secret: str
+    new_password: str
 
 
 class UserBrokerConfigRequest(BaseModel):
@@ -538,6 +545,39 @@ async def auth_set_password(body: SetPasswordRequest, request: Request) -> dict[
         raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
     users.update_user(user.email, password=pw)
     return {"ok": True}
+
+
+@app.post("/api/auth/change-password")
+async def auth_change_password(body: ChangePasswordRequest, request: Request) -> JSONResponse:
+    pw = body.new_password.strip()
+    if len(pw) < 4:
+        raise HTTPException(status_code=400, detail="New password must be at least 4 characters.")
+    try:
+        user = users.verify_credentials(
+            raw_email=body.email,
+            code=body.current_secret,
+            password=body.current_secret,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    updated = users.update_user(user.email, password=pw)
+    resp = JSONResponse(
+        content={
+            "ok": True,
+            "user": {
+                "email": updated.email,
+                "name": updated.name or updated.email.split("@", 1)[0],
+                "role": updated.role,
+                "has_password": True,
+                "broker": updated.broker_summary(),
+            },
+        }
+    )
+    _set_session_cookie(resp, request, updated)
+    return resp
 
 
 @app.get("/api/user/broker")

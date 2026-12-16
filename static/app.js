@@ -1637,6 +1637,17 @@ async function loadAuthSession() {
       pwBtn.classList.toggle("hidden", !s.authenticated);
       if (s.user) pwBtn.textContent = s.user.has_password ? "🔑 Change Password" : "🔑 Set Password";
     }
+    if (
+      s.authenticated &&
+      s.user &&
+      !s.user.has_password &&
+      !sessionStorage.getItem("qm_skip_pw_prompt")
+    ) {
+      sessionStorage.setItem("qm_skip_pw_prompt", "1");
+      const sub = document.getElementById("cpwEmailSub");
+      if (sub) sub.textContent = `Account: ${s.user.email} — Create a password so you don't need a 6-digit code next time.`;
+      document.getElementById("changePasswordModal")?.classList.remove("hidden");
+    }
     const isAdmin = Boolean(s.is_admin);
     document.getElementById("fyersBtn")?.classList.toggle("hidden", !isAdmin);
     document.getElementById("usersAccessBtn")?.classList.toggle("hidden", !isAdmin);

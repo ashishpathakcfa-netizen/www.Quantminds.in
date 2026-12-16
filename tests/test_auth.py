@@ -48,6 +48,7 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
         "Money Flow Data",
         "Index Movers",
         "Save Password &amp; Enter Quantminds",
+        "Change Password",
         "FYERS",
         "Zerodha",
         "Dhan",
@@ -56,6 +57,7 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
         "Arihant",
     ):
         assert expected in login_pg.text
+    assert "sendCodeBtn" not in login_pg.text
 
     # 2. Protected HTML & API endpoints reject unauthenticated visitors
     home_anon = client.get("/", follow_redirects=False)
@@ -162,3 +164,20 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
     r_clr = pw_client.post("/api/user/broker", json={"clear": True})
     assert r_clr.status_code == 200
     assert r_clr.json()["live_feed_active"] is False
+
+    # 11. Direct Change Password on /login using 6-digit code -> new password works cleanly
+    chg_add = admin_client.post("/api/admin/users", json={"email": "otpuser@gmail.com", "role": "member"}).json()
+    otp_code = chg_add["user"]["passcode"]
+    chg_client = TestClient(main_mod.app)
+    r_chg = chg_client.post(
+        "/api/auth/change-password",
+        json={"email": "otpuser@gmail.com", "current_secret": otp_code, "new_password": "BrandNewPassword"},
+    )
+    assert r_chg.status_code == 200
+    assert r_chg.json()["user"]["has_password"] is True
+    assert chg_client.get("/api/state?index=NIFTY").status_code == 200
+    relogin = TestClient(main_mod.app)
+    assert relogin.post(
+        "/api/auth/verify",
+        json={"email": "otpuser@gmail.com", "password": "BrandNewPassword"},
+    ).status_code == 200

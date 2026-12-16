@@ -267,6 +267,30 @@
       color: var(--emerald);
       margin-bottom: 4px;
     }
+    .qm-mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 14px;
+      background: #060b0a;
+      border: 1px solid #1e2d29;
+      padding: 4px;
+      border-radius: 10px;
+    }
+    .qm-mode-tab {
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      border-radius: 7px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .qm-mode-tab.active {
+      background: rgba(16, 201, 111, 0.18);
+      color: #6ee7b7;
+    }
     .qm-card-h2 {
       font-family: "Plus Jakarta Sans", "Inter", sans-serif;
       font-size: 22px;
@@ -565,10 +589,15 @@
 
     <!-- Right Sign-In + User Broker API Card -->
     <aside class="qm-auth-card">
+      <div class="qm-mode-tabs" id="qmModeTabs">
+        <button id="tabSignIn" class="qm-mode-tab active" type="button">Sign In</button>
+        <button id="tabChangePw" class="qm-mode-tab" type="button">🔑 Change Password</button>
+      </div>
+
       <div id="authMainStep">
         <div class="qm-eyebrow">SIGN IN · WWW.QUANTMINDS.IN</div>
         <h2 class="qm-card-h2">Welcome to Quantminds</h2>
-        <p class="qm-card-sub">Sign in with your email &amp; password, and optionally connect your own Broker API to run live market data.</p>
+        <p class="qm-card-sub">Sign in with your email &amp; password (or 6-digit access code), and optionally connect your own Broker API.</p>
 
         <form id="loginForm">
           <div class="qm-field">
@@ -581,7 +610,6 @@
             <div class="qm-input-wrap">
               <input id="secretInput" class="qm-input" type="password" placeholder="Enter password or 6-digit code" autocomplete="current-password" />
               <button id="togglePwBtn" class="qm-mini-btn" type="button" title="Show / Hide">👁</button>
-              <button id="sendCodeBtn" class="qm-mini-btn" type="button">Send Code</button>
             </div>
           </div>
 
@@ -631,6 +659,33 @@
         </div>
 
         <button id="connectLaterBtn" class="qm-later-btn" type="button">CONNECT WITH BROKER LATER →</button>
+      </div>
+
+      <!-- Direct Change Password Tab Form (from 6-digit code or old password) -->
+      <div id="directChangePwStep" style="display:none;">
+        <div class="qm-eyebrow">CHANGE PASSWORD · NO MORE OTP NEEDED</div>
+        <h2 class="qm-card-h2">Change Password</h2>
+        <p class="qm-card-sub">Enter your email, current password or 6-digit access code, and choose a new permanent password.</p>
+
+        <form id="directChangePwForm">
+          <div class="qm-field">
+            <label for="chgEmailInput">Authorized Email Address</label>
+            <input id="chgEmailInput" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="email" required />
+          </div>
+          <div class="qm-field">
+            <label for="chgCurrentInput">6-Digit Access Code or Current Password</label>
+            <input id="chgCurrentInput" class="qm-input" type="password" placeholder="Enter 6-digit code or old password" required />
+          </div>
+          <div class="qm-field">
+            <label for="chgNewInput">New Password (min 4 characters)</label>
+            <input id="chgNewInput" class="qm-input" type="password" minlength="4" placeholder="Enter new password" required />
+          </div>
+          <div class="qm-field">
+            <label for="chgConfirmInput">Confirm New Password</label>
+            <input id="chgConfirmInput" class="qm-input" type="password" minlength="4" placeholder="Re-enter new password" required />
+          </div>
+          <button class="qm-btn-primary" type="submit">Update Password &amp; Sign In</button>
+        </form>
       </div>
 
       <!-- Post-6-Digit-Code Set / Change Password Step -->
@@ -782,12 +837,62 @@
       });
     }
 
+    function showAuthMode(mode) {
+      const isChange = mode === "change";
+      document.getElementById("tabSignIn").classList.toggle("active", !isChange);
+      document.getElementById("tabChangePw").classList.toggle("active", isChange);
+      document.getElementById("authMainStep").style.display = isChange ? "none" : "block";
+      document.getElementById("directChangePwStep").style.display = isChange ? "block" : "none";
+      document.getElementById("setPwCard").style.display = "none";
+      msgEl.className = "qm-msg";
+      if (isChange && emailEl.value.trim()) {
+        document.getElementById("chgEmailInput").value = emailEl.value.trim();
+      }
+    }
+
+    document.getElementById("tabSignIn").addEventListener("click", () => showAuthMode("signin"));
+    document.getElementById("tabChangePw").addEventListener("click", () => showAuthMode("change"));
+
+    document.getElementById("directChangePwForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = document.getElementById("chgEmailInput").value.trim();
+      const currentSecret = document.getElementById("chgCurrentInput").value.trim();
+      const newPw = document.getElementById("chgNewInput").value.trim();
+      const confirmPw = document.getElementById("chgConfirmInput").value.trim();
+      if (newPw.length < 4) {
+        showMsg("New password must be at least 4 characters.", false);
+        return;
+      }
+      if (newPw !== confirmPw) {
+        showMsg("New passwords do not match.", false);
+        return;
+      }
+      try {
+        const res = await fetch("/api/auth/change-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, current_secret: currentSecret, new_password: newPw }),
+        });
+        const body = await res.json();
+        if (!res.ok) {
+          showMsg(body.detail || "Unable to update password.", false);
+          return;
+        }
+        showMsg("Password updated! Signing you in to Quantminds...", true);
+        window.location.replace(nextUrl);
+      } catch (err) {
+        showMsg("Failed to contact server.", false);
+      }
+    });
+
     function showPostOtpPasswordPrompt(user, usedSixDigitOrInvite) {
       if (!usedSixDigitOrInvite && user?.has_password) {
         window.location.replace(nextUrl);
         return;
       }
+      document.getElementById("qmModeTabs").style.display = "none";
       document.getElementById("authMainStep").style.display = "none";
+      document.getElementById("directChangePwStep").style.display = "none";
       document.getElementById("setPwCard").style.display = "block";
       document.getElementById("setPwSub").textContent =
         `Signed in as ${user?.email || ""}. Set a permanent password now so you don't need a 6-digit code next time.`;
@@ -843,31 +948,6 @@
         showMsg("Unable to verify invite link right now.", false);
       }
     }
-
-    document.getElementById("sendCodeBtn").addEventListener("click", async () => {
-      const email = emailEl.value.trim();
-      if (!email) {
-        showMsg("Enter your authorized email address first.", false);
-        emailEl.focus();
-        return;
-      }
-      try {
-        const res = await fetch("/api/auth/request-code", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email }),
-        });
-        const body = await res.json();
-        if (!res.ok) {
-          showMsg(body.detail || "Email is not authorized.", false);
-          return;
-        }
-        showMsg(body.message || "Enter your password or 6-digit access code.", true);
-        secretEl.focus();
-      } catch (err) {
-        showMsg("Failed to contact server.", false);
-      }
-    });
 
     async function submitSignIn() {
       const email = emailEl.value.trim();
