@@ -3851,72 +3851,9 @@ function renderOrderBlockView(data) {
   if (rGrid) rGrid.innerHTML = bearList.map((s) => renderCard(s, false)).join("") || `<div class="muted-lbl" style="padding:12px;">No bearish matches</div>`;
 
   requestAnimationFrame(() => {
-    drawOrderBlockTopRibbon(data);
     drawOrderBlockFlowCanvas(data);
     drawOrderBlockConnectors(data, bullList, bearList);
   });
-}
-
-function drawOrderBlockTopRibbon(data) {
-  const canvas = document.getElementById("obTopRibbonCanvas");
-  if (!canvas || !data) return;
-  const rect = canvas.parentElement.getBoundingClientRect();
-  if (rect.width < 30 || rect.height < 20) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.floor(rect.width * dpr);
-  canvas.height = Math.floor(rect.height * dpr);
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-  const W = rect.width;
-  const H = rect.height;
-  const midY = H * 0.52;
-  ctx.clearRect(0, 0, W, H);
-
-  ctx.strokeStyle = "rgba(148,163,184,0.22)";
-  ctx.beginPath();
-  ctx.moveTo(0, midY);
-  ctx.lineTo(W, midY);
-  ctx.stroke();
-
-  const sectors = data.sectors || [];
-  if (!sectors.length) return;
-  const maxAbs = Math.max(1.0, ...sectors.map((s) => Math.abs(s.avg_pct)));
-
-  for (const sec of sectors) {
-    const pts = sec.curve || [];
-    if (pts.length < 2) continue;
-    const isPos = sec.avg_pct >= 0;
-    ctx.strokeStyle = isPos ? "rgba(34, 197, 94, 0.72)" : "rgba(244, 63, 94, 0.72)";
-    ctx.fillStyle = isPos ? "rgba(34, 197, 94, 0.10)" : "rgba(244, 63, 94, 0.10)";
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(0, midY);
-    for (let i = 0; i < pts.length; i += 1) {
-      const x = (i / (pts.length - 1)) * (W - 4);
-      const y = midY - (pts[i] / maxAbs) * (H * 0.42);
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-    ctx.lineTo(W - 4, midY);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Highlight top & bottom leading sector pill labels inside the ribbon
-  const topSec = sectors[0];
-  const botSec = sectors[sectors.length - 1];
-  ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
-  if (topSec) {
-    ctx.fillStyle = "#4ade80";
-    ctx.textAlign = "right";
-    ctx.fillText(`${topSec.name} ${topSec.avg_pct >= 0 ? "+" : ""}${fmtNum(topSec.avg_pct, 2)}%`, W - 8, 12);
-  }
-  if (botSec) {
-    ctx.fillStyle = "#fb7185";
-    ctx.textAlign = "left";
-    ctx.fillText(`${botSec.name} ${botSec.avg_pct >= 0 ? "+" : ""}${fmtNum(botSec.avg_pct, 2)}%`, 8, H - 6);
-  }
 }
 
 function drawOrderBlockFlowCanvas(data) {

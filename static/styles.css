@@ -4290,25 +4290,19 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
   position: relative;
 }
 .ob-top-strip {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 175px;
-  gap: 10px;
-  align-items: stretch;
-  min-height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 0;
   flex-shrink: 0;
 }
-.ob-top-left {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
-.ob-search-row {
+.ob-header-right {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 10px;
 }
 .ob-left-meta {
   display: flex;
@@ -4395,43 +4389,29 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
   border-color: #22c55e;
   color: #4ade80;
 }
-.ob-top-ribbon-wrap {
-  position: relative;
-  flex: 1;
-  min-height: 40px;
-  background: #070b12;
-  border: 1px solid rgba(30, 41, 59, 0.7);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.ob-top-ribbon-wrap canvas {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
 .ob-breadth-counters {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 5px;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
   background: #080c14;
   border: 1px solid #1e293b;
-  border-radius: 8px;
-  padding: 6px 12px;
+  border-radius: 6px;
+  padding: 4px 10px;
 }
 .ob-cnt-block {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
 }
 .ob-cnt-lbl {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.05em;
 }
 .ob-cnt-block.bull .ob-cnt-lbl, .ob-cnt-block.bull .ob-cnt-num { color: #22c55e; }
 .ob-cnt-block.bear .ob-cnt-lbl, .ob-cnt-block.bear .ob-cnt-num { color: #f43f5e; }
-.ob-cnt-num { font-size: 20px; font-weight: 800; line-height: 1; }
+.ob-cnt-num { font-size: 14px; font-weight: 800; line-height: 1; }
 
 /* 3-Zone Main Flow Stage */
 .ob-main-stage {

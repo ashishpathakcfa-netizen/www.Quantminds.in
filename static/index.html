@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216v" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216w" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -1235,43 +1235,39 @@
 
       <!-- VIEW 10: ORDER-BLOCK TERMINAL (matching order-block.com/app/orderblock reel) -->
       <section id="view-orderblock" class="view-panel ob-term">
-        <!-- Top Header: Search + NIFTY/BANKNIFTY Strip + Sector Wave Ribbon + ▲ BULLISH / ▼ BEARISH Counters -->
+        <!-- Compact Header: Search + NIFTY/BANKNIFTY Strip + Filter Pills + ▲ BULLISH / ▼ BEARISH Counters -->
         <div class="ob-top-strip">
-          <div class="ob-top-left">
-            <div class="ob-search-row">
-              <div class="ob-left-meta">
-                <div class="ob-search-box">
-                  <span class="ob-search-ico">🔍</span>
-                  <input id="obSearchInput" type="text" placeholder="Search 222 stocks" autocomplete="off" />
-                  <button id="obRefreshBtn" class="ob-mini-icon" type="button" title="Refresh Live Market Flow">↻</button>
-                </div>
-                <div id="obIdxStrip" class="ob-idx-strip mono">
-                  <span class="ob-idx-chip">NIFTY <strong id="obNiftyPct">--</strong></span>
-                  <span class="ob-idx-chip">BANKNIFTY <strong id="obBnfPct">--</strong></span>
-                  <span class="ob-live-tag"><span class="ob-live-pulse"></span> LIVE FLOW</span>
-                </div>
-              </div>
-              <div class="ob-filter-pills" id="obBuildupPills">
-                <button class="ob-f-pill active" data-filter="ALL" type="button">ALL</button>
-                <button class="ob-f-pill" data-filter="BULL" type="button">BULLISH</button>
-                <button class="ob-f-pill" data-filter="BEAR" type="button">BEARISH</button>
-                <button class="ob-f-pill" data-filter="LBU" type="button">LONG BUILD</button>
-                <button class="ob-f-pill" data-filter="SBU" type="button">SHORT BUILD</button>
-              </div>
+          <div class="ob-left-meta">
+            <div class="ob-search-box">
+              <span class="ob-search-ico">🔍</span>
+              <input id="obSearchInput" type="text" placeholder="Search 222 stocks" autocomplete="off" />
+              <button id="obRefreshBtn" class="ob-mini-icon" type="button" title="Refresh Live Market Flow">↻</button>
             </div>
-            <div class="ob-top-ribbon-wrap">
-              <canvas id="obTopRibbonCanvas"></canvas>
+            <div id="obIdxStrip" class="ob-idx-strip mono">
+              <span class="ob-idx-chip">NIFTY <strong id="obNiftyPct">--</strong></span>
+              <span class="ob-idx-chip">BANKNIFTY <strong id="obBnfPct">--</strong></span>
+              <span class="ob-live-tag"><span class="ob-live-pulse"></span> LIVE FLOW</span>
             </div>
           </div>
 
-          <div class="ob-breadth-counters">
-            <div class="ob-cnt-block bull">
-              <span class="ob-cnt-lbl">▲ BULLISH</span>
-              <strong id="obBullCnt" class="ob-cnt-num mono">--</strong>
+          <div class="ob-header-right">
+            <div class="ob-filter-pills" id="obBuildupPills">
+              <button class="ob-f-pill active" data-filter="ALL" type="button">ALL</button>
+              <button class="ob-f-pill" data-filter="BULL" type="button">BULLISH</button>
+              <button class="ob-f-pill" data-filter="BEAR" type="button">BEARISH</button>
+              <button class="ob-f-pill" data-filter="LBU" type="button">LONG BUILD</button>
+              <button class="ob-f-pill" data-filter="SBU" type="button">SHORT BUILD</button>
             </div>
-            <div class="ob-cnt-block bear">
-              <span class="ob-cnt-lbl">▼ BEARISH</span>
-              <strong id="obBearCnt" class="ob-cnt-num mono">--</strong>
+
+            <div class="ob-breadth-counters">
+              <div class="ob-cnt-block bull">
+                <span class="ob-cnt-lbl">▲ BULLISH</span>
+                <strong id="obBullCnt" class="ob-cnt-num mono">--</strong>
+              </div>
+              <div class="ob-cnt-block bear">
+                <span class="ob-cnt-lbl">▼ BEARISH</span>
+                <strong id="obBearCnt" class="ob-cnt-num mono">--</strong>
+              </div>
             </div>
           </div>
         </div>
@@ -1487,6 +1483,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216v"></script>
+  <script src="/static/app.js?v=20261216w"></script>
 </body>
 </html>
