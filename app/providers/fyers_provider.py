@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,8 @@ MASTER_CACHE_PATH = CACHE_DIR / "fyers_fo_master.json"
 LAST_CHAINS_PATH = CACHE_DIR / "fyers_last_chains.json"
 INDIA_VIX_SYM = "NSE:INDIAVIX-INDEX"
 CORE_INDEX_SYMS = {INDICES[k].fyers_symbol for k in INDEX_ORDER} | {INDIA_VIX_SYM}
-MAX_WS_SYMBOLS = 95
+MAX_WS_SYMBOLS = 180
+REST_MIN_INTERVAL_SECS = 0.28
 
 
 def _is_market_hours(now_ist: datetime | None = None) -> bool:
@@ -157,6 +159,7 @@ class FyersProvider:
         self._ws_ticks: dict[str, dict[str, Any]] = {}
         self._ws_subscribed: set[str] = set()
         self._ws_pending: set[str] = set()
+        self._pinned_ws_syms: set[str] = set()
         self._ws_last_msg: datetime | None = None
         self._active_ws_index: str = ""
 
@@ -164,14 +167,33 @@ class FyersProvider:
         self._chain_cache: dict[tuple[str, str], tuple[datetime, OptionChainSnapshot]] = {}
         self._quote_cache: dict[str, tuple[datetime, dict[str, float]]] = {}
         self._rest_blocked_until: datetime | None = None
+        self._rest_call_lock = threading.Lock()
+        self._last_rest_ts: float = 0.0
         self._last_disk_save: datetime | None = None
 
         # Daily symbol master (zero REST quota)
         self._master_by_under: dict[str, dict[str, Any]] = {}
+        self._master_futures: dict[str, str] = {}
         self._master_loading: bool = False
 
         self._rebuild_client()
         self._load_disk_cache()
+
+    def _throttle_rest(self) -> None:
+        """Space out Fyers REST calls so we stay safely below the 5 req/sec Standard plan limit."""
+        with self._rest_call_lock:
+            now_mono = time.monotonic()
+            wait = REST_MIN_INTERVAL_SECS - (now_mono - self._last_rest_ts)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_rest_ts = time.monotonic()
+
+    def _apply_rest_cooldown(self, code: Any, msg: str | None, now_ist: datetime) -> None:
+        text = str(msg or "").lower()
+        if "per second" in text or "requests/second" in text or "second" in text:
+            self._rest_blocked_until = now_ist + timedelta(seconds=2)
+        elif code == -360 or "requests/day" in text or "daily" in text or "per day" in text:
+            self._rest_blocked_until = now_ist + timedelta(minutes=10)
 
     def _rebuild_client(self) -> None:
         if self.config.fyers_app_id and self.config.fyers_access_token:
@@ -234,8 +256,13 @@ class FyersProvider:
         if MASTER_CACHE_PATH.exists():
             try:
                 raw_m = json.loads(MASTER_CACHE_PATH.read_text(encoding="utf-8"))
-                if raw_m.get("date") == now.date().isoformat():
+                if raw_m.get("date") == now.date().isoformat() and "futures" in raw_m:
                     self._master_by_under = raw_m.get("underlyings", {})
+                    self._master_futures = raw_m.get("futures", {})
+                    if self._master_futures:
+                        from app.watchlist import update_futures_map
+
+                        update_futures_map(self._master_futures)
             except Exception:
                 pass
 
@@ -268,11 +295,12 @@ class FyersProvider:
 
         def _worker() -> None:
             try:
-                from app.watchlist import POPULAR_STOCKS
+                from app.watchlist import POPULAR_STOCKS, update_futures_map
 
-                wanted_nse = set(INDEX_ORDER) | {st["label"].upper() for st in POPULAR_STOCKS}
+                wanted_nse = set(INDEX_ORDER) | {st["label"].upper() for st in POPULAR_STOCKS} | {"LT", "M&M"}
                 wanted_bse = {"SENSEX", "BANKEX"}
                 parsed: dict[str, dict[str, Any]] = {}
+                fut_candidates: dict[str, list[tuple[str, str]]] = {}
 
                 for url, target_set in (
                     ("https://public.fyers.in/sym_details/NSE_FO_sym_master.json", wanted_nse),
@@ -290,16 +318,23 @@ class FyersProvider:
                             if under not in target_set:
                                 continue
                             opt_type = str(rec.get("optType") or "").upper()
-                            if opt_type not in ("CE", "PE"):
-                                continue
                             exp_tok = str(rec.get("expiryDate") or "")
+                            sym_t = str(rec.get("symTicker") or "")
+                            if not exp_tok or not sym_t:
+                                continue
+
+                            # Parse Futures (optType == "XX" / "" or ticker ends with FUT)
+                            if opt_type not in ("CE", "PE"):
+                                if sym_t.endswith("FUT"):
+                                    fut_candidates.setdefault(under, []).append((exp_tok, sym_t))
+                                continue
+
                             exp_disp = str(rec.get("display_format_mob") or "")
                             exp_flag = str(rec.get("expiryType") or "W")
                             strike_f = float(rec.get("strikePrice") or 0.0)
                             strike_i = int(round(strike_f))
-                            sym_t = str(rec.get("symTicker") or "")
                             lot = int(rec.get("minLotSize") or 1)
-                            if not exp_tok or not sym_t or strike_i <= 0:
+                            if strike_i <= 0:
                                 continue
                             u_bucket = parsed.setdefault(under, {"lot": lot, "expiries": {}, "strikes": {}})
                             u_bucket["lot"] = lot
@@ -315,11 +350,26 @@ class FyersProvider:
                     except Exception as exc:
                         logger.debug("Fyers symbol master fetch skip (%s): %s", url, exc)
 
-                if parsed:
+                resolved_futs: dict[str, str] = {}
+                for under, cands in fut_candidates.items():
+                    cands.sort(key=lambda x: str(x[0]))
+                    resolved_futs[under] = cands[0][1]
+
+                if resolved_futs:
+                    self._master_futures = resolved_futs
+                    update_futures_map(resolved_futs)
+
+                if parsed or resolved_futs:
                     self._master_by_under = parsed
                     CACHE_DIR.mkdir(parents=True, exist_ok=True)
                     MASTER_CACHE_PATH.write_text(
-                        json.dumps({"date": datetime.now(IST).date().isoformat(), "underlyings": parsed}),
+                        json.dumps(
+                            {
+                                "date": datetime.now(IST).date().isoformat(),
+                                "underlyings": parsed,
+                                "futures": resolved_futs,
+                            }
+                        ),
                         encoding="utf-8",
                     )
             finally:
@@ -443,15 +493,18 @@ class FyersProvider:
         *,
         replace_options: bool = False,
         owner_index: str = "",
+        pin: bool = False,
     ) -> None:
         indian = [
             s
             for s in dict.fromkeys(symbols)
-            if isinstance(s, str) and (s.startswith("NSE:") or s.startswith("BSE:"))
+            if isinstance(s, str) and (s.startswith("NSE:") or s.startswith("BSE:")) and " " not in s
         ]
         if not indian:
             return
         with self._lock:
+            if pin:
+                self._pinned_ws_syms.update(indian)
             idx_changed = bool(owner_index and self._active_ws_index and owner_index != self._active_ws_index)
             if owner_index:
                 self._active_ws_index = owner_index
@@ -461,7 +514,7 @@ class FyersProvider:
                 replace_options and len(self._ws_subscribed) + len(new_syms) > MAX_WS_SYMBOLS
             ):
                 if self._ws_connected and self._ws_client is not None:
-                    keep_set = CORE_INDEX_SYMS | set(indian)
+                    keep_set = CORE_INDEX_SYMS | self._pinned_ws_syms | set(indian)
                     to_unsub = sorted(s for s in self._ws_subscribed if s not in keep_set)
                     if to_unsub:
                         try:
@@ -609,11 +662,18 @@ class FyersProvider:
         if not symbols:
             return {}
         now = datetime.now(IST)
+        valid_indian = [
+            s for s in dict.fromkeys(symbols)
+            if isinstance(s, str) and (s.startswith("NSE:") or s.startswith("BSE:")) and " " not in s
+        ]
+        if valid_indian:
+            self.subscribe_symbols(valid_indian, pin=True)
+
         out: dict[str, dict[str, float]] = {}
         missing: list[str] = []
 
         with self._lock:
-            for s in symbols:
+            for s in valid_indian:
                 if s in self._ws_ticks and self._ws_ticks[s]["ltp"] > 0:
                     t = self._ws_ticks[s]
                     cached_q = self._quote_cache.get(s, (None, {}))[1]
@@ -628,7 +688,7 @@ class FyersProvider:
                     }
                 elif s in self._quote_cache:
                     ts, q = self._quote_cache[s]
-                    if (now - ts).total_seconds() < 30.0:
+                    if (now - ts).total_seconds() < 20.0:
                         out[s] = q
                     else:
                         missing.append(s)
@@ -638,30 +698,35 @@ class FyersProvider:
         if missing and self._client and (self._rest_blocked_until is None or now >= self._rest_blocked_until):
             for i in range(0, len(missing), 50):
                 chunk = missing[i : i + 50]
+                self._throttle_rest()
                 res = self._client.quotes(data={"symbols": ",".join(chunk)})
                 if not isinstance(res, dict) or res.get("s") != "ok":
-                    if isinstance(res, dict) and res.get("code") == -360:
-                        self._rest_blocked_until = now + timedelta(minutes=10)
+                    msg = res.get("message") if isinstance(res, dict) else str(res)
+                    code = res.get("code") if isinstance(res, dict) else None
+                    self._apply_rest_cooldown(code, msg, now)
                     break
                 for item in res.get("d", []):
                     sym = str(item.get("n") or "")
                     v = item.get("v") or {}
+                    if v.get("s") == "error" or not sym:
+                        continue
                     ltp = float(v.get("lp") or v.get("ltp") or 0.0)
+                    if ltp <= 0:
+                        continue
                     chg = float(v.get("ch") or 0.0)
                     chg_pct = float(v.get("chp") or 0.0)
                     low_p = float(v.get("low_price") or ltp)
                     high_p = float(v.get("high_price") or ltp)
-                    if sym:
-                        q_obj = {
-                            "ltp": round(ltp, 2),
-                            "change": round(chg, 2),
-                            "change_pct": round(chg_pct, 2),
-                            "low": round(min(low_p, ltp), 2),
-                            "high": round(max(high_p, ltp), 2),
-                        }
-                        out[sym] = q_obj
-                        with self._lock:
-                            self._quote_cache[sym] = (now, q_obj)
+                    q_obj = {
+                        "ltp": round(ltp, 2),
+                        "change": round(chg, 2),
+                        "change_pct": round(chg_pct, 2),
+                        "low": round(min(low_p, ltp), 2),
+                        "high": round(max(high_p, ltp), 2),
+                    }
+                    out[sym] = q_obj
+                    with self._lock:
+                        self._quote_cache[sym] = (now, q_obj)
         return out
 
     # ------------------------------------------------------------------
@@ -875,13 +940,13 @@ class FyersProvider:
         if req_tok:
             payload["timestamp"] = req_tok
 
+        self._throttle_rest()
         res = self._client.optionchain(data=payload)
         if not isinstance(res, dict) or res.get("s") != "ok":
             msg = res.get("message") if isinstance(res, dict) else str(res)
             code = res.get("code") if isinstance(res, dict) else None
             self._last_error = msg or "Fyers optionchain error"
-            if code == -360 or "requests/day" in (self._last_error or "").lower():
-                self._rest_blocked_until = now_ist + timedelta(minutes=10)
+            self._apply_rest_cooldown(code, self._last_error, now_ist)
             # Reuse last real Fyers snapshot or Symbol Master + WebSocket before raising
             with self._lock:
                 fallback_cached = self._chain_cache.get((u_key, req_tok)) or self._chain_cache.get((u_key, ""))

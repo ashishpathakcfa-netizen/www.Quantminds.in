@@ -140,6 +140,7 @@ def _fetch_fyers_chunks(
                 "cont_flag": "1",
             }
         )
+        time.sleep(0.22)
         if not (isinstance(res, dict) and res.get("s") == "ok" and res.get("candles")):
             empty_streak += 1
             if by_ts and empty_streak >= 2:

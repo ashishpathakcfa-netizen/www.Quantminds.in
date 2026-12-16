@@ -213,3 +213,24 @@ def test_chart_ohlcv_endpoint():
         r_tf = client.get(f"/api/chart/ohlcv?symbol=NSE:RELIANCE-EQ&interval={tf}")
         assert r_tf.status_code == 200
         assert len(r_tf.json()["candles"]) >= min_bars
+
+
+def test_equities_and_futures_normalization():
+    from app.watchlist import normalize_symbol, infer_kind
+
+    nf = normalize_symbol("NIFTY FUTURES")
+    assert nf.startswith("NSE:NIFTY") and nf.endswith("FUT")
+    assert infer_kind(nf) == "INDIAN_FUTURE"
+
+    healed = normalize_symbol("NSE:NIFTY FUTURES-EQ")
+    assert healed == nf
+
+    sf = normalize_symbol("SENSEX FUT")
+    assert sf.startswith("BSE:SENSEX") and sf.endswith("FUT")
+
+    rf = normalize_symbol("RELIANCE FUT")
+    assert rf.startswith("NSE:RELIANCE") and rf.endswith("FUT")
+
+    eq = normalize_symbol("BAJFINANCE")
+    assert eq == "NSE:BAJFINANCE-EQ"
+    assert infer_kind(eq) == "INDIAN_STOCK"

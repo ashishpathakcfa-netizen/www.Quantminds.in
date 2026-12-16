@@ -139,6 +139,21 @@ class MarketSimulator:
                     "high": round(ltp * 1.05, 2),
                 }
                 continue
+            if u_sym.endswith("FUT") and u_sym not in self._quote_prices:
+                import re
+                core = u_sym.split(":", 1)[-1]
+                m_fut = re.match(r"^([A-Z0-9&\-]+?)\d{2}[A-Z]{3}FUT$", core)
+                under = m_fut.group(1) if m_fut else core.replace("FUT", "")
+                if under in INDICES and chains and under in chains:
+                    sp = chains[under].spot * 1.0032
+                    chg = chains[under].change * 1.003
+                    self._quote_prices[u_sym] = round(sp, 2)
+                    self._quote_opens[u_sym] = round(sp - chg, 2)
+                else:
+                    eq_sym = f"NSE:{under}-EQ"
+                    if eq_sym in self._quote_prices:
+                        self._quote_prices[u_sym] = round(self._quote_prices[eq_sym] * 1.0032, 2)
+                        self._quote_opens[u_sym] = round(self._quote_opens.get(eq_sym, self._quote_prices[u_sym]) * 1.0032, 2)
             if u_sym not in self._quote_prices:
                 # Deterministic starting seed for any custom symbol
                 seed = float((sum(ord(c) for c in u_sym) % 2400) + 120)

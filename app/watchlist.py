@@ -14,6 +14,7 @@ WATCHLIST_PATH = BASE_DIR / "watchlist_store.json"
 CATEGORIES: list[dict[str, str]] = [
     {"key": "INDIAN_INDEX", "label": "Indian Indices"},
     {"key": "INDIAN_STOCK", "label": "Indian Stocks"},
+    {"key": "INDIAN_FUTURE", "label": "Index & Stock Futures"},
     {"key": "GLOBAL_INDEX", "label": "Global Indices"},
     {"key": "GLOBAL_STOCK", "label": "Global Stocks"},
     {"key": "COMMODITY", "label": "Commodities"},
@@ -45,6 +46,21 @@ POPULAR_STOCKS: list[dict[str, Any]] = [
     {"symbol": "NSE:TATASTEEL-EQ", "label": "TATASTEEL", "full_name": "Tata Steel Limited", "kind": "INDIAN_STOCK", "base": 146.85, "ccy": "INR"},
     {"symbol": "NSE:BAJAJFINSV-EQ", "label": "BAJAJFINSV", "full_name": "Bajaj Finserv Limited", "kind": "INDIAN_STOCK", "base": 1665.40, "ccy": "INR"},
     {"symbol": "NSE:TRENT-EQ", "label": "TRENT", "full_name": "Trent Limited", "kind": "INDIAN_STOCK", "base": 6890.00, "ccy": "INR"},
+    {"symbol": "NSE:M&M-EQ", "label": "M&M", "full_name": "Mahindra & Mahindra Limited", "kind": "INDIAN_STOCK", "base": 3523.20, "ccy": "INR"},
+    {"symbol": "NSE:HCLTECH-EQ", "label": "HCLTECH", "full_name": "HCL Technologies Limited", "kind": "INDIAN_STOCK", "base": 1528.80, "ccy": "INR"},
+    {"symbol": "NSE:ASIANPAINT-EQ", "label": "ASIANPAINT", "full_name": "Asian Paints Limited", "kind": "INDIAN_STOCK", "base": 2611.20, "ccy": "INR"},
+    {"symbol": "NSE:WIPRO-EQ", "label": "WIPRO", "full_name": "Wipro Limited", "kind": "INDIAN_STOCK", "base": 194.19, "ccy": "INR"},
+    {"symbol": "NSE:INDUSINDBK-EQ", "label": "INDUSINDBK", "full_name": "IndusInd Bank Limited", "kind": "INDIAN_STOCK", "base": 963.70, "ccy": "INR"},
+    {"symbol": "NSE:NTPC-EQ", "label": "NTPC", "full_name": "NTPC Limited", "kind": "INDIAN_STOCK", "base": 342.50, "ccy": "INR"},
+    {"symbol": "NSE:POWERGRID-EQ", "label": "POWERGRID", "full_name": "Power Grid Corporation of India", "kind": "INDIAN_STOCK", "base": 324.00, "ccy": "INR"},
+    {"symbol": "NSE:ULTRACEMCO-EQ", "label": "ULTRACEMCO", "full_name": "UltraTech Cement Limited", "kind": "INDIAN_STOCK", "base": 11680.00, "ccy": "INR"},
+    {"symbol": "NSE:JSWSTEEL-EQ", "label": "JSWSTEEL", "full_name": "JSW Steel Limited", "kind": "INDIAN_STOCK", "base": 978.00, "ccy": "INR"},
+    {"symbol": "NSE:COALINDIA-EQ", "label": "COALINDIA", "full_name": "Coal India Limited", "kind": "INDIAN_STOCK", "base": 412.00, "ccy": "INR"},
+    {"symbol": "NSE:ONGC-EQ", "label": "ONGC", "full_name": "Oil & Natural Gas Corporation", "kind": "INDIAN_STOCK", "base": 256.00, "ccy": "INR"},
+    {"symbol": "NSE:BEL-EQ", "label": "BEL", "full_name": "Bharat Electronics Limited", "kind": "INDIAN_STOCK", "base": 310.00, "ccy": "INR"},
+    {"symbol": "NSE:HAL-EQ", "label": "HAL", "full_name": "Hindustan Aeronautics Limited", "kind": "INDIAN_STOCK", "base": 4240.00, "ccy": "INR"},
+    {"symbol": "NSE:BSE-EQ", "label": "BSE", "full_name": "BSE Limited", "kind": "INDIAN_STOCK", "base": 2480.00, "ccy": "INR"},
+    {"symbol": "NSE:DIXON-EQ", "label": "DIXON", "full_name": "Dixon Technologies (India) Ltd", "kind": "INDIAN_STOCK", "base": 15200.00, "ccy": "INR"},
 ]
 
 GLOBAL_INDICES: list[dict[str, Any]] = [
@@ -111,6 +127,87 @@ VOLATILITY_LIST: list[dict[str, Any]] = [
     {"symbol": "^GVZ", "label": "GOLD VIX (GVZ)", "kind": "VOLATILITY", "base": 16.05, "ccy": ""},
 ]
 
+from datetime import datetime, timedelta, timezone
+import re
+
+IST = timezone(timedelta(hours=5, minutes=30))
+_BSE_FUT_UNDERS = {"SENSEX", "BANKEX"}
+
+
+def _default_fut_yymmm() -> str:
+    now = datetime.now(IST)
+    # Approximate current NSE/BSE F&O month token; exact tickers are refreshed from Fyers FO master
+    return f"{now.strftime('%y')}{now.strftime('%b').upper()}"
+
+
+_CUR_YYMMM = _default_fut_yymmm()
+FUTURES_BY_UNDER: dict[str, str] = {
+    "NIFTY": f"NSE:NIFTY{_CUR_YYMMM}FUT",
+    "BANKNIFTY": f"NSE:BANKNIFTY{_CUR_YYMMM}FUT",
+    "FINNIFTY": f"NSE:FINNIFTY{_CUR_YYMMM}FUT",
+    "MIDCPNIFTY": f"NSE:MIDCPNIFTY{_CUR_YYMMM}FUT",
+    "SENSEX": f"BSE:SENSEX{_CUR_YYMMM}FUT",
+    "BANKEX": f"BSE:BANKEX{_CUR_YYMMM}FUT",
+    **{
+        it["label"].upper(): f"NSE:{it['label'].upper().replace('L&T', 'LT')}{_CUR_YYMMM}FUT"
+        for it in POPULAR_STOCKS[:21]
+    },
+}
+
+
+def resolve_future_symbol(under: str) -> str:
+    u = re.sub(r"[^A-Z0-9&-]", "", under.strip().upper())
+    if u in ("L&T", "LANDT"):
+        u = "LT"
+    if u in FUTURES_BY_UNDER:
+        return FUTURES_BY_UNDER[u]
+    exch = "BSE" if u in _BSE_FUT_UNDERS else "NSE"
+    return f"{exch}:{u}{_CUR_YYMMM}FUT"
+
+
+FUTURES_LIST: list[dict[str, Any]] = [
+    {"symbol": FUTURES_BY_UNDER["NIFTY"], "label": f"NIFTY FUT", "full_name": "NIFTY Current Month Futures", "kind": "INDIAN_FUTURE", "base": 25950.0, "ccy": "INR"},
+    {"symbol": FUTURES_BY_UNDER["BANKNIFTY"], "label": f"BANKNIFTY FUT", "full_name": "BANKNIFTY Current Month Futures", "kind": "INDIAN_FUTURE", "base": 63900.0, "ccy": "INR"},
+    {"symbol": FUTURES_BY_UNDER["FINNIFTY"], "label": f"FINNIFTY FUT", "full_name": "FINNIFTY Current Month Futures", "kind": "INDIAN_FUTURE", "base": 26180.0, "ccy": "INR"},
+    {"symbol": FUTURES_BY_UNDER["MIDCPNIFTY"], "label": f"MIDCPNIFTY FUT", "full_name": "MIDCPNIFTY Current Month Futures", "kind": "INDIAN_FUTURE", "base": 14550.0, "ccy": "INR"},
+    {"symbol": FUTURES_BY_UNDER["SENSEX"], "label": f"SENSEX FUT", "full_name": "SENSEX Current Month Futures", "kind": "INDIAN_FUTURE", "base": 84500.0, "ccy": "INR"},
+    {"symbol": FUTURES_BY_UNDER["BANKEX"], "label": f"BANKEX FUT", "full_name": "BANKEX Current Month Futures", "kind": "INDIAN_FUTURE", "base": 72250.0, "ccy": "INR"},
+    *[
+        {
+            "symbol": FUTURES_BY_UNDER[it["label"].upper()],
+            "label": f"{it['label'].upper()} FUT",
+            "full_name": f"{it.get('full_name') or it['label']} Futures",
+            "kind": "INDIAN_FUTURE",
+            "base": round(float(it["base"]) * 1.003, 2),
+            "ccy": "INR",
+        }
+        for it in POPULAR_STOCKS[:15]
+        if it["label"].upper() in FUTURES_BY_UNDER
+    ],
+]
+
+
+def update_futures_map(resolved: dict[str, str]) -> None:
+    """Refresh active front-month Fyers Futures symbols from NSE/BSE FO symbol master."""
+    if not resolved:
+        return
+    for under, ticker in resolved.items():
+        u = under.upper().strip()
+        if not ticker:
+            continue
+        FUTURES_BY_UNDER[u] = ticker
+        STOCK_BASE_MAP.setdefault(ticker, float(STOCK_BASE_MAP.get(f"NSE:{u}-EQ", 1500.0)))
+        if ticker.upper() not in CATALOG_BY_SYMBOL:
+            CATALOG_BY_SYMBOL[ticker.upper()] = {
+                "symbol": ticker,
+                "label": f"{u} FUT",
+                "full_name": f"{u} Current Month Futures",
+                "kind": "INDIAN_FUTURE",
+                "base": STOCK_BASE_MAP[ticker],
+                "ccy": "INR",
+            }
+
+
 ALL_CATALOG_ITEMS: list[dict[str, Any]] = (
     [
         {
@@ -123,6 +220,7 @@ ALL_CATALOG_ITEMS: list[dict[str, Any]] = (
         for spec in INDICES.values()
     ]
     + POPULAR_STOCKS
+    + FUTURES_LIST
     + GLOBAL_INDICES
     + GLOBAL_STOCKS
     + COMMODITIES_LIST
@@ -139,6 +237,8 @@ def infer_kind(symbol: str) -> str:
     s = symbol.upper()
     if s in CATALOG_BY_SYMBOL:
         return CATALOG_BY_SYMBOL[s]["kind"]
+    if s.endswith("FUT"):
+        return "INDIAN_FUTURE"
     if s.endswith("CE") or s.endswith("PE"):
         return "OPTION"
     if s.endswith("-INDEX"):
@@ -180,6 +280,15 @@ def normalize_symbol(raw: str) -> str:
     s = raw.strip().upper()
     if not s:
         return ""
+    # Heal malformed saved symbols like "NSE:NIFTY FUTURES-EQ" or "NIFTY FUTURES"
+    cleaned = re.sub(r"^NSE:", "", s)
+    cleaned = re.sub(r"-EQ$", "", cleaned).strip()
+    fut_match = re.match(r"^([A-Z0-9&\-]+?)\s*(?:FUTURES?|FUT)$", cleaned)
+    if fut_match and ":" not in cleaned:
+        return resolve_future_symbol(fut_match.group(1))
+    if s.endswith("FUT") and ":" not in s:
+        exch = "BSE" if any(s.startswith(b) for b in _BSE_FUT_UNDERS) else "NSE"
+        return f"{exch}:{s}"
     if s in CATALOG_BY_SYMBOL:
         return CATALOG_BY_SYMBOL[s]["symbol"]
     if s in INDICES:
@@ -283,13 +392,30 @@ class WatchlistStore:
             try:
                 raw = json.loads(self._path.read_text(encoding="utf-8"))
                 self.active_slot = int(raw.get("active_slot", 1))
+                healed = False
                 for s in raw.get("slots", []):
                     slot_num = int(s["slot"])
-                    items = [WatchlistItem(**it) for it in s.get("items", [])]
+                    items: list[WatchlistItem] = []
+                    for it in s.get("items", []):
+                        raw_sym = str(it.get("symbol") or "")
+                        norm_sym = normalize_symbol(raw_sym)
+                        if norm_sym != raw_sym:
+                            healed = True
+                            items.append(
+                                WatchlistItem(
+                                    symbol=norm_sym,
+                                    label=infer_label(norm_sym),
+                                    kind=infer_kind(norm_sym),
+                                )
+                            )
+                        else:
+                            items.append(WatchlistItem(**it))
                     self.slots[slot_num] = WatchlistSlot(
                         slot=slot_num, name=str(s["name"]), items=items
                     )
                 if len(self.slots) == 5:
+                    if healed:
+                        self._save()
                     return
             except Exception:
                 pass
