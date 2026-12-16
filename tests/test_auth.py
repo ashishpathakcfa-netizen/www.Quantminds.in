@@ -47,6 +47,7 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
         "Strategy Live Excel",
         "Money Flow Data",
         "Index Movers",
+        "Save Password &amp; Enter Quantminds",
         "FYERS",
         "Zerodha",
         "Dhan",

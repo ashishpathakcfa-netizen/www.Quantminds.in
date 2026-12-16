@@ -565,71 +565,93 @@
 
     <!-- Right Sign-In + User Broker API Card -->
     <aside class="qm-auth-card">
-      <div class="qm-eyebrow">SIGN IN · WWW.QUANTMINDS.IN</div>
-      <h2 class="qm-card-h2">Welcome to Quantminds</h2>
-      <p class="qm-card-sub">Sign in with your email &amp; password, and optionally connect your own Broker API to run live market data.</p>
+      <div id="authMainStep">
+        <div class="qm-eyebrow">SIGN IN · WWW.QUANTMINDS.IN</div>
+        <h2 class="qm-card-h2">Welcome to Quantminds</h2>
+        <p class="qm-card-sub">Sign in with your email &amp; password, and optionally connect your own Broker API to run live market data.</p>
 
-      <form id="loginForm">
-        <div class="qm-field">
-          <label for="emailInput">Email Address</label>
-          <input id="emailInput" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="email" required />
-        </div>
-
-        <div class="qm-field">
-          <label for="secretInput">Password or 6-Digit Access Code</label>
-          <div class="qm-input-wrap">
-            <input id="secretInput" class="qm-input" type="password" placeholder="Enter password or 6-digit code" autocomplete="current-password" />
-            <button id="togglePwBtn" class="qm-mini-btn" type="button" title="Show / Hide">👁</button>
-            <button id="sendCodeBtn" class="qm-mini-btn" type="button">Send Code</button>
+        <form id="loginForm">
+          <div class="qm-field">
+            <label for="emailInput">Email Address</label>
+            <input id="emailInput" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="email" required />
           </div>
+
+          <div class="qm-field">
+            <label for="secretInput">Password or 6-Digit Access Code</label>
+            <div class="qm-input-wrap">
+              <input id="secretInput" class="qm-input" type="password" placeholder="Enter password or 6-digit code" autocomplete="current-password" />
+              <button id="togglePwBtn" class="qm-mini-btn" type="button" title="Show / Hide">👁</button>
+              <button id="sendCodeBtn" class="qm-mini-btn" type="button">Send Code</button>
+            </div>
+          </div>
+
+          <button id="signInBtn" class="qm-btn-primary" type="submit">Sign In to Quantminds</button>
+        </form>
+
+        <div class="qm-sep-lbl">USE YOUR BROKER API</div>
+
+        <div class="qm-broker-grid" id="brokerGrid">
+          <button type="button" class="qm-broker-btn" data-broker="fyers">
+            <span class="qm-b-icon" style="background:#2563eb;color:#fff;">F</span>
+            <span>FYERS <span class="qm-b-tag">LIVE API + OAUTH</span></span>
+          </button>
+          <button type="button" class="qm-broker-btn" data-broker="zerodha">
+            <span class="qm-b-icon" style="background:#0ea5e9;color:#fff;">Z</span>
+            <span>Zerodha <span class="qm-b-tag">Kite API</span></span>
+          </button>
+          <button type="button" class="qm-broker-btn" data-broker="dhan">
+            <span class="qm-b-icon" style="background:#10b981;color:#052e16;">ध</span>
+            <span>Dhan <span class="qm-b-tag">Data API</span></span>
+          </button>
+          <button type="button" class="qm-broker-btn" data-broker="arrow">
+            <span class="qm-b-icon" style="background:#f97316;color:#fff;">↗</span>
+            <span>Arrow <span class="qm-b-tag">Low Latency</span></span>
+          </button>
+          <button type="button" class="qm-broker-btn" data-broker="aliceblue">
+            <span class="qm-b-icon" style="background:#0284c7;color:#fff;">A</span>
+            <span>Alice Blue <span class="qm-b-tag">ANT API</span></span>
+          </button>
+          <button type="button" class="qm-broker-btn" data-broker="arihant">
+            <span class="qm-b-icon" style="background:#8b5cf6;color:#fff;">A+</span>
+            <span>Arihant <span class="qm-b-tag">API Key</span></span>
+          </button>
         </div>
 
-        <button id="signInBtn" class="qm-btn-primary" type="submit">Sign In to Quantminds</button>
-      </form>
+        <div id="brokerPanel" class="qm-broker-panel">
+          <div class="qm-broker-panel-head">
+            <span id="brokerPanelTitle">Connect FYERS API</span>
+            <button id="brokerCloseBtn" class="qm-mini-btn" type="button">✕</button>
+          </div>
+          <div class="qm-broker-row">
+            <input id="brAppId" class="qm-input" type="text" placeholder="App ID / API Key" />
+            <input id="brSecretId" class="qm-input" type="password" placeholder="Secret Key" />
+          </div>
+          <input id="brAccessToken" class="qm-input" type="text" placeholder="Access Token (optional — or use 1-Click Fyers OAuth after sign-in)" />
+          <div id="brokerPanelNote" class="qm-broker-note">Sign in above with your email &amp; password — your Broker API will connect immediately to stream live data into your dashboard.</div>
+        </div>
 
-      <div class="qm-sep-lbl">USE YOUR BROKER API</div>
-
-      <div class="qm-broker-grid" id="brokerGrid">
-        <button type="button" class="qm-broker-btn" data-broker="fyers">
-          <span class="qm-b-icon" style="background:#2563eb;color:#fff;">F</span>
-          <span>FYERS <span class="qm-b-tag">LIVE API + OAUTH</span></span>
-        </button>
-        <button type="button" class="qm-broker-btn" data-broker="zerodha">
-          <span class="qm-b-icon" style="background:#0ea5e9;color:#fff;">Z</span>
-          <span>Zerodha <span class="qm-b-tag">Kite API</span></span>
-        </button>
-        <button type="button" class="qm-broker-btn" data-broker="dhan">
-          <span class="qm-b-icon" style="background:#10b981;color:#052e16;">ध</span>
-          <span>Dhan <span class="qm-b-tag">Data API</span></span>
-        </button>
-        <button type="button" class="qm-broker-btn" data-broker="arrow">
-          <span class="qm-b-icon" style="background:#f97316;color:#fff;">↗</span>
-          <span>Arrow <span class="qm-b-tag">Low Latency</span></span>
-        </button>
-        <button type="button" class="qm-broker-btn" data-broker="aliceblue">
-          <span class="qm-b-icon" style="background:#0284c7;color:#fff;">A</span>
-          <span>Alice Blue <span class="qm-b-tag">ANT API</span></span>
-        </button>
-        <button type="button" class="qm-broker-btn" data-broker="arihant">
-          <span class="qm-b-icon" style="background:#8b5cf6;color:#fff;">A+</span>
-          <span>Arihant <span class="qm-b-tag">API Key</span></span>
-        </button>
+        <button id="connectLaterBtn" class="qm-later-btn" type="button">CONNECT WITH BROKER LATER →</button>
       </div>
 
-      <div id="brokerPanel" class="qm-broker-panel">
-        <div class="qm-broker-panel-head">
-          <span id="brokerPanelTitle">Connect FYERS API</span>
-          <button id="brokerCloseBtn" class="qm-mini-btn" type="button">✕</button>
-        </div>
-        <div class="qm-broker-row">
-          <input id="brAppId" class="qm-input" type="text" placeholder="App ID / API Key" />
-          <input id="brSecretId" class="qm-input" type="password" placeholder="Secret Key" />
-        </div>
-        <input id="brAccessToken" class="qm-input" type="text" placeholder="Access Token (optional — or use 1-Click Fyers OAuth after sign-in)" />
-        <div id="brokerPanelNote" class="qm-broker-note">Sign in above with your email &amp; password — your Broker API will connect immediately to stream live data into your dashboard.</div>
-      </div>
+      <!-- Post-6-Digit-Code Set / Change Password Step -->
+      <div id="setPwCard" style="display:none;">
+        <div class="qm-eyebrow">VERIFIED · NO MORE OTP NEEDED</div>
+        <h2 class="qm-card-h2">Create Your Password</h2>
+        <p id="setPwSub" class="qm-card-sub">Set a permanent password for your account so next time you can sign in with Email + Password instead of a 6-digit code.</p>
 
-      <button id="connectLaterBtn" class="qm-later-btn" type="button">CONNECT WITH BROKER LATER →</button>
+        <form id="postLoginPwForm">
+          <div class="qm-field">
+            <label for="newPwInput">New Password (min 4 characters)</label>
+            <input id="newPwInput" class="qm-input" type="password" minlength="4" placeholder="Enter your new password" required />
+          </div>
+          <div class="qm-field">
+            <label for="confirmPwInput">Confirm Password</label>
+            <input id="confirmPwInput" class="qm-input" type="password" minlength="4" placeholder="Re-enter your new password" required />
+          </div>
+          <button class="qm-btn-primary" type="submit">Save Password &amp; Enter Quantminds</button>
+        </form>
+        <button id="skipSetPwBtn" class="qm-later-btn" type="button" style="margin-top:8px;">SKIP &amp; CONTINUE TO DASHBOARD →</button>
+      </div>
 
       <div id="statusMsg" class="qm-msg"></div>
       <div class="qm-foot">Quantminds.in is an analytics platform and does not provide investment advice.</div>
@@ -760,6 +782,49 @@
       });
     }
 
+    function showPostOtpPasswordPrompt(user, usedSixDigitOrInvite) {
+      if (!usedSixDigitOrInvite && user?.has_password) {
+        window.location.replace(nextUrl);
+        return;
+      }
+      document.getElementById("authMainStep").style.display = "none";
+      document.getElementById("setPwCard").style.display = "block";
+      document.getElementById("setPwSub").textContent =
+        `Signed in as ${user?.email || ""}. Set a permanent password now so you don't need a 6-digit code next time.`;
+      msgEl.className = "qm-msg";
+      document.getElementById("newPwInput").focus();
+    }
+
+    document.getElementById("postLoginPwForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pw = document.getElementById("newPwInput").value.trim();
+      const cf = document.getElementById("confirmPwInput").value.trim();
+      if (pw.length < 4) {
+        showMsg("Password must be at least 4 characters.", false);
+        return;
+      }
+      if (pw !== cf) {
+        showMsg("Passwords do not match.", false);
+        return;
+      }
+      const res = await fetch("/api/auth/set-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pw }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        showMsg(body.detail || "Unable to save password.", false);
+        return;
+      }
+      showMsg("Password saved! Next time sign in with Email + Password. Entering Quantminds...", true);
+      window.location.replace(nextUrl);
+    });
+
+    document.getElementById("skipSetPwBtn").addEventListener("click", () => {
+      window.location.replace(nextUrl);
+    });
+
     async function completeInvite(token) {
       showMsg("Verifying your Quantminds invite link...", true);
       try {
@@ -773,8 +838,7 @@
           showMsg(body.detail || "Invite link is invalid or revoked.", false);
           return;
         }
-        showMsg(`Welcome ${body.user?.email || ""}! Redirecting...`, true);
-        window.location.replace(nextUrl);
+        showPostOtpPasswordPrompt(body.user, !body.user?.has_password);
       } catch (err) {
         showMsg("Unable to verify invite link right now.", false);
       }
@@ -824,8 +888,8 @@
           return;
         }
         await saveSelectedBrokerIfFilled();
-        showMsg("Signed in! Launching Quantminds...", true);
-        window.location.replace(nextUrl);
+        const usedSixDigitCode = /^\d{6}$/.test(val);
+        showPostOtpPasswordPrompt(body.user, usedSixDigitCode);
       } catch (err) {
         showMsg("Unable to sign in right now.", false);
       }

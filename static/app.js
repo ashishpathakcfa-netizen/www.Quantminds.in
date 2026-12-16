@@ -1633,8 +1633,9 @@ async function loadAuthSession() {
       chip.classList.toggle("hidden", !s.authenticated);
       if (s.user) emailEl.textContent = s.user.email;
     }
-    if (pwBtn && s.user) {
-      pwBtn.textContent = s.user.has_password ? "🔑 Password" : "🔑 Set Password";
+    if (pwBtn) {
+      pwBtn.classList.toggle("hidden", !s.authenticated);
+      if (s.user) pwBtn.textContent = s.user.has_password ? "🔑 Change Password" : "🔑 Set Password";
     }
     const isAdmin = Boolean(s.is_admin);
     document.getElementById("fyersBtn")?.classList.toggle("hidden", !isAdmin);
@@ -2292,6 +2293,9 @@ function setupEventHandlers() {
     }
     fb.textContent = "Password saved! You can now sign in with Email + this Password.";
     loadAuthSession();
+    setTimeout(() => {
+      document.getElementById("changePasswordModal")?.classList.add("hidden");
+    }, 900);
   });
 
   document.getElementById("usersTableBody")?.addEventListener("click", async (e) => {
