@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216x" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216y" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -195,6 +195,10 @@
         <div class="topbar-actions">
           <span id="topFeedPill" class="top-feed-pill sim"><span class="pill-dot"></span> <span id="topFeedText">SIM</span></span>
           <div class="clock-pill mono" id="clockDisplay">07:41:26 PM</div>
+
+          <button id="userBrokerBtn" class="btn btn-outline hidden" type="button" title="Run Live Data from Your Own Broker API">
+            <span id="userBrokerDot" class="fyers-dot"></span> 🔗 My Broker
+          </button>
 
           <button id="usersAccessBtn" class="btn btn-outline" type="button" title="Manage Authorized User Emails for www.Quantminds.in">
             👥 Access
@@ -1521,6 +1525,7 @@
       <form id="addUserForm" class="users-add-form">
         <input type="email" id="newUserEmail" placeholder="User email address (e.g. friend@gmail.com)" required />
         <input type="text" id="newUserName" placeholder="Name (optional)" />
+        <input type="text" id="newUserPassword" placeholder="Password (optional)" />
         <select id="newUserRole">
           <option value="member">Member (View Only)</option>
           <option value="admin">Admin (Full Control)</option>
@@ -1551,6 +1556,53 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216y"></script>
+  <!-- USER PERSONAL BROKER API MODAL (Run live feed from each user's own broker API) -->
+  <div id="userBrokerModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3>Connect Your Broker API · Quantminds.in</h3>
+          <p class="muted-lbl">Stream live market feeds using your own broker credentials</p>
+        </div>
+        <button class="modal-close" data-close="userBrokerModal">✕</button>
+      </div>
+
+      <div class="broker-modal-grid" id="ubBrokerGrid">
+        <button type="button" class="broker-opt-btn active" data-broker="fyers"><strong>FYERS</strong><span>Live API + 1-Click OAuth</span></button>
+        <button type="button" class="broker-opt-btn" data-broker="zerodha"><strong>Zerodha</strong><span>Kite Connect API</span></button>
+        <button type="button" class="broker-opt-btn" data-broker="dhan"><strong>Dhan</strong><span>DhanHQ Data API</span></button>
+        <button type="button" class="broker-opt-btn" data-broker="arrow"><strong>Arrow</strong><span>Low Latency API</span></button>
+        <button type="button" class="broker-opt-btn" data-broker="aliceblue"><strong>Alice Blue</strong><span>ANT API Key</span></button>
+        <button type="button" class="broker-opt-btn" data-broker="arihant"><strong>Arihant</strong><span>Plus API</span></button>
+      </div>
+
+      <form id="userBrokerForm" class="fyers-form">
+        <label>
+          <span>App ID / Client ID / API Key</span>
+          <input type="text" id="ubAppId" placeholder="e.g. XXXXXXXX-100" />
+        </label>
+        <label>
+          <span>Secret Key (leave blank to keep saved)</span>
+          <input type="password" id="ubSecretId" placeholder="Enter your broker API secret" />
+        </label>
+        <label>
+          <span>Redirect URI (set this in your Broker App settings for OAuth)</span>
+          <input type="text" id="ubRedirectUri" readonly />
+        </label>
+        <label>
+          <span>Direct Access Token (auto-filled after 1-Click Fyers OAuth)</span>
+          <textarea id="ubAccessToken" rows="2" placeholder="Paste access token or click 1-Click Fyers OAuth"></textarea>
+        </label>
+        <div id="ubFeedback" class="fyers-feedback hidden"></div>
+        <div class="modal-actions">
+          <button type="button" id="ubDisconnectBtn" class="btn btn-outline">Use Default Server Feed</button>
+          <button type="button" id="ubFyersOauthBtn" class="btn btn-outline">1-Click Fyers OAuth</button>
+          <button type="submit" class="btn btn-primary">Save &amp; Run My API</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=20261216z"></script>
 </body>
 </html>

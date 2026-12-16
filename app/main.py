@@ -47,7 +47,42 @@ fii_dii = FiiDiiProvider()
 journal = TradingJournalStore()
 users = UserAccessStore(secret_override=config.auth_secret or config.admin_key)
 if config.admin_email:
-    users.ensure_admin_email(config.admin_email)
+    users.ensure_admin_email(config.admin_email, password=config.admin_password)
+
+_user_hubs: dict[str, tuple[tuple[str, str, str], DataHub]] = {}
+
+
+def _hub_for_user(user: AllowedUser | None) -> DataHub:
+    if not user or not user.has_live_broker():
+        return hub
+    fp = (user.broker, user.broker_app_id, user.broker_access_token)
+    cached = _user_hubs.get(user.email)
+    if cached and cached[0] == fp:
+        return cached[1]
+    if cached:
+        try:
+            cached[1].fyers.stop_stream()
+        except Exception:
+            pass
+    u_cfg = RuntimeConfig(
+        fyers_app_id=user.broker_app_id,
+        fyers_secret_id=user.broker_secret_id,
+        fyers_redirect_uri=user.broker_redirect_uri or config.fyers_redirect_uri,
+        fyers_access_token=user.broker_access_token,
+        data_source="fyers",
+        poll_interval_seconds=config.poll_interval_seconds,
+        public_view_mode=config.public_view_mode,
+        require_auth=config.require_auth,
+    )
+    u_hub = DataHub(u_cfg)
+    _user_hubs[user.email] = (fp, u_hub)
+    return u_hub
+
+
+def _hub_for_request(request: Request | None) -> DataHub:
+    if request is None:
+        return hub
+    return _hub_for_user(_current_session_user(request))
 
 app = FastAPI(title="www.Quantminds.in — NSE/BSE Live Option Sheets", version="1.0.0")
 app.add_middleware(
@@ -199,13 +234,28 @@ class AuthCodeEmailRequest(BaseModel):
 class AuthVerifyRequest(BaseModel):
     email: str = ""
     code: str = ""
+    password: str = ""
     invite_token: str = ""
+
+
+class SetPasswordRequest(BaseModel):
+    password: str
+
+
+class UserBrokerConfigRequest(BaseModel):
+    broker: str = "fyers"
+    app_id: str = ""
+    secret_id: str = ""
+    access_token: str = ""
+    redirect_uri: str = ""
+    clear: bool = False
 
 
 class AdminUserCreateRequest(BaseModel):
     email: str
     name: str = ""
     role: str = "member"
+    password: str = ""
     send_email: bool = False
 
 
@@ -214,6 +264,7 @@ class AdminUserPatchRequest(BaseModel):
     active: bool | None = None
     role: str | None = None
     name: str | None = None
+    password: str | None = None
     regenerate_code: bool = False
     send_email: bool = False
 
@@ -224,11 +275,16 @@ class AuthSettingsRequest(BaseModel):
     site_url: str = ""
 
 
-async def _build_watchlist_payload(slot_num: int | None = None) -> dict[str, Any]:
+async def _build_watchlist_payload(
+    slot_num: int | None = None,
+    *,
+    active_hub: DataHub | None = None,
+) -> dict[str, Any]:
+    use_hub = active_hub or hub
     target_slot = slot_num or watchlists.active_slot
     wl = watchlists.get_slot(target_slot)
     symbols = [it.symbol for it in wl.items]
-    quotes = await hub.get_watchlist_quotes(symbols)
+    quotes = await use_hub.get_watchlist_quotes(symbols)
     items_with_quotes = []
     for it in wl.items:
         q = quotes.get(it.symbol, {"ltp": 0.0, "change": 0.0, "change_pct": 0.0, "low": 0.0, "high": 0.0})
@@ -263,22 +319,26 @@ async def _build_payload(
     index_key: str,
     params: dict[str, Any] | None = None,
     wl_slot: int | None = None,
+    *,
+    active_hub: DataHub | None = None,
+    user: AllowedUser | None = None,
 ) -> dict[str, Any]:
-    snap = hub.get_snapshot(index_key)
+    use_hub = active_hub or hub
+    snap = use_hub.get_snapshot(index_key)
     p = params or {}
     near_tok = p.get("cal_near_expiry") or (snap.expiries[0].token if snap.expiries else None)
     far_tok = p.get("cal_far_expiry") or (
         snap.expiries[1].token if len(snap.expiries) > 1 else near_tok
     )
-    near_chain = await hub.get_expiry_chain(index_key, near_tok)
-    far_chain = await hub.get_expiry_chain(index_key, far_tok)
+    near_chain = await use_hub.get_expiry_chain(index_key, near_tok)
+    far_chain = await use_hub.get_expiry_chain(index_key, far_tok)
     matrices = compute_all_matrices(snap, p, near_chain=near_chain, far_chain=far_chain)
 
     # Keep Current Straddle, Next Straddle, and Difference synchronized with W1/W2 chains
     w1_tok = snap.expiries[0].token if snap.expiries else None
     w2_tok = snap.expiries[1].token if len(snap.expiries) > 1 else None
-    w1_chain = near_chain if near_tok == w1_tok else (await hub.get_expiry_chain(index_key, w1_tok) if w1_tok else snap)
-    w2_chain = far_chain if far_tok == w2_tok else (await hub.get_expiry_chain(index_key, w2_tok) if w2_tok else far_chain)
+    w1_chain = near_chain if near_tok == w1_tok else (await use_hub.get_expiry_chain(index_key, w1_tok) if w1_tok else snap)
+    w2_chain = far_chain if far_tok == w2_tok else (await use_hub.get_expiry_chain(index_key, w2_tok) if w2_tok else far_chain)
 
     cur_straddle = w1_chain.atm_straddle or snap.current_straddle or snap.atm_straddle
     cur_straddle_chg = w1_chain.current_straddle_chg or snap.current_straddle_chg
@@ -295,15 +355,16 @@ async def _build_payload(
         else snap.straddle_diff_chg_pct
     )
 
-    wl_payload = await _build_watchlist_payload(wl_slot)
-    sectors_payload = await hub.get_sectors_data()
+    wl_payload = await _build_watchlist_payload(wl_slot, active_hub=use_hub)
+    sectors_payload = await use_hub.get_sectors_data()
     return {
         "active_index": index_key,
         "source": snap.source,
-        "configured_source": config.data_source,
-        "fyers_ready": hub.fyers.is_configured,
+        "configured_source": use_hub.config.data_source,
+        "fyers_ready": use_hub.fyers.is_configured,
         "public_view_mode": config.public_view_mode,
-        "error": snap.error or hub.last_error,
+        "error": snap.error or use_hub.last_error,
+        "user_broker": user.broker_summary() if user else None,
         "timestamp": snap.timestamp,
         "spot": round(snap.spot, 2),
         "change": round(snap.change, 2),
@@ -329,7 +390,7 @@ async def _build_payload(
         "pcr_chg": round(snap.pcr_chg, 2),
         "selected_expiry": snap.selected_expiry,
         "expiries": [e.to_dict() for e in snap.expiries],
-        "watchlist": hub.watchlist(),
+        "watchlist": use_hub.watchlist(),
         "option_chain": [s.to_dict() for s in snap.sorted_strikes()],
         "matrices": matrices,
         "custom_watchlist": wl_payload,
@@ -386,7 +447,12 @@ async def auth_session(request: Request) -> dict[str, Any]:
         "authenticated": bool(user),
         "is_admin": _is_admin_authorized(request),
         "user": (
-            {"email": user.email, "name": user.name or user.email.split("@", 1)[0], "role": user.role}
+            {
+                "email": user.email,
+                "name": user.name or user.email.split("@", 1)[0],
+                "role": user.role,
+                "broker": user.broker_summary(),
+            }
             if user
             else None
         ),
@@ -437,6 +503,7 @@ async def auth_verify(body: AuthVerifyRequest, request: Request) -> JSONResponse
         user = users.verify_credentials(
             raw_email=body.email,
             code=body.code,
+            password=body.password,
             invite_token=body.invite_token,
         )
     except ValueError as exc:
@@ -447,11 +514,172 @@ async def auth_verify(body: AuthVerifyRequest, request: Request) -> JSONResponse
     resp = JSONResponse(
         content={
             "ok": True,
-            "user": {"email": user.email, "name": user.name or user.email.split("@", 1)[0], "role": user.role},
+            "user": {
+                "email": user.email,
+                "name": user.name or user.email.split("@", 1)[0],
+                "role": user.role,
+                "broker": user.broker_summary(),
+            },
         }
     )
     _set_session_cookie(resp, request, user)
     return resp
+
+
+@app.post("/api/auth/set-password")
+async def auth_set_password(body: SetPasswordRequest, request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in first to set your password.")
+    pw = body.password.strip()
+    if len(pw) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
+    users.update_user(user.email, password=pw)
+    return {"ok": True}
+
+
+@app.get("/api/user/broker")
+async def get_user_broker(request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    if not user:
+        return {"authenticated": False, "broker": None}
+    u_hub = _hub_for_user(user)
+    return {
+        "authenticated": True,
+        "email": user.email,
+        "broker": user.broker_summary(),
+        "fyers_ready": u_hub.fyers.is_configured if user.has_live_broker() else False,
+        "ws_connected": u_hub.fyers.ws_connected if user.has_live_broker() else False,
+    }
+
+
+@app.post("/api/user/broker")
+async def save_user_broker(body: UserBrokerConfigRequest, request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in with your authorized email first to connect your broker API.")
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    callback_uri = body.redirect_uri.strip() or f"{base_url}/api/user/broker/fyers/callback"
+    try:
+        updated = users.set_user_broker(
+            user.email,
+            broker=body.broker,
+            app_id=body.app_id,
+            secret_id=body.secret_id,
+            access_token=body.access_token,
+            redirect_uri=callback_uri,
+            clear=body.clear,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if body.clear and user.email in _user_hubs:
+        try:
+            _user_hubs.pop(user.email)[1].fyers.stop_stream()
+        except Exception:
+            pass
+
+    u_hub = _hub_for_user(updated)
+    profile = None
+    profile_error = None
+    if updated.has_live_broker():
+        try:
+            profile = await asyncio.to_thread(u_hub.fyers.test_profile)
+        except Exception as exc:
+            profile_error = str(exc)
+
+    return {
+        "ok": True,
+        "broker": updated.broker_summary(),
+        "live_feed_active": updated.has_live_broker(),
+        "profile": profile,
+        "profile_error": profile_error,
+    }
+
+
+@app.get("/api/user/broker/fyers/auth-url")
+async def user_broker_fyers_auth_url(request: Request) -> dict[str, str]:
+    user = _current_session_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in first to connect your Fyers API.")
+    if user.broker != "fyers" or not user.broker_app_id or not user.broker_secret_id:
+        raise HTTPException(status_code=400, detail="Save your Fyers App ID and Secret Key first.")
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    redirect_uri = user.broker_redirect_uri or f"{base_url}/api/user/broker/fyers/callback"
+    tmp_cfg = RuntimeConfig(
+        fyers_app_id=user.broker_app_id,
+        fyers_secret_id=user.broker_secret_id,
+        fyers_redirect_uri=redirect_uri,
+    )
+    from app.providers.fyers_provider import FyersProvider
+
+    fp = FyersProvider(tmp_cfg)
+    try:
+        return {"auth_url": fp.generate_auth_url(), "redirect_uri": redirect_uri}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/user/broker/fyers/exchange-code")
+async def user_broker_fyers_exchange(body: AuthCodeRequest, request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    raw = body.auth_code_or_url.strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Paste auth_code or redirected URL.")
+    auth_code = raw
+    if "auth_code=" in raw:
+        from urllib.parse import parse_qs, urlparse
+
+        parsed = urlparse(raw)
+        qs = parse_qs(parsed.query)
+        auth_code = qs["auth_code"][0] if qs.get("auth_code") else raw.split("auth_code=", 1)[1].split("&", 1)[0]
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    tmp_cfg = RuntimeConfig(
+        fyers_app_id=user.broker_app_id,
+        fyers_secret_id=user.broker_secret_id,
+        fyers_redirect_uri=user.broker_redirect_uri or f"{base_url}/api/user/broker/fyers/callback",
+    )
+    from app.providers.fyers_provider import FyersProvider
+
+    fp = FyersProvider(tmp_cfg)
+    try:
+        tok = await asyncio.to_thread(fp.exchange_auth_code, auth_code)
+        updated = users.set_user_broker(user.email, broker="fyers", access_token=tok)
+        u_hub = _hub_for_user(updated)
+        profile = await asyncio.to_thread(u_hub.fyers.test_profile)
+        return {"connected": True, "broker": updated.broker_summary(), "profile": profile}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/user/broker/fyers/callback")
+async def user_broker_fyers_callback(
+    request: Request,
+    auth_code: str | None = Query(None),
+) -> RedirectResponse:
+    user = _current_session_user(request)
+    if not user:
+        return RedirectResponse(url="/login?fyers_error=login_required")
+    if not auth_code:
+        return RedirectResponse(url="/?user_broker_error=missing_auth_code")
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    tmp_cfg = RuntimeConfig(
+        fyers_app_id=user.broker_app_id,
+        fyers_secret_id=user.broker_secret_id,
+        fyers_redirect_uri=user.broker_redirect_uri or f"{base_url}/api/user/broker/fyers/callback",
+    )
+    from app.providers.fyers_provider import FyersProvider
+
+    fp = FyersProvider(tmp_cfg)
+    try:
+        tok = await asyncio.to_thread(fp.exchange_auth_code, auth_code)
+        updated = users.set_user_broker(user.email, broker="fyers", access_token=tok)
+        _hub_for_user(updated)
+        return RedirectResponse(url="/?user_broker_connected=1")
+    except Exception as exc:
+        return RedirectResponse(url=f"/?user_broker_error={str(exc)}")
 
 
 @app.post("/api/auth/logout")
@@ -478,7 +706,13 @@ async def admin_list_users(request: Request) -> dict[str, Any]:
 async def admin_add_user(body: AdminUserCreateRequest, request: Request) -> dict[str, Any]:
     _require_admin(request)
     try:
-        user = users.upsert_user(body.email, name=body.name, role=body.role, active=True)
+        user = users.upsert_user(
+            body.email,
+            name=body.name,
+            role=body.role,
+            active=True,
+            password=body.password,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -518,6 +752,7 @@ async def admin_update_user(body: AdminUserPatchRequest, request: Request) -> di
             active=body.active,
             role=body.role,
             name=body.name,
+            password=body.password,
             regenerate_code=body.regenerate_code,
         )
     except ValueError as exc:
@@ -616,6 +851,7 @@ async def health() -> dict[str, Any]:
 
 @app.get("/api/state")
 async def get_state(
+    request: Request,
     index: str = Query("NIFTY"),
     expiry: str | None = Query(None),
     params: str | None = Query(None),
@@ -624,12 +860,15 @@ async def get_state(
     if idx not in INDICES:
         raise HTTPException(status_code=400, detail=f"Unsupported index: {index}")
     parsed_params = json.loads(params) if params else {}
-    await hub.refresh_active(idx, expiry)
-    return await _build_payload(idx, parsed_params)
+    user = _current_session_user(request)
+    use_hub = _hub_for_user(user)
+    await use_hub.refresh_active(idx, expiry)
+    return await _build_payload(idx, parsed_params, active_hub=use_hub, user=user)
 
 
 @app.get("/api/payoff")
 async def get_payoff(
+    request: Request,
     index: str = Query("NIFTY"),
     strategy: str = Query(...),
     side: str = Query(...),
@@ -643,10 +882,11 @@ async def get_payoff(
     idx = index.upper()
     if idx not in INDICES:
         raise HTTPException(status_code=400, detail=f"Unsupported index: {index}")
-    snap = hub.get_snapshot(idx)
-    near_chain = await hub.get_expiry_chain(idx, near_expiry) if near_expiry else snap
-    far_chain = await hub.get_expiry_chain(idx, far_expiry) if far_expiry else (
-        await hub.get_expiry_chain(idx, snap.expiries[1].token)
+    use_hub = _hub_for_request(request)
+    snap = use_hub.get_snapshot(idx)
+    near_chain = await use_hub.get_expiry_chain(idx, near_expiry) if near_expiry else snap
+    far_chain = await use_hub.get_expiry_chain(idx, far_expiry) if far_expiry else (
+        await use_hub.get_expiry_chain(idx, snap.expiries[1].token)
         if len(snap.expiries) > 1
         else snap
     )
@@ -667,10 +907,12 @@ async def get_payoff(
 
 @app.get("/api/optionchain")
 async def get_option_chain(
+    request: Request,
     symbol: str = Query("NIFTY"),
     expiry: str | None = Query(None),
 ) -> dict[str, Any]:
-    snap = await hub.get_full_option_chain(symbol, expiry)
+    use_hub = _hub_for_request(request)
+    snap = await use_hub.get_full_option_chain(symbol, expiry)
     symbols_catalog = [
         {"value": k, "label": f"{k} ({INDICES[k].exchange})", "kind": "INDEX"}
         for k in INDEX_ORDER
@@ -697,13 +939,15 @@ async def get_option_chain(
 
 @app.get("/api/tools/analytics")
 async def get_tools_analytics(
+    request: Request,
     symbol: str = Query("NIFTY"),
     expiry: str | None = Query(None),
     center_strike: int | None = Query(None),
     session_date: str | None = Query(None),
 ) -> dict[str, Any]:
-    snap = await hub.get_full_option_chain(symbol, expiry)
-    fyers_client = hub.fyers._client if (config.data_source == "fyers" and hub.fyers.is_configured) else None
+    use_hub = _hub_for_request(request)
+    snap = await use_hub.get_full_option_chain(symbol, expiry)
+    fyers_client = use_hub.fyers._client if (use_hub.config.data_source == "fyers" and use_hub.fyers.is_configured) else None
     ohlcv = await fetch_ohlcv(symbol=symbol, interval="5m", fyers_client=fyers_client, live_spot=snap.spot or None)
     payload = compute_tools_payload(
         snap=snap,
@@ -821,13 +1065,14 @@ async def download_option_chain(
 
 
 @app.get("/api/screener")
-async def get_screener() -> dict[str, Any]:
-    chains = hub.get_all_snapshots()
+async def get_screener(request: Request) -> dict[str, Any]:
+    use_hub = _hub_for_request(request)
+    chains = use_hub.get_all_snapshots()
     opps = scan_opportunities(chains)
     return {
         "count": len(opps),
         "opportunities": opps,
-        "watchlist": hub.watchlist(),
+        "watchlist": use_hub.watchlist(),
     }
 
 
@@ -951,12 +1196,13 @@ async def get_fii_dii(refresh: bool = Query(False)) -> dict[str, Any]:
 
 
 @app.get("/api/sectors")
-async def get_sectors() -> dict[str, Any]:
-    return await hub.get_sectors_data()
+async def get_sectors(request: Request) -> dict[str, Any]:
+    return await _hub_for_request(request).get_sectors_data()
 
 
 @app.get("/api/movers")
-async def get_index_movers(index: str = Query("NIFTY50")) -> dict[str, Any]:
+async def get_index_movers(request: Request, index: str = Query("NIFTY50")) -> dict[str, Any]:
+    use_hub = _hub_for_request(request)
     key_u = index.strip().upper()
     if key_u == "NIFTY":
         key_u = "NIFTY50"
@@ -964,13 +1210,13 @@ async def get_index_movers(index: str = Query("NIFTY50")) -> dict[str, Any]:
         key_u = "MIDCPNIFTY"
     meta = INDEX_MOVERS_META.get(key_u, INDEX_MOVERS_META["NIFTY50"])
     syms = get_mover_symbols(key_u)
-    quotes = await hub.get_watchlist_quotes(syms)
+    quotes = await use_hub.get_watchlist_quotes(syms)
     snap_key = meta.get("snapshot_key")
     spot_ov = None
     chg_ov = None
     pct_ov = None
     if snap_key:
-        snap = hub.get_snapshot(snap_key)
+        snap = use_hub.get_snapshot(snap_key)
         if snap and snap.spot > 0:
             spot_ov = snap.spot
             chg_ov = snap.change
@@ -985,29 +1231,31 @@ async def get_index_movers(index: str = Query("NIFTY50")) -> dict[str, Any]:
 
 
 @app.get("/api/order-block")
-async def get_order_block() -> dict[str, Any]:
-    quotes = await hub.get_watchlist_quotes(FNO_SYMBOLS, subscribe_ws=False)
+async def get_order_block(request: Request) -> dict[str, Any]:
+    use_hub = _hub_for_request(request)
+    quotes = await use_hub.get_watchlist_quotes(FNO_SYMBOLS, subscribe_ws=False)
     payload = compute_order_block_flow(quotes)
-    nifty_s = hub.get_snapshot("NIFTY")
-    bnk_s = hub.get_snapshot("BANKNIFTY")
+    nifty_s = use_hub.get_snapshot("NIFTY")
+    bnk_s = use_hub.get_snapshot("BANKNIFTY")
     payload["indices"] = [
         {"label": "NIFTY", "spot": round(nifty_s.spot, 2), "change_pct": round(nifty_s.change_pct, 2)},
         {"label": "BANKNIFTY", "spot": round(bnk_s.spot, 2), "change_pct": round(bnk_s.change_pct, 2)},
     ]
-    payload["source"] = config.data_source
+    payload["source"] = use_hub.config.data_source
     return payload
 
 
 @app.get("/api/order-block/detail")
-async def get_order_block_detail(symbol: str = Query("NSE:RELIANCE-EQ")) -> dict[str, Any]:
+async def get_order_block_detail(request: Request, symbol: str = Query("NSE:RELIANCE-EQ")) -> dict[str, Any]:
+    use_hub = _hub_for_request(request)
     sym_u = normalize_symbol(symbol) or symbol.strip().upper()
     meta = next((x for x in FNO_UNIVERSE if x["symbol"].upper() == sym_u.upper()), None)
     lbl = meta["label"] if meta else infer_label(sym_u)
     sec = meta["sector"] if meta else "F&O"
-    quotes = await hub.get_watchlist_quotes([sym_u], subscribe_ws=False)
+    quotes = await use_hub.get_watchlist_quotes([sym_u], subscribe_ws=False)
     q = quotes.get(sym_u, {})
     live_spot = float(q.get("ltp") or 0.0) or None
-    fyers_client = hub.fyers._client if (config.data_source == "fyers" and hub.fyers.is_configured) else None
+    fyers_client = use_hub.fyers._client if (use_hub.config.data_source == "fyers" and use_hub.fyers.is_configured) else None
     ohlcv = await fetch_ohlcv(symbol=sym_u, interval="5m", fyers_client=fyers_client, live_spot=live_spot)
     return compute_stock_ob_detail(
         symbol=sym_u,
@@ -1046,86 +1294,89 @@ async def delete_journal_trade(trade_id: str) -> dict[str, Any]:
 
 @app.get("/api/chart/ohlcv")
 async def get_chart_ohlcv(
+    request: Request,
     symbol: str = Query("^GSPC"),
     interval: str = Query("1D"),
 ) -> dict[str, Any]:
+    use_hub = _hub_for_request(request)
     live_spot = None
     sym_u = symbol.strip().upper()
     if sym_u in INDICES:
-        live_spot = hub.get_snapshot(sym_u).spot
+        live_spot = use_hub.get_snapshot(sym_u).spot
     else:
-        q = await hub.get_watchlist_quotes([sym_u])
+        q = await use_hub.get_watchlist_quotes([sym_u])
         if sym_u in q:
             live_spot = q[sym_u]["ltp"]
-    fyers_client = hub.fyers._client if (config.data_source == "fyers" and hub.fyers.is_configured) else None
+    fyers_client = use_hub.fyers._client if (use_hub.config.data_source == "fyers" and use_hub.fyers.is_configured) else None
     return await fetch_ohlcv(symbol=symbol, interval=interval, fyers_client=fyers_client, live_spot=live_spot)
 
 
 @app.get("/api/watchlists")
-async def list_watchlists(slot: int | None = Query(None)) -> dict[str, Any]:
+async def list_watchlists(request: Request, slot: int | None = Query(None)) -> dict[str, Any]:
     try:
-        return await _build_watchlist_payload(slot)
+        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/watchlists/{slot}/items")
-async def add_watchlist_item(slot: int, body: WatchlistItemRequest) -> dict[str, Any]:
+async def add_watchlist_item(request: Request, slot: int, body: WatchlistItemRequest) -> dict[str, Any]:
     try:
         watchlists.add_item(slot, body.symbol, body.label, body.kind)
-        return await _build_watchlist_payload(slot)
+        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/watchlists/{slot}/category")
-async def add_watchlist_category(slot: int, category: str = Query(...)) -> dict[str, Any]:
+async def add_watchlist_category(request: Request, slot: int, category: str = Query(...)) -> dict[str, Any]:
     try:
         watchlists.add_category(slot, category)
-        return await _build_watchlist_payload(slot)
+        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.delete("/api/watchlists/{slot}/items")
-async def remove_watchlist_item(slot: int, symbol: str = Query(...)) -> dict[str, Any]:
+async def remove_watchlist_item(request: Request, slot: int, symbol: str = Query(...)) -> dict[str, Any]:
     try:
         watchlists.remove_item(slot, symbol)
-        return await _build_watchlist_payload(slot)
+        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.patch("/api/watchlists/{slot}")
-async def update_watchlist_slot(slot: int, body: WatchlistUpdateRequest) -> dict[str, Any]:
+async def update_watchlist_slot(request: Request, slot: int, body: WatchlistUpdateRequest) -> dict[str, Any]:
     try:
         if body.name is not None:
             watchlists.rename_slot(slot, body.name)
         if body.activate:
             watchlists.set_active_slot(slot)
-        return await _build_watchlist_payload(slot)
+        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.put("/api/watchlists/{slot}/reorder")
-async def reorder_watchlist_items(slot: int, body: WatchlistReorderRequest) -> dict[str, Any]:
+async def reorder_watchlist_items(request: Request, slot: int, body: WatchlistReorderRequest) -> dict[str, Any]:
     try:
         watchlists.reorder_items(slot, body.symbols)
-        return await _build_watchlist_payload(slot)
+        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.websocket("/ws")
 async def websocket_stream(websocket: WebSocket) -> None:
+    ws_user = users.verify_session_token(websocket.cookies.get(SESSION_COOKIE_NAME))
     if config.require_auth:
-        ws_user = users.verify_session_token(websocket.cookies.get(SESSION_COOKIE_NAME))
         ws_key = (websocket.query_params.get("admin_key") or "").strip()
         key_ok = bool(config.admin_key and ws_key == config.admin_key)
         if not ws_user and not key_ok:
             await websocket.close(code=4401)
             return
+    ws_hub = _hub_for_user(ws_user)
     await websocket.accept()
     state: dict[str, Any] = {
         "index": "NIFTY",
@@ -1148,24 +1399,30 @@ async def websocket_stream(websocket: WebSocket) -> None:
                 state["wl_slot"] = int(msg["wl_slot"])
                 watchlists.set_active_slot(state["wl_slot"])
             # Immediate push on user interaction
-            await hub.refresh_active(state["index"], state["expiry"])
+            await ws_hub.refresh_active(state["index"], state["expiry"])
             await websocket.send_json(
-                await _build_payload(state["index"], state["params"], state["wl_slot"])
+                await _build_payload(
+                    state["index"], state["params"], state["wl_slot"], active_hub=ws_hub, user=ws_user
+                )
             )
 
     reader_task = asyncio.create_task(reader())
     try:
         # Send initial snapshot right away
-        await hub.refresh_active(state["index"], state["expiry"])
+        await ws_hub.refresh_active(state["index"], state["expiry"])
         await websocket.send_json(
-            await _build_payload(state["index"], state["params"], state["wl_slot"])
+            await _build_payload(
+                state["index"], state["params"], state["wl_slot"], active_hub=ws_hub, user=ws_user
+            )
         )
 
         while True:
             await asyncio.sleep(config.poll_interval_seconds)
-            await hub.refresh_active(state["index"], state["expiry"])
+            await ws_hub.refresh_active(state["index"], state["expiry"])
             await websocket.send_json(
-                await _build_payload(state["index"], state["params"], state["wl_slot"])
+                await _build_payload(
+                    state["index"], state["params"], state["wl_slot"], active_hub=ws_hub, user=ws_user
+                )
             )
     except WebSocketDisconnect:
         pass

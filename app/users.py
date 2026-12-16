@@ -54,6 +54,27 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _hash_password(password: str) -> str:
+    pw = (password or "").strip()
+    if not pw:
+        return ""
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("ascii"), 120_000).hex()
+    return f"{salt}${digest}"
+
+
+def _verify_password(password: str, stored: str) -> bool:
+    pw = (password or "").strip()
+    if not pw or not stored or "$" not in stored:
+        return False
+    salt, expected = stored.split("$", 1)
+    got = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt.encode("ascii"), 120_000).hex()
+    return secrets.compare_digest(got, expected)
+
+
+SUPPORTED_BROKERS = ("fyers", "zerodha", "dhan", "aliceblue", "arrow", "arihant")
+
+
 @dataclass
 class AllowedUser:
     email: str
@@ -61,11 +82,32 @@ class AllowedUser:
     role: str = "member"  # "admin" | "member"
     active: bool = True
     passcode: str = ""
+    password_hash: str = ""
     invite_token: str = ""
     created_at: str = ""
     last_login_at: str = ""
     otp_code: str = ""
     otp_expires_at: float = 0.0
+    broker: str = ""
+    broker_app_id: str = ""
+    broker_secret_id: str = ""
+    broker_access_token: str = ""
+    broker_redirect_uri: str = ""
+
+    def has_live_broker(self) -> bool:
+        return bool(self.broker == "fyers" and self.broker_app_id and self.broker_access_token)
+
+    def broker_summary(self) -> dict[str, Any]:
+        app_id = self.broker_app_id or ""
+        masked_id = f"{app_id[:4]}***{app_id[-3:]}" if len(app_id) > 7 else ("SET" if app_id else "")
+        return {
+            "broker": self.broker,
+            "configured": bool(self.broker and (self.broker_app_id or self.broker_access_token)),
+            "live_feed_active": self.has_live_broker(),
+            "app_id_masked": masked_id,
+            "has_token": bool(self.broker_access_token),
+            "redirect_uri": self.broker_redirect_uri,
+        }
 
     def public_dict(self, site_url: str = "") -> dict[str, Any]:
         base = (site_url or "").rstrip("/")
@@ -76,6 +118,9 @@ class AllowedUser:
             "role": self.role,
             "active": self.active,
             "passcode": self.passcode,
+            "has_password": bool(self.password_hash),
+            "broker": self.broker,
+            "broker_live": self.has_live_broker(),
             "invite_token": self.invite_token,
             "invite_url": f"{base}{invite_path}" if base else invite_path,
             "created_at": self.created_at,
@@ -115,11 +160,17 @@ class UserAccessStore:
                         role="admin" if u.get("role") == "admin" else "member",
                         active=bool(u.get("active", True)),
                         passcode=str(u.get("passcode") or _gen_passcode()),
+                        password_hash=str(u.get("password_hash") or ""),
                         invite_token=str(u.get("invite_token") or secrets.token_urlsafe(24)),
                         created_at=str(u.get("created_at") or _now_iso()),
                         last_login_at=str(u.get("last_login_at") or ""),
                         otp_code=str(u.get("otp_code") or ""),
                         otp_expires_at=float(u.get("otp_expires_at") or 0.0),
+                        broker=str(u.get("broker") or ""),
+                        broker_app_id=str(u.get("broker_app_id") or ""),
+                        broker_secret_id=str(u.get("broker_secret_id") or ""),
+                        broker_access_token=str(u.get("broker_access_token") or ""),
+                        broker_redirect_uri=str(u.get("broker_redirect_uri") or ""),
                     )
             except Exception:
                 self.users = {}
@@ -135,7 +186,7 @@ class UserAccessStore:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
-    def ensure_admin_email(self, raw_email: str) -> AllowedUser | None:
+    def ensure_admin_email(self, raw_email: str, password: str = "") -> AllowedUser | None:
         email = normalize_email(raw_email)
         if not email or not _EMAIL_RE.match(email):
             return None
@@ -148,6 +199,9 @@ class UserAccessStore:
             if not existing.active:
                 existing.active = True
                 changed = True
+            if password.strip() and not _verify_password(password, existing.password_hash):
+                existing.password_hash = _hash_password(password)
+                changed = True
             if changed:
                 self._save()
             return existing
@@ -157,6 +211,7 @@ class UserAccessStore:
             role="admin",
             active=True,
             passcode=_gen_passcode(),
+            password_hash=_hash_password(password) if password.strip() else "",
             invite_token=secrets.token_urlsafe(24),
             created_at=_now_iso(),
         )
@@ -185,6 +240,7 @@ class UserAccessStore:
         name: str = "",
         role: str = "member",
         active: bool = True,
+        password: str = "",
     ) -> AllowedUser:
         email = validate_email(raw_email)
         clean_role = "admin" if str(role).strip().lower() == "admin" else "member"
@@ -194,6 +250,8 @@ class UserAccessStore:
                 existing.name = name.strip()[:60]
             existing.role = clean_role
             existing.active = bool(active)
+            if password.strip():
+                existing.password_hash = _hash_password(password)
             if not existing.passcode:
                 existing.passcode = _gen_passcode()
             if not existing.invite_token:
@@ -207,6 +265,7 @@ class UserAccessStore:
             role=clean_role,
             active=bool(active),
             passcode=_gen_passcode(),
+            password_hash=_hash_password(password) if password.strip() else "",
             invite_token=secrets.token_urlsafe(24),
             created_at=_now_iso(),
         )
@@ -221,6 +280,7 @@ class UserAccessStore:
         active: bool | None = None,
         role: str | None = None,
         name: str | None = None,
+        password: str | None = None,
         regenerate_code: bool = False,
     ) -> AllowedUser:
         email = validate_email(raw_email)
@@ -233,9 +293,54 @@ class UserAccessStore:
             user.role = "admin" if str(role).strip().lower() == "admin" else "member"
         if name is not None and name.strip():
             user.name = name.strip()[:60]
+        if password is not None and password.strip():
+            user.password_hash = _hash_password(password)
         if regenerate_code:
             user.passcode = _gen_passcode()
             user.invite_token = secrets.token_urlsafe(24)
+        self._save()
+        return user
+
+    def set_user_broker(
+        self,
+        raw_email: str,
+        *,
+        broker: str,
+        app_id: str = "",
+        secret_id: str = "",
+        access_token: str = "",
+        redirect_uri: str = "",
+        clear: bool = False,
+    ) -> AllowedUser:
+        email = validate_email(raw_email)
+        user = self.users.get(email)
+        if not user:
+            raise KeyError(f"User not found: {email}")
+        if clear:
+            user.broker = ""
+            user.broker_app_id = ""
+            user.broker_secret_id = ""
+            user.broker_access_token = ""
+            user.broker_redirect_uri = ""
+            self._save()
+            return user
+        b_key = (broker or "").strip().lower()
+        if b_key not in SUPPORTED_BROKERS:
+            raise ValueError(f"Unsupported broker: {broker}")
+        if user.broker != b_key:
+            user.broker_app_id = ""
+            user.broker_secret_id = ""
+            user.broker_access_token = ""
+            user.broker_redirect_uri = ""
+        user.broker = b_key
+        if app_id.strip():
+            user.broker_app_id = app_id.strip()
+        if secret_id.strip():
+            user.broker_secret_id = secret_id.strip()
+        if access_token.strip():
+            user.broker_access_token = access_token.strip()
+        if redirect_uri.strip():
+            user.broker_redirect_uri = redirect_uri.strip()
         self._save()
         return user
 
@@ -270,6 +375,7 @@ class UserAccessStore:
         *,
         raw_email: str = "",
         code: str = "",
+        password: str = "",
         invite_token: str = "",
     ) -> AllowedUser:
         if invite_token and invite_token.strip():
@@ -284,18 +390,19 @@ class UserAccessStore:
         user = self.users.get(email)
         if not user or not user.active:
             raise PermissionError(f"{email} is not authorized on Quantminds.in.")
-        clean_code = (code or "").strip()
-        if not clean_code:
-            raise ValueError("Please enter your 6-digit access code.")
+        secret_val = (password or code or "").strip()
+        if not secret_val:
+            raise ValueError("Please enter your password or 6-digit access code.")
 
         otp_valid = (
             bool(user.otp_code)
             and time.time() <= user.otp_expires_at
-            and secrets.compare_digest(user.otp_code, clean_code)
+            and secrets.compare_digest(user.otp_code, secret_val)
         )
-        passcode_valid = bool(user.passcode) and secrets.compare_digest(user.passcode, clean_code)
-        if not (otp_valid or passcode_valid):
-            raise PermissionError("Invalid or expired access code.")
+        passcode_valid = bool(user.passcode) and secrets.compare_digest(user.passcode, secret_val)
+        pw_valid = _verify_password(secret_val, user.password_hash)
+        if not (otp_valid or passcode_valid or pw_valid):
+            raise PermissionError("Invalid password or access code.")
 
         user.otp_code = ""
         user.otp_expires_at = 0.0

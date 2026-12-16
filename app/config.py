@@ -177,6 +177,7 @@ class RuntimeConfig:
     admin_key: str = ""
     require_auth: bool = False
     admin_email: str = ""
+    admin_password: str = ""
     auth_secret: str = ""
     site_url: str = "https://www.quantminds.in"
     smtp_host: str = ""
@@ -202,6 +203,7 @@ class RuntimeConfig:
             admin_key=os.getenv("ADMIN_KEY", "").strip(),
             require_auth=req_auth_raw in ("1", "true", "yes", "on"),
             admin_email=os.getenv("ADMIN_EMAIL", "").strip().lower(),
+            admin_password=os.getenv("ADMIN_PASSWORD", "").strip(),
             auth_secret=os.getenv("AUTH_SECRET", "").strip(),
             site_url=os.getenv("SITE_URL", "https://www.quantminds.in").strip(),
             smtp_host=os.getenv("SMTP_HOST", "").strip(),

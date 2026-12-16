@@ -1636,6 +1636,10 @@ async function loadAuthSession() {
     document.getElementById("fyersBtn")?.classList.toggle("hidden", !isAdmin);
     document.getElementById("usersAccessBtn")?.classList.toggle("hidden", !isAdmin);
     document.getElementById("sourceSelect")?.classList.toggle("hidden", !isAdmin);
+    const ubBtn = document.getElementById("userBrokerBtn");
+    const ubDot = document.getElementById("userBrokerDot");
+    if (ubBtn) ubBtn.classList.toggle("hidden", !s.authenticated);
+    if (ubDot) ubDot.classList.toggle("ready", Boolean(s.user?.broker?.live_feed_active));
   } catch (err) {
     console.warn("Auth session check failed", err);
   }
@@ -2122,6 +2126,7 @@ function setupEventHandlers() {
       body: JSON.stringify({
         email: document.getElementById("newUserEmail").value.trim(),
         name: document.getElementById("newUserName").value.trim(),
+        password: document.getElementById("newUserPassword")?.value.trim() || "",
         role: document.getElementById("newUserRole").value,
         send_email: Boolean(document.getElementById("newUserSendEmail").checked),
       }),
@@ -2134,10 +2139,111 @@ function setupEventHandlers() {
     }
     document.getElementById("newUserEmail").value = "";
     document.getElementById("newUserName").value = "";
+    if (document.getElementById("newUserPassword")) document.getElementById("newUserPassword").value = "";
     renderUsersTable(out);
     fb.textContent = out.email_sent
       ? `Access granted & email sent to ${out.user.email}!`
       : `Access granted for ${out.user.email}! Share their Invite Link or 6-digit code (${out.user.passcode}).`;
+  });
+
+  // Personal User Broker API Modal
+  let activeUserBroker = "fyers";
+  const syncUserBrokerTabs = (br) => {
+    activeUserBroker = br || "fyers";
+    document.querySelectorAll("#ubBrokerGrid .broker-opt-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.broker === activeUserBroker);
+    });
+    const oauthBtn = document.getElementById("ubFyersOauthBtn");
+    if (oauthBtn) oauthBtn.classList.toggle("hidden", activeUserBroker !== "fyers");
+  };
+
+  document.getElementById("userBrokerBtn")?.addEventListener("click", async () => {
+    document.getElementById("ubFeedback")?.classList.add("hidden");
+    document.getElementById("ubRedirectUri").value = `${location.origin}/api/user/broker/fyers/callback`;
+    const res = await fetch("/api/user/broker");
+    if (res.ok) {
+      const d = await res.json();
+      syncUserBrokerTabs(d.broker?.broker || "fyers");
+    }
+    document.getElementById("userBrokerModal")?.classList.remove("hidden");
+  });
+
+  document.getElementById("ubBrokerGrid")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".broker-opt-btn");
+    if (btn) syncUserBrokerTabs(btn.dataset.broker);
+  });
+
+  document.getElementById("userBrokerForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("ubFeedback");
+    fb.classList.remove("hidden", "error");
+    fb.textContent = "Connecting your broker API...";
+    const res = await fetch("/api/user/broker", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        broker: activeUserBroker,
+        app_id: document.getElementById("ubAppId").value.trim(),
+        secret_id: document.getElementById("ubSecretId").value.trim(),
+        access_token: document.getElementById("ubAccessToken").value.trim(),
+        redirect_uri: `${location.origin}/api/user/broker/fyers/callback`,
+      }),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      fb.classList.add("error");
+      fb.textContent = out.detail || "Unable to save broker credentials.";
+      return;
+    }
+    if (out.profile_error) {
+      fb.classList.add("error");
+      fb.textContent = `Saved, but Fyers profile verify failed: ${out.profile_error}`;
+    } else if (out.live_feed_active) {
+      fb.textContent = `Connected! Live feed is now running from your ${activeUserBroker.toUpperCase()} API.`;
+      loadAuthSession();
+      sendWsUpdate();
+    } else {
+      fb.textContent = `${activeUserBroker.toUpperCase()} credentials saved. Click 1-Click Fyers OAuth if connecting FYERS.`;
+    }
+  });
+
+  document.getElementById("ubFyersOauthBtn")?.addEventListener("click", async () => {
+    const fb = document.getElementById("ubFeedback");
+    fb.classList.remove("hidden", "error");
+    await fetch("/api/user/broker", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        broker: "fyers",
+        app_id: document.getElementById("ubAppId").value.trim(),
+        secret_id: document.getElementById("ubSecretId").value.trim(),
+        redirect_uri: `${location.origin}/api/user/broker/fyers/callback`,
+      }),
+    });
+    const r = await fetch("/api/user/broker/fyers/auth-url");
+    const out = await r.json();
+    if (!r.ok) {
+      fb.classList.add("error");
+      fb.textContent = out.detail || "Enter App ID and Secret Key first.";
+      return;
+    }
+    window.open(out.auth_url, "_blank", "noopener");
+    fb.textContent = "Fyers OAuth opened — approve login to start live streaming from your own API.";
+  });
+
+  document.getElementById("ubDisconnectBtn")?.addEventListener("click", async () => {
+    const res = await fetch("/api/user/broker", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear: true }),
+    });
+    if (res.ok) {
+      loadAuthSession();
+      sendWsUpdate();
+      const fb = document.getElementById("ubFeedback");
+      fb.classList.remove("hidden", "error");
+      fb.textContent = "Switched back to default Quantminds server feed.";
+    }
   });
 
   document.getElementById("usersTableBody")?.addEventListener("click", async (e) => {

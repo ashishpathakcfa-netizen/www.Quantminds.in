@@ -42,6 +42,19 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
     login_pg = client.get("/login")
     assert login_pg.status_code == 200
     assert "Quant" in login_pg.text and "minds" in login_pg.text
+    for expected in (
+        "Options Analytics",
+        "Strategy Live Excel",
+        "Money Flow Data",
+        "Index Movers",
+        "FYERS",
+        "Zerodha",
+        "Dhan",
+        "Arrow",
+        "Alice Blue",
+        "Arihant",
+    ):
+        assert expected in login_pg.text
 
     # 2. Protected HTML & API endpoints reject unauthenticated visitors
     home_anon = client.get("/", follow_redirects=False)
@@ -110,3 +123,32 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
     with key_client.websocket_connect("/ws") as ws:
         ws_msg = ws.receive_json()
         assert ws_msg["active_index"] == "NIFTY"
+
+    # 10. Email + Password login and per-user Broker API routing
+    r_pw_add = admin_client.post(
+        "/api/admin/users",
+        json={"email": "apiuser@gmail.com", "name": "API User", "password": "MySecret99", "role": "member"},
+    )
+    assert r_pw_add.status_code == 200
+    assert r_pw_add.json()["user"]["has_password"] is True
+
+    pw_client = TestClient(main_mod.app)
+    assert pw_client.post("/api/auth/verify", json={"email": "apiuser@gmail.com", "password": "Wrong"}).status_code == 403
+    assert pw_client.post("/api/auth/verify", json={"email": "apiuser@gmail.com", "password": "MySecret99"}).status_code == 200
+
+    r_br = pw_client.post(
+        "/api/user/broker",
+        json={
+            "broker": "fyers",
+            "app_id": "USERAPP123-100",
+            "secret_id": "usersecret",
+            "access_token": "user_tok_999999999999",
+        },
+    )
+    assert r_br.status_code == 200
+    assert r_br.json()["live_feed_active"] is True
+    assert pw_client.get("/api/user/broker").json()["broker"]["app_id_masked"].startswith("USER")
+
+    r_clr = pw_client.post("/api/user/broker", json={"clear": True})
+    assert r_clr.status_code == 200
+    assert r_clr.json()["live_feed_active"] is False
