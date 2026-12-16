@@ -100,6 +100,7 @@ const state = {
   obAnimRaf: null,
   obConnGeo: null,
   obData: null,
+  authSession: null,
 };
 
 const EXCHANGE_MAP = {
@@ -531,9 +532,12 @@ function renderPayload(data) {
   if (srcSelect.value !== data.configured_source) {
     srcSelect.value = data.configured_source;
   }
-  const isPublicMode = Boolean(data.public_view_mode) && !getAdminKey();
+  const isAdmin = state.authSession ? Boolean(state.authSession.is_admin) : !(Boolean(data.public_view_mode) && !getAdminKey());
+  const isPublicMode = !isAdmin;
   const fyersBtnEl = document.getElementById("fyersBtn");
+  const usersBtnEl = document.getElementById("usersAccessBtn");
   if (fyersBtnEl) fyersBtnEl.classList.toggle("hidden", isPublicMode);
+  if (usersBtnEl) usersBtnEl.classList.toggle("hidden", isPublicMode);
   srcSelect.classList.toggle("hidden", isPublicMode);
 
   document.getElementById("fyersStatusDot").classList.toggle("ready", Boolean(data.fyers_ready));
@@ -1392,8 +1396,12 @@ function connectWebSocket() {
     }
   };
 
-  ws.onclose = () => {
+  ws.onclose = (evt) => {
     document.getElementById("wsDot").classList.remove("connected");
+    if (evt && evt.code === 4401) {
+      window.location.replace("/login");
+      return;
+    }
     setTimeout(connectWebSocket, 2000);
   };
 }
@@ -1606,6 +1614,86 @@ function renderFullOptionChain() {
       `;
     })
     .join("");
+}
+
+async function loadAuthSession() {
+  try {
+    const res = await fetch("/api/auth/session", { headers: adminHeaders() });
+    if (!res.ok) return;
+    const s = await res.json();
+    state.authSession = s;
+    const chip = document.getElementById("authUserChip");
+    const emailEl = document.getElementById("authUserEmail");
+    if (chip && emailEl) {
+      chip.classList.toggle("hidden", !s.authenticated);
+      if (s.user) emailEl.textContent = s.user.email;
+    }
+    const isAdmin = Boolean(s.is_admin);
+    document.getElementById("fyersBtn")?.classList.toggle("hidden", !isAdmin);
+    document.getElementById("usersAccessBtn")?.classList.toggle("hidden", !isAdmin);
+    document.getElementById("sourceSelect")?.classList.toggle("hidden", !isAdmin);
+  } catch (err) {
+    console.warn("Auth session check failed", err);
+  }
+}
+
+function renderUsersTable(payload) {
+  const gateChk = document.getElementById("authRequireToggle");
+  const adminInp = document.getElementById("authAdminEmailInput");
+  const siteInp = document.getElementById("authSiteUrlInput");
+  const smtpBadge = document.getElementById("authSmtpBadge");
+  if (gateChk) gateChk.checked = Boolean(payload.require_auth);
+  if (adminInp && payload.admin_email) adminInp.value = payload.admin_email;
+  if (siteInp && payload.site_url) siteInp.value = payload.site_url;
+  if (smtpBadge) {
+    smtpBadge.textContent = payload.smtp_configured ? "SMTP Email Active" : "Manual Invite Links";
+    smtpBadge.className = `delta-pill ${payload.smtp_configured ? "pos" : "neutral"}`;
+  }
+
+  const tbody = document.getElementById("usersTableBody");
+  if (!tbody) return;
+  const list = payload.users || [];
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="muted-lbl" style="text-align:center;padding:16px;">No authorized emails added yet. Enter a user's email above to grant access.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = list
+    .map((u) => {
+      const statusCls = u.active ? "pos" : "neg";
+      const statusTxt = u.active ? "ACTIVE" : "REVOKED";
+      const toggleTxt = u.active ? "Revoke" : "Restore";
+      return `
+        <tr>
+          <td>
+            <strong>${u.email}</strong>
+            <div class="muted-lbl" style="font-size:10px;">${u.name || ""}${u.last_login_at ? ` · Last login: ${u.last_login_at.slice(0, 10)}` : ""}</div>
+          </td>
+          <td><span class="delta-pill ${u.role === "admin" ? "pos" : "neutral"}">${u.role.toUpperCase()}</span></td>
+          <td><span class="delta-pill ${statusCls}">${statusTxt}</span></td>
+          <td class="mono"><strong>${u.passcode}</strong> <button type="button" class="u-mini-btn u-copy-code" data-code="${u.passcode}" title="Copy 6-digit code">Copy</button></td>
+          <td><button type="button" class="u-mini-btn u-copy-invite" data-url="${u.invite_url}">Copy Invite Link</button></td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="u-mini-btn u-toggle-active" data-email="${u.email}" data-next="${u.active ? "0" : "1"}">${toggleTxt}</button>
+            <button type="button" class="u-mini-btn danger u-del-user" data-email="${u.email}" title="Remove User">🗑</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function openUsersModal() {
+  const fb = document.getElementById("usersFeedback");
+  if (fb) fb.classList.add("hidden");
+  document.getElementById("usersModal")?.classList.remove("hidden");
+  const res = await fetch("/api/admin/users", { headers: adminHeaders() });
+  if (res.ok) {
+    renderUsersTable(await res.json());
+  } else if (fb) {
+    fb.classList.remove("hidden");
+    fb.classList.add("error");
+    fb.textContent = "Admin authorization required to manage users.";
+  }
 }
 
 async function openFyersModal() {
@@ -1984,8 +2072,105 @@ function setupEventHandlers() {
     });
   });
 
-  // Fyers Modal
+  // Fyers Modal & User Email Access Modal
   document.getElementById("fyersBtn").addEventListener("click", openFyersModal);
+  document.getElementById("usersAccessBtn")?.addEventListener("click", openUsersModal);
+
+  document.getElementById("authLogoutBtn")?.addEventListener("click", async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    window.location.replace("/login");
+  });
+
+  document.getElementById("authSaveSettingsBtn")?.addEventListener("click", async () => {
+    const fb = document.getElementById("usersFeedback");
+    fb.classList.remove("hidden", "error");
+    fb.textContent = "Saving www.Quantminds.in access gate settings...";
+    const res = await fetch("/api/admin/auth-settings", {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        require_auth: Boolean(document.getElementById("authRequireToggle").checked),
+        admin_email: document.getElementById("authAdminEmailInput").value.trim(),
+        site_url: document.getElementById("authSiteUrlInput").value.trim(),
+      }),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      fb.classList.add("error");
+      fb.textContent = out.detail || "Unable to save settings.";
+      return;
+    }
+    renderUsersTable(out);
+    loadAuthSession();
+    fb.textContent = out.require_auth
+      ? "Email Login Gate ENABLED for www.Quantminds.in."
+      : "Email Login Gate disabled (open access).";
+  });
+
+  document.getElementById("addUserForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("usersFeedback");
+    fb.classList.remove("hidden", "error");
+    fb.textContent = "Adding authorized user email...";
+    const res = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        email: document.getElementById("newUserEmail").value.trim(),
+        name: document.getElementById("newUserName").value.trim(),
+        role: document.getElementById("newUserRole").value,
+        send_email: Boolean(document.getElementById("newUserSendEmail").checked),
+      }),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      fb.classList.add("error");
+      fb.textContent = out.detail || "Failed to grant access.";
+      return;
+    }
+    document.getElementById("newUserEmail").value = "";
+    document.getElementById("newUserName").value = "";
+    renderUsersTable(out);
+    fb.textContent = out.email_sent
+      ? `Access granted & email sent to ${out.user.email}!`
+      : `Access granted for ${out.user.email}! Share their Invite Link or 6-digit code (${out.user.passcode}).`;
+  });
+
+  document.getElementById("usersTableBody")?.addEventListener("click", async (e) => {
+    const fb = document.getElementById("usersFeedback");
+    const copyInv = e.target.closest(".u-copy-invite");
+    if (copyInv) {
+      await navigator.clipboard?.writeText(copyInv.dataset.url || "");
+      fb.classList.remove("hidden", "error");
+      fb.textContent = `Copied invite link: ${copyInv.dataset.url}`;
+      return;
+    }
+    const copyCode = e.target.closest(".u-copy-code");
+    if (copyCode) {
+      await navigator.clipboard?.writeText(copyCode.dataset.code || "");
+      fb.classList.remove("hidden", "error");
+      fb.textContent = `Copied 6-digit access code: ${copyCode.dataset.code}`;
+      return;
+    }
+    const tog = e.target.closest(".u-toggle-active");
+    if (tog) {
+      const res = await fetch("/api/admin/users", {
+        method: "PATCH",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ email: tog.dataset.email, active: tog.dataset.next === "1" }),
+      });
+      if (res.ok) renderUsersTable(await res.json());
+      return;
+    }
+    const del = e.target.closest(".u-del-user");
+    if (del) {
+      const res = await fetch(`/api/admin/users?email=${encodeURIComponent(del.dataset.email)}`, {
+        method: "DELETE",
+        headers: adminHeaders(),
+      });
+      if (res.ok) renderUsersTable(await res.json());
+    }
+  });
 
   document.getElementById("fyersForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -4350,6 +4535,7 @@ function setupOrderBlockEventHandlers() {
   setupToolsEventHandlers();
   setupMoversEventHandlers();
   setupOrderBlockEventHandlers();
+  loadAuthSession();
   connectWebSocket();
 
   const urlParams = new URLSearchParams(location.search);

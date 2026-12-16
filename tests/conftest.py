@@ -16,6 +16,7 @@ def _isolate_user_data_files(monkeypatch, tmp_path: Path):
     import app.journal as j_mod
     import app.main as main_mod
     import app.providers.fyers_provider as fp_mod
+    import app.users as users_mod
     import app.watchlist as wl_mod
 
     monkeypatch.setattr(cfg_mod, "SETTINGS_PATH", tmp_path / "runtime_settings.json")
@@ -25,5 +26,9 @@ def _isolate_user_data_files(monkeypatch, tmp_path: Path):
         monkeypatch.setattr(main_mod.watchlists, "_path", tmp_path / "watchlist_store.json")
     if hasattr(main_mod, "journal"):
         monkeypatch.setattr(main_mod.journal, "_path", tmp_path / "trading_journal.json")
+    if hasattr(main_mod, "users"):
+        monkeypatch.setattr(main_mod.users, "_path", tmp_path / "allowed_users.json")
+        monkeypatch.setattr(main_mod.users, "users", {})
     monkeypatch.setattr(wl_mod, "WATCHLIST_PATH", tmp_path / "watchlist_store.json")
     monkeypatch.setattr(j_mod, "JOURNAL_PATH", tmp_path / "trading_journal.json")
+    monkeypatch.setattr(users_mod, "USERS_PATH", tmp_path / "allowed_users.json")

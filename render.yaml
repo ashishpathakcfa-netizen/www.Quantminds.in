@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: quantlabs-in
+    name: quantminds-in
     runtime: python
     plan: starter
     buildCommand: pip install -r requirements.txt
@@ -11,15 +11,31 @@ services:
         value: fyers
       - key: PUBLIC_VIEW_MODE
         value: "true"
+      - key: REQUIRE_AUTH
+        value: "true"
+      - key: SITE_URL
+        value: https://www.quantminds.in
       - key: POLL_INTERVAL_SECONDS
         value: "2.5"
       - key: FYERS_REDIRECT_URI
-        value: https://www.quantlabs.in/api/fyers/callback
+        value: https://www.quantminds.in/api/fyers/callback
+      - key: ADMIN_EMAIL
+        sync: false
       - key: FYERS_APP_ID
         sync: false
       - key: FYERS_SECRET_ID
         sync: false
       - key: FYERS_ACCESS_TOKEN
         sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
       - key: ADMIN_KEY
         generateValue: true

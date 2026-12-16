@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — www.Quantminds.in</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='17' cy='17' r='13' fill='%2312151a' stroke='%2310c96f' stroke-width='3.6'/%3E%3Crect x='10' y='18' width='3' height='7' rx='1' fill='%23ffffff'/%3E%3Crect x='15.5' y='14' width='3' height='11' rx='1' fill='%23ffffff'/%3E%3Crect x='21' y='10' width='3' height='15' rx='1' fill='%23ffffff'/%3E%3Cpath d='M21 21 L29 29' stroke='%2310c96f' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Inter", system-ui, sans-serif;
+      background: radial-gradient(circle at 20% 15%, rgba(16, 201, 111, 0.14), transparent 42%),
+                  radial-gradient(circle at 80% 85%, rgba(56, 189, 248, 0.10), transparent 45%),
+                  #060911;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: #0b111d;
+      border: 1px solid #1e293b;
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    .brand-title {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .brand-title span { color: #10c96f; }
+    .sub {
+      color: #94a3b8;
+      font-size: 13px;
+      margin: 0 0 22px;
+      line-height: 1.45;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .field label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #94a3b8;
+    }
+    .field input {
+      width: 100%;
+      padding: 11px 13px;
+      background: #060a13;
+      border: 1px solid #243044;
+      border-radius: 9px;
+      color: #f8fafc;
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .field input:focus { border-color: #10c96f; }
+    .code-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+    .code-row input {
+      flex: 1;
+      font-family: "JetBrains Mono", monospace;
+      letter-spacing: 3px;
+      font-size: 16px;
+      font-weight: 700;
+      text-align: center;
+    }
+    .btn {
+      border: none;
+      border-radius: 9px;
+      padding: 11px 15px;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+    .btn:hover { opacity: 0.92; }
+    .btn:active { transform: scale(0.99); }
+    .btn-primary {
+      width: 100%;
+      background: #10c96f;
+      color: #052e16;
+      margin-top: 6px;
+    }
+    .btn-outline {
+      background: #131c2e;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+    .msg {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      line-height: 1.4;
+      display: none;
+    }
+    .msg.show { display: block; }
+    .msg.ok {
+      background: rgba(16, 201, 111, 0.12);
+      border: 1px solid rgba(16, 201, 111, 0.35);
+      color: #4ade80;
+    }
+    .msg.err {
+      background: rgba(244, 63, 94, 0.12);
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      color: #fb7185;
+    }
+    .foot {
+      margin-top: 20px;
+      text-align: center;
+      font-size: 11.5px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="login-card">
+    <div class="brand">
+      <svg viewBox="0 0 38 38" width="34" height="34" aria-hidden="true">
+        <circle cx="17.5" cy="17.5" r="13.5" fill="#12151a" stroke="#10c96f" stroke-width="3.6" />
+        <rect x="10.2" y="18.2" width="3.2" height="6.8" rx="1" fill="#ffffff" />
+        <rect x="15.9" y="14.2" width="3.2" height="10.8" rx="1" fill="#ffffff" />
+        <rect x="21.6" y="10.4" width="3.2" height="14.6" rx="1" fill="#ffffff" />
+        <path d="M22.2 22.2 L32 32" stroke="#10c96f" stroke-width="3.8" stroke-linecap="round" />
+      </svg>
+      <div class="brand-title">Quant<span>minds</span></div>
+    </div>
+    <p class="sub">Sign in with your authorized email address to access <strong>www.Quantminds.in</strong> live option strategies, Order-Block flow, and charts.</p>
+
+    <form id="loginForm">
+      <div class="field">
+        <label for="emailInput">Authorized Email Address</label>
+        <input id="emailInput" type="email" placeholder="you@gmail.com" autocomplete="email" required />
+      </div>
+
+      <div class="field">
+        <label for="codeInput">6-Digit Access Code</label>
+        <div class="code-row">
+          <input id="codeInput" type="text" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code" />
+          <button id="sendCodeBtn" class="btn btn-outline" type="button">Send Code</button>
+        </div>
+      </div>
+
+      <button id="verifyBtn" class="btn btn-primary" type="submit">Sign In to Quantminds</button>
+    </form>
+
+    <div id="statusMsg" class="msg"></div>
+    <div class="foot">Invite-only access · Contact your Quantminds administrator to authorize your email.</div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const nextUrl = params.get("next") || "/";
+    const inviteToken = params.get("invite") || "";
+    const msgEl = document.getElementById("statusMsg");
+    const emailEl = document.getElementById("emailInput");
+    const codeEl = document.getElementById("codeInput");
+
+    function showMsg(text, ok) {
+      msgEl.textContent = text;
+      msgEl.className = "msg show " + (ok ? "ok" : "err");
+    }
+
+    async function completeInvite(token) {
+      showMsg("Verifying your Quantminds invite link...", true);
+      try {
+        const res = await fetch("/api/auth/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ invite_token: token }),
+        });
+        const body = await res.json();
+        if (!res.ok) {
+          showMsg(body.detail || "Invite link is invalid or revoked.", false);
+          return;
+        }
+        showMsg(`Welcome ${body.user?.email || ""}! Redirecting...`, true);
+        window.location.replace(nextUrl);
+      } catch (err) {
+        showMsg("Unable to verify invite link right now.", false);
+      }
+    }
+
+    document.getElementById("sendCodeBtn").addEventListener("click", async () => {
+      const email = emailEl.value.trim();
+      if (!email) {
+        showMsg("Enter your authorized email address first.", false);
+        emailEl.focus();
+        return;
+      }
+      try {
+        const res = await fetch("/api/auth/request-code", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        const body = await res.json();
+        if (!res.ok) {
+          showMsg(body.detail || "Email is not authorized.", false);
+          return;
+        }
+        showMsg(body.message || "Enter your 6-digit access code.", true);
+        codeEl.focus();
+      } catch (err) {
+        showMsg("Failed to contact server.", false);
+      }
+    });
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = emailEl.value.trim();
+      const code = codeEl.value.trim();
+      if (!email || !code) {
+        showMsg("Please enter both your email address and 6-digit access code.", false);
+        return;
+      }
+      try {
+        const res = await fetch("/api/auth/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, code }),
+        });
+        const body = await res.json();
+        if (!res.ok) {
+          showMsg(body.detail || "Sign-in failed.", false);
+          return;
+        }
+        showMsg("Signed in! Redirecting...", true);
+        window.location.replace(nextUrl);
+      } catch (err) {
+        showMsg("Unable to sign in right now.", false);
+      }
+    });
+
+    if (inviteToken) {
+      completeInvite(inviteToken);
+    } else {
+      fetch("/api/auth/session")
+        .then((r) => r.json())
+        .then((s) => {
+          if (!s.require_auth || s.authenticated) window.location.replace(nextUrl);
+        })
+        .catch(() => {});
+    }
+  </script>
+</body>
+</html>

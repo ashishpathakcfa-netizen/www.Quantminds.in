@@ -9,9 +9,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -29,6 +29,13 @@ from app.order_block import (
 from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
 from app.tools import compute_tools_payload
+from app.users import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    AllowedUser,
+    UserAccessStore,
+    send_access_email,
+)
 from app.watchlist import POPULAR_STOCKS, WatchlistStore, infer_full_name, infer_label, normalize_symbol
 
 STATIC_DIR = BASE_DIR / "static"
@@ -38,6 +45,9 @@ hub = DataHub(config)
 watchlists = WatchlistStore()
 fii_dii = FiiDiiProvider()
 journal = TradingJournalStore()
+users = UserAccessStore(secret_override=config.auth_secret or config.admin_key)
+if config.admin_email:
+    users.ensure_admin_email(config.admin_email)
 
 app = FastAPI(title="www.Quantminds.in — NSE/BSE Live Option Sheets", version="1.0.0")
 app.add_middleware(
@@ -49,6 +59,68 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+_PUBLIC_AUTH_PATHS = {
+    "/login",
+    "/api/health",
+    "/api/auth/session",
+    "/api/auth/request-code",
+    "/api/auth/verify",
+    "/api/auth/logout",
+    "/api/fyers/callback",
+}
+
+
+def _current_session_user(request: Request) -> AllowedUser | None:
+    return users.verify_session_token(request.cookies.get(SESSION_COOKIE_NAME))
+
+
+def _is_https_request(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    return proto == "https"
+
+
+def _set_session_cookie(response: Response, request: Request, user: AllowedUser) -> None:
+    token = users.create_session_token(user)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+        path="/",
+    )
+
+
+@app.middleware("http")
+async def _enforce_email_auth(request: Request, call_next):
+    if config.require_auth:
+        path = request.url.path
+        if path not in _PUBLIC_AUTH_PATHS and not path.startswith("/static/"):
+            user = _current_session_user(request)
+            admin_key_ok = bool(
+                config.admin_key
+                and (
+                    request.headers.get("X-Admin-Key")
+                    or request.query_params.get("admin_key")
+                    or ""
+                ).strip()
+                == config.admin_key
+            )
+            if not user and not admin_key_ok:
+                if path.startswith("/api/"):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": "Authentication required. Sign in with an authorized email on www.Quantminds.in."},
+                    )
+                from urllib.parse import quote
+
+                next_target = request.url.path
+                if request.url.query:
+                    next_target = f"{next_target}?{request.url.query}"
+                return RedirectResponse(url=f"/login?next={quote(next_target)}", status_code=302)
+    return await call_next(request)
+
 
 def _is_admin_authorized(request: Request) -> bool:
     if config.admin_key:
@@ -57,8 +129,14 @@ def _is_admin_authorized(request: Request) -> bool:
             or request.query_params.get("admin_key")
             or ""
         ).strip()
-        return supplied == config.admin_key
-    return not config.public_view_mode
+        if supplied == config.admin_key:
+            return True
+    session_user = _current_session_user(request)
+    if session_user and session_user.role == "admin":
+        return True
+    if config.require_auth or config.public_view_mode:
+        return False
+    return not bool(config.admin_key)
 
 
 def _require_admin(request: Request) -> None:
@@ -112,6 +190,38 @@ class TradeCreateRequest(BaseModel):
     exit_price: float = 0.0
     pnl: float | None = None
     notes: str = ""
+
+
+class AuthCodeEmailRequest(BaseModel):
+    email: str
+
+
+class AuthVerifyRequest(BaseModel):
+    email: str = ""
+    code: str = ""
+    invite_token: str = ""
+
+
+class AdminUserCreateRequest(BaseModel):
+    email: str
+    name: str = ""
+    role: str = "member"
+    send_email: bool = False
+
+
+class AdminUserPatchRequest(BaseModel):
+    email: str
+    active: bool | None = None
+    role: str | None = None
+    name: str | None = None
+    regenerate_code: bool = False
+    send_email: bool = False
+
+
+class AuthSettingsRequest(BaseModel):
+    require_auth: bool
+    admin_email: str = ""
+    site_url: str = ""
 
 
 async def _build_watchlist_payload(slot_num: int | None = None) -> dict[str, Any]:
@@ -251,6 +361,236 @@ async def chart_terminal_page() -> HTMLResponse:
         chart_file.read_text(encoding="utf-8"),
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page() -> HTMLResponse:
+    login_file = STATIC_DIR / "login.html"
+    return HTMLResponse(
+        login_file.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/auth/session")
+async def auth_session(request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    return {
+        "require_auth": config.require_auth,
+        "authenticated": bool(user),
+        "is_admin": _is_admin_authorized(request),
+        "user": (
+            {"email": user.email, "name": user.name or user.email.split("@", 1)[0], "role": user.role}
+            if user
+            else None
+        ),
+        "smtp_configured": bool(config.smtp_host and config.smtp_user and config.smtp_pass),
+        "site_url": config.site_url,
+    }
+
+
+@app.post("/api/auth/request-code")
+async def auth_request_code(body: AuthCodeEmailRequest, request: Request) -> dict[str, Any]:
+    try:
+        user, code = users.issue_otp(body.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    invite_url = f"{base_url}/login?invite={user.invite_token}"
+    sent, smtp_msg = await asyncio.to_thread(
+        send_access_email,
+        to_email=user.email,
+        user_name=user.name,
+        code=code,
+        invite_url=invite_url,
+        smtp_host=config.smtp_host,
+        smtp_port=config.smtp_port,
+        smtp_user=config.smtp_user,
+        smtp_pass=config.smtp_pass,
+        smtp_from=config.smtp_from,
+        site_url=base_url,
+    )
+    return {
+        "ok": True,
+        "sent_via": "smtp" if sent else "manual",
+        "message": (
+            f"Verification code sent to {user.email}. Check your inbox."
+            if sent
+            else f"{user.email} is authorized! Enter the 6-digit Access Code or open the Invite Link shared by your Quantminds admin."
+        ),
+        "smtp_detail": smtp_msg if not sent else "",
+    }
+
+
+@app.post("/api/auth/verify")
+async def auth_verify(body: AuthVerifyRequest, request: Request) -> JSONResponse:
+    try:
+        user = users.verify_credentials(
+            raw_email=body.email,
+            code=body.code,
+            invite_token=body.invite_token,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    resp = JSONResponse(
+        content={
+            "ok": True,
+            "user": {"email": user.email, "name": user.name or user.email.split("@", 1)[0], "role": user.role},
+        }
+    )
+    _set_session_cookie(resp, request, user)
+    return resp
+
+
+@app.post("/api/auth/logout")
+async def auth_logout() -> JSONResponse:
+    resp = JSONResponse(content={"ok": True})
+    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/admin/users")
+async def admin_list_users(request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    return {
+        "require_auth": config.require_auth,
+        "admin_email": config.admin_email,
+        "site_url": base_url,
+        "smtp_configured": bool(config.smtp_host and config.smtp_user and config.smtp_pass),
+        "users": users.list_users(site_url=base_url),
+    }
+
+
+@app.post("/api/admin/users")
+async def admin_add_user(body: AdminUserCreateRequest, request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    try:
+        user = users.upsert_user(body.email, name=body.name, role=body.role, active=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    invite_url = f"{base_url}/login?invite={user.invite_token}"
+    email_sent = False
+    email_status = ""
+    if body.send_email:
+        email_sent, email_status = await asyncio.to_thread(
+            send_access_email,
+            to_email=user.email,
+            user_name=user.name,
+            code=user.passcode,
+            invite_url=invite_url,
+            smtp_host=config.smtp_host,
+            smtp_port=config.smtp_port,
+            smtp_user=config.smtp_user,
+            smtp_pass=config.smtp_pass,
+            smtp_from=config.smtp_from,
+            site_url=base_url,
+        )
+    return {
+        "ok": True,
+        "user": user.public_dict(site_url=base_url),
+        "email_sent": email_sent,
+        "email_status": email_status,
+        "users": users.list_users(site_url=base_url),
+    }
+
+
+@app.patch("/api/admin/users")
+async def admin_update_user(body: AdminUserPatchRequest, request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    try:
+        user = users.update_user(
+            body.email,
+            active=body.active,
+            role=body.role,
+            name=body.name,
+            regenerate_code=body.regenerate_code,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    invite_url = f"{base_url}/login?invite={user.invite_token}"
+    email_sent = False
+    email_status = ""
+    if body.send_email:
+        email_sent, email_status = await asyncio.to_thread(
+            send_access_email,
+            to_email=user.email,
+            user_name=user.name,
+            code=user.passcode,
+            invite_url=invite_url,
+            smtp_host=config.smtp_host,
+            smtp_port=config.smtp_port,
+            smtp_user=config.smtp_user,
+            smtp_pass=config.smtp_pass,
+            smtp_from=config.smtp_from,
+            site_url=base_url,
+        )
+    return {
+        "ok": True,
+        "user": user.public_dict(site_url=base_url),
+        "email_sent": email_sent,
+        "email_status": email_status,
+        "users": users.list_users(site_url=base_url),
+    }
+
+
+@app.delete("/api/admin/users")
+async def admin_delete_user(request: Request, email: str = Query(...)) -> dict[str, Any]:
+    _require_admin(request)
+    deleted = users.delete_user(email)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"User not found: {email}")
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    return {"ok": True, "users": users.list_users(site_url=base_url)}
+
+
+@app.post("/api/admin/auth-settings")
+async def admin_auth_settings(body: AuthSettingsRequest, request: Request) -> JSONResponse:
+    _require_admin(request)
+    admin_user: AllowedUser | None = None
+    if body.admin_email.strip():
+        try:
+            admin_user = users.upsert_user(body.admin_email, name="Admin", role="admin", active=True)
+            config.admin_email = admin_user.email
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if body.require_auth and not users.has_active_admin():
+        raise HTTPException(
+            status_code=400,
+            detail="Add at least one active Admin email before turning on Email Login Gate.",
+        )
+
+    config.require_auth = bool(body.require_auth)
+    if body.site_url.strip():
+        config.site_url = body.site_url.strip().rstrip("/")
+    config.save()
+
+    base_url = (config.site_url or str(request.base_url)).rstrip("/")
+    resp = JSONResponse(
+        content={
+            "ok": True,
+            "require_auth": config.require_auth,
+            "admin_email": config.admin_email,
+            "site_url": base_url,
+            "users": users.list_users(site_url=base_url),
+        }
+    )
+    if admin_user:
+        _set_session_cookie(resp, request, admin_user)
+    return resp
 
 
 @app.get("/api/health")
@@ -773,6 +1113,11 @@ async def reorder_watchlist_items(slot: int, body: WatchlistReorderRequest) -> d
 
 @app.websocket("/ws")
 async def websocket_stream(websocket: WebSocket) -> None:
+    if config.require_auth:
+        ws_user = users.verify_session_token(websocket.cookies.get(SESSION_COOKIE_NAME))
+        if not ws_user:
+            await websocket.close(code=4401)
+            return
     await websocket.accept()
     state: dict[str, Any] = {
         "index": "NIFTY",

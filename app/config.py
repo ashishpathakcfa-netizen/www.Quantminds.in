@@ -175,10 +175,20 @@ class RuntimeConfig:
     poll_interval_seconds: float = 2.5
     public_view_mode: bool = False
     admin_key: str = ""
+    require_auth: bool = False
+    admin_email: str = ""
+    auth_secret: str = ""
+    site_url: str = "https://www.quantminds.in"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_from: str = ""
 
     @classmethod
     def load(cls) -> "RuntimeConfig":
         pub_raw = os.getenv("PUBLIC_VIEW_MODE", "false").strip().lower()
+        req_auth_raw = os.getenv("REQUIRE_AUTH", "false").strip().lower()
         cfg = cls(
             fyers_app_id=os.getenv("FYERS_APP_ID", "").strip(),
             fyers_secret_id=os.getenv("FYERS_SECRET_ID", "").strip(),
@@ -190,6 +200,15 @@ class RuntimeConfig:
             poll_interval_seconds=float(os.getenv("POLL_INTERVAL_SECONDS", "2.5")),
             public_view_mode=pub_raw in ("1", "true", "yes", "on"),
             admin_key=os.getenv("ADMIN_KEY", "").strip(),
+            require_auth=req_auth_raw in ("1", "true", "yes", "on"),
+            admin_email=os.getenv("ADMIN_EMAIL", "").strip().lower(),
+            auth_secret=os.getenv("AUTH_SECRET", "").strip(),
+            site_url=os.getenv("SITE_URL", "https://www.quantminds.in").strip(),
+            smtp_host=os.getenv("SMTP_HOST", "").strip(),
+            smtp_port=int(os.getenv("SMTP_PORT", "587") or 587),
+            smtp_user=os.getenv("SMTP_USER", "").strip(),
+            smtp_pass=os.getenv("SMTP_PASS", "").strip(),
+            smtp_from=os.getenv("SMTP_FROM", "").strip(),
         )
         if SETTINGS_PATH.exists():
             try:
@@ -201,6 +220,14 @@ class RuntimeConfig:
                     "fyers_access_token",
                     "data_source",
                     "poll_interval_seconds",
+                    "require_auth",
+                    "admin_email",
+                    "site_url",
+                    "smtp_host",
+                    "smtp_port",
+                    "smtp_user",
+                    "smtp_pass",
+                    "smtp_from",
                 ):
                     if field_name in saved and saved[field_name] not in (None, ""):
                         setattr(cfg, field_name, saved[field_name])
@@ -211,7 +238,7 @@ class RuntimeConfig:
         return cfg
 
     def save(self) -> None:
-        # Never persist admin_key into runtime_settings.json
+        # Never persist admin_key or auth_secret into runtime_settings.json
         data = {
             "fyers_app_id": self.fyers_app_id,
             "fyers_secret_id": self.fyers_secret_id,
@@ -219,6 +246,14 @@ class RuntimeConfig:
             "fyers_access_token": self.fyers_access_token,
             "data_source": self.data_source,
             "poll_interval_seconds": self.poll_interval_seconds,
+            "require_auth": self.require_auth,
+            "admin_email": self.admin_email,
+            "site_url": self.site_url,
+            "smtp_host": self.smtp_host,
+            "smtp_port": self.smtp_port,
+            "smtp_user": self.smtp_user,
+            "smtp_pass": self.smtp_pass,
+            "smtp_from": self.smtp_from,
         }
         SETTINGS_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
@@ -233,6 +268,9 @@ class RuntimeConfig:
                 "data_source": self.data_source,
                 "poll_interval_seconds": self.poll_interval_seconds,
                 "public_view_mode": True,
+                "require_auth": self.require_auth,
+                "site_url": self.site_url,
+                "smtp_configured": bool(self.smtp_host and self.smtp_user and self.smtp_pass),
             }
         return {
             "fyers_app_id": self.fyers_app_id,
@@ -247,4 +285,7 @@ class RuntimeConfig:
             "data_source": self.data_source,
             "poll_interval_seconds": self.poll_interval_seconds,
             "public_view_mode": self.public_view_mode,
+            "require_auth": self.require_auth,
+            "site_url": self.site_url,
+            "smtp_configured": bool(self.smtp_host and self.smtp_user and self.smtp_pass),
         }

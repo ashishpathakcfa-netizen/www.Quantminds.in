@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216w" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216x" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -196,10 +196,19 @@
           <span id="topFeedPill" class="top-feed-pill sim"><span class="pill-dot"></span> <span id="topFeedText">SIM</span></span>
           <div class="clock-pill mono" id="clockDisplay">07:41:26 PM</div>
 
+          <button id="usersAccessBtn" class="btn btn-outline" type="button" title="Manage Authorized User Emails for www.Quantminds.in">
+            👥 Access
+          </button>
+
           <button id="fyersBtn" class="btn btn-fyers" title="Configure Fyers API v3">
             <span class="fyers-dot" id="fyersStatusDot"></span>
             Fyers
           </button>
+
+          <div id="authUserChip" class="auth-user-chip hidden">
+            <span id="authUserEmail" class="auth-user-email"></span>
+            <button id="authLogoutBtn" class="auth-logout-btn" type="button" title="Sign Out">Sign Out</button>
+          </div>
 
           <select id="sourceSelect" class="source-select" title="Active Data Source">
             <option value="fyers" selected>Fyers Live</option>
@@ -1483,6 +1492,65 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216x"></script>
+  <!-- EMAIL ACCESS / USER MANAGEMENT MODAL (www.Quantminds.in) -->
+  <div id="usersModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3>Quantminds.in · User Email Access Control</h3>
+          <p class="muted-lbl">Grant or revoke access to your website by user email address</p>
+        </div>
+        <button class="modal-close" data-close="usersModal">✕</button>
+      </div>
+
+      <div class="users-gate-box">
+        <div class="users-gate-row">
+          <label class="users-check-lbl">
+            <input type="checkbox" id="authRequireToggle" />
+            <span><strong>Require Email Login</strong> to view www.Quantminds.in</span>
+          </label>
+          <span id="authSmtpBadge" class="delta-pill neutral">Manual Invite Links</span>
+        </div>
+        <div class="users-gate-inputs">
+          <input type="email" id="authAdminEmailInput" placeholder="Admin email (e.g. yourname@gmail.com)" />
+          <input type="text" id="authSiteUrlInput" placeholder="https://www.quantminds.in" value="https://www.quantminds.in" />
+          <button type="button" id="authSaveSettingsBtn" class="btn btn-outline">Save Gate Settings</button>
+        </div>
+      </div>
+
+      <form id="addUserForm" class="users-add-form">
+        <input type="email" id="newUserEmail" placeholder="User email address (e.g. friend@gmail.com)" required />
+        <input type="text" id="newUserName" placeholder="Name (optional)" />
+        <select id="newUserRole">
+          <option value="member">Member (View Only)</option>
+          <option value="admin">Admin (Full Control)</option>
+        </select>
+        <label class="users-send-lbl" title="Send email automatically if SMTP is configured in .env">
+          <input type="checkbox" id="newUserSendEmail" /> Send Email
+        </label>
+        <button type="submit" class="btn btn-primary">+ Grant Access</button>
+      </form>
+
+      <div id="usersFeedback" class="fyers-feedback hidden"></div>
+
+      <div class="legs-table-wrap" style="max-height:310px;">
+        <table class="data-table compact">
+          <thead>
+            <tr>
+              <th>Email / Name</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>6-Digit Code</th>
+              <th>Invite Link</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="usersTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=20261216y"></script>
 </body>
 </html>

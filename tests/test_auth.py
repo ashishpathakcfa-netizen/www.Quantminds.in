@@ -1,0 +1,103 @@
+"""Tests for email-based user access control, invite links, OTP verification, and session cookies."""
+
+from __future__ import annotations
+
+import os
+
+os.environ["STRATDESK_DISABLE_FYERS_NETWORK"] = "1"
+
+from fastapi.testclient import TestClient
+
+import app.main as main_mod
+from app.config import RuntimeConfig
+from app.data_hub import DataHub
+from app.users import UserAccessStore
+
+
+def _setup_auth_app(monkeypatch, tmp_path):
+    cfg = RuntimeConfig(
+        data_source="simulator",
+        public_view_mode=True,
+        require_auth=True,
+        admin_email="owner@quantminds.in",
+        admin_key="secret-admin-key",
+        auth_secret="test-signing-secret-xyz",
+        site_url="https://www.quantminds.in",
+    )
+    store = UserAccessStore(path=tmp_path / "allowed_users.json", secret_override=cfg.auth_secret)
+    store.ensure_admin_email(cfg.admin_email)
+    hub = DataHub(cfg)
+    monkeypatch.setattr(main_mod, "config", cfg)
+    monkeypatch.setattr(main_mod, "hub", hub)
+    monkeypatch.setattr(main_mod, "users", store)
+    return cfg, store
+
+
+def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
+    _cfg, _store = _setup_auth_app(monkeypatch, tmp_path)
+    client = TestClient(main_mod.app)
+
+    # 1. Public login & health endpoints work without session
+    assert client.get("/api/health").status_code == 200
+    login_pg = client.get("/login")
+    assert login_pg.status_code == 200
+    assert "Quant" in login_pg.text and "minds" in login_pg.text
+
+    # 2. Protected HTML & API endpoints reject unauthenticated visitors
+    home_anon = client.get("/", follow_redirects=False)
+    assert home_anon.status_code == 302
+    assert home_anon.headers["location"].startswith("/login")
+    assert client.get("/api/state?index=NIFTY").status_code == 401
+
+    # 3. Unknown email cannot log in
+    r_bad = client.post("/api/auth/request-code", json={"email": "stranger@gmail.com"})
+    assert r_bad.status_code == 403
+
+    # 4. Admin adds a member email and retrieves invite link + 6-digit code
+    r_add = client.post(
+        "/api/admin/users",
+        headers={"X-Admin-Key": "secret-admin-key"},
+        json={"email": "Trader@Gmail.com", "name": "Trader One", "role": "member"},
+    )
+    assert r_add.status_code == 200
+    user_info = r_add.json()["user"]
+    assert user_info["email"] == "trader@gmail.com"
+    assert user_info["invite_url"].startswith("https://www.quantminds.in/login?invite=")
+    assert len(user_info["passcode"]) == 6
+
+    # 5. Member signs in using their 6-digit code (on a fresh client)
+    member_client = TestClient(main_mod.app)
+    r_login = member_client.post(
+        "/api/auth/verify",
+        json={"email": "trader@gmail.com", "code": user_info["passcode"]},
+    )
+    assert r_login.status_code == 200
+    assert r_login.json()["user"]["role"] == "member"
+
+    # 6. Authenticated member can open live sheets, chart, and state API
+    assert member_client.get("/").status_code == 200
+    assert member_client.get("/chart?symbol=NSE:RELIANCE-EQ").status_code == 200
+    assert member_client.get("/api/state?index=NIFTY").status_code == 200
+
+    # 7. Member is blocked from admin endpoints (user manager & Fyers keys)
+    assert member_client.get("/api/admin/users").status_code == 403
+    assert member_client.post("/api/source", json={"data_source": "simulator"}).status_code == 403
+
+    # 8. Admin signs in with invite token and revokes the member; member is kicked immediately
+    admin_client = TestClient(main_mod.app)
+    r_adm_list = admin_client.get(
+        "/api/admin/users", headers={"X-Admin-Key": "secret-admin-key"}
+    ).json()
+    admin_u = next(u for u in r_adm_list["users"] if u["email"] == "owner@quantminds.in")
+    r_adm_login = admin_client.post(
+        "/api/auth/verify", json={"invite_token": admin_u["invite_token"]}
+    )
+    assert r_adm_login.status_code == 200
+    assert admin_client.get("/api/admin/users").status_code == 200
+
+    r_rev = admin_client.patch(
+        "/api/admin/users",
+        json={"email": "trader@gmail.com", "active": False},
+    )
+    assert r_rev.status_code == 200
+    assert member_client.get("/api/state?index=NIFTY").status_code == 401
