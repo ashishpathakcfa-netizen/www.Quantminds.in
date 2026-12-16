@@ -39,3 +39,11 @@ def test_order_block_api_endpoint():
     assert len(body["sectors"]) >= 15
     assert len(body["inflow_leaders"]) >= 1
     assert len(body["outflow_leaders"]) >= 1
+    assert len(body["indices"]) == 2
+
+    rd = client.get("/api/order-block/detail?symbol=NSE:RELIANCE-EQ")
+    assert rd.status_code == 200
+    d = rd.json()
+    assert d["label"] == "RELIANCE"
+    assert d["ob_high"] >= d["ob_low"]
+    assert len(d["candles"]) >= 15

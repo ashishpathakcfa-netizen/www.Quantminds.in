@@ -20,7 +20,12 @@ from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
 from app.data_hub import DataHub
 from app.journal import TradingJournalStore
 from app.movers import INDEX_MOVERS_META, build_index_movers_payload, get_mover_symbols
-from app.order_block import FNO_SYMBOLS, compute_order_block_flow
+from app.order_block import (
+    FNO_SYMBOLS,
+    FNO_UNIVERSE,
+    compute_order_block_flow,
+    compute_stock_ob_detail,
+)
 from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
 from app.tools import compute_tools_payload
@@ -637,8 +642,34 @@ async def get_index_movers(index: str = Query("NIFTY50")) -> dict[str, Any]:
 async def get_order_block() -> dict[str, Any]:
     quotes = await hub.get_watchlist_quotes(FNO_SYMBOLS, subscribe_ws=False)
     payload = compute_order_block_flow(quotes)
+    nifty_s = hub.get_snapshot("NIFTY")
+    bnk_s = hub.get_snapshot("BANKNIFTY")
+    payload["indices"] = [
+        {"label": "NIFTY", "spot": round(nifty_s.spot, 2), "change_pct": round(nifty_s.change_pct, 2)},
+        {"label": "BANKNIFTY", "spot": round(bnk_s.spot, 2), "change_pct": round(bnk_s.change_pct, 2)},
+    ]
     payload["source"] = config.data_source
     return payload
+
+
+@app.get("/api/order-block/detail")
+async def get_order_block_detail(symbol: str = Query("NSE:RELIANCE-EQ")) -> dict[str, Any]:
+    sym_u = normalize_symbol(symbol) or symbol.strip().upper()
+    meta = next((x for x in FNO_UNIVERSE if x["symbol"].upper() == sym_u.upper()), None)
+    lbl = meta["label"] if meta else infer_label(sym_u)
+    sec = meta["sector"] if meta else "F&O"
+    quotes = await hub.get_watchlist_quotes([sym_u], subscribe_ws=False)
+    q = quotes.get(sym_u, {})
+    live_spot = float(q.get("ltp") or 0.0) or None
+    fyers_client = hub.fyers._client if (config.data_source == "fyers" and hub.fyers.is_configured) else None
+    ohlcv = await fetch_ohlcv(symbol=sym_u, interval="5m", fyers_client=fyers_client, live_spot=live_spot)
+    return compute_stock_ob_detail(
+        symbol=sym_u,
+        label=lbl,
+        sector=sec,
+        candles=ohlcv.get("candles", []),
+        quote=q,
+    )
 
 
 @app.get("/api/journal")

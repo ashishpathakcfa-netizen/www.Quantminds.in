@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216u" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216v" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -1233,27 +1233,30 @@
         </div>
       </section>
 
-      <!-- VIEW 10: ORDER-BLOCK TERMINAL (222 F&O MARKET FLOW MAP + LIVE FUNDS INFLOW/OUTFLOW) -->
+      <!-- VIEW 10: ORDER-BLOCK TERMINAL (matching order-block.com/app/orderblock reel) -->
       <section id="view-orderblock" class="view-panel ob-term">
-        <!-- Top Header: Search + Sort/Filters + Live Funds In/Out & Bullish/Bearish HUD -->
+        <!-- Top Header: Search + NIFTY/BANKNIFTY Strip + Sector Wave Ribbon + ▲ BULLISH / ▼ BEARISH Counters -->
         <div class="ob-top-strip">
           <div class="ob-top-left">
             <div class="ob-search-row">
-              <div class="ob-search-box">
-                <span class="ob-search-ico">🔍</span>
-                <input id="obSearchInput" type="text" placeholder="Search 222 F&amp;O stocks..." autocomplete="off" />
-                <button id="obRefreshBtn" class="ob-mini-icon" type="button" title="Refresh Live Funds Flow">↻</button>
-              </div>
-              <div class="ob-filter-pills" id="obSortPills" title="Rank stocks by Live Funds Flow (₹ Cr) or % Change">
-                <button class="ob-f-pill active" data-sort="flow" type="button">₹ Money Flow</button>
-                <button class="ob-f-pill" data-sort="pct" type="button">% Change</button>
+              <div class="ob-left-meta">
+                <div class="ob-search-box">
+                  <span class="ob-search-ico">🔍</span>
+                  <input id="obSearchInput" type="text" placeholder="Search 222 stocks" autocomplete="off" />
+                  <button id="obRefreshBtn" class="ob-mini-icon" type="button" title="Refresh Live Market Flow">↻</button>
+                </div>
+                <div id="obIdxStrip" class="ob-idx-strip mono">
+                  <span class="ob-idx-chip">NIFTY <strong id="obNiftyPct">--</strong></span>
+                  <span class="ob-idx-chip">BANKNIFTY <strong id="obBnfPct">--</strong></span>
+                  <span class="ob-live-tag"><span class="ob-live-pulse"></span> LIVE FLOW</span>
+                </div>
               </div>
               <div class="ob-filter-pills" id="obBuildupPills">
                 <button class="ob-f-pill active" data-filter="ALL" type="button">ALL</button>
-                <button class="ob-f-pill" data-filter="BULL" type="button">BULL</button>
-                <button class="ob-f-pill" data-filter="BEAR" type="button">BEAR</button>
-                <button class="ob-f-pill" data-filter="LBU" type="button">LBU</button>
-                <button class="ob-f-pill" data-filter="SBU" type="button">SBU</button>
+                <button class="ob-f-pill" data-filter="BULL" type="button">BULLISH</button>
+                <button class="ob-f-pill" data-filter="BEAR" type="button">BEARISH</button>
+                <button class="ob-f-pill" data-filter="LBU" type="button">LONG BUILD</button>
+                <button class="ob-f-pill" data-filter="SBU" type="button">SHORT BUILD</button>
               </div>
             </div>
             <div class="ob-top-ribbon-wrap">
@@ -1261,29 +1264,14 @@
             </div>
           </div>
 
-          <div class="ob-hud-card">
-            <div class="ob-funds-row">
-              <div class="ob-fund-stat bull">
-                <span class="ob-hud-lbl">FUNDS IN</span>
-                <strong id="obFundsInVal" class="mono">+₹-- Cr</strong>
-              </div>
-              <div class="ob-fund-stat net">
-                <span class="ob-hud-lbl">NET FLOW</span>
-                <strong id="obFundsNetVal" class="mono">₹-- Cr</strong>
-              </div>
-              <div class="ob-fund-stat bear">
-                <span class="ob-hud-lbl">FUNDS OUT</span>
-                <strong id="obFundsOutVal" class="mono">-₹-- Cr</strong>
-              </div>
+          <div class="ob-breadth-counters">
+            <div class="ob-cnt-block bull">
+              <span class="ob-cnt-lbl">▲ BULLISH</span>
+              <strong id="obBullCnt" class="ob-cnt-num mono">--</strong>
             </div>
-            <div class="ob-hud-meter">
-              <div id="obHudInFill" class="ob-hud-in-fill" style="width:50%"></div>
-              <div id="obHudOutFill" class="ob-hud-out-fill" style="width:50%"></div>
-            </div>
-            <div class="ob-hud-breadth">
-              <span class="bull">▲ BULLISH <strong id="obBullCnt" class="mono">--</strong></span>
-              <span id="obFlowRatioTxt" class="mono muted-lbl">50% IN / 50% OUT</span>
-              <span class="bear">▼ BEARISH <strong id="obBearCnt" class="mono">--</strong></span>
+            <div class="ob-cnt-block bear">
+              <span class="ob-cnt-lbl">▼ BEARISH</span>
+              <strong id="obBearCnt" class="ob-cnt-num mono">--</strong>
             </div>
           </div>
         </div>
@@ -1307,6 +1295,42 @@
         </div>
 
         <div id="obTooltip" class="ob-tooltip hidden"></div>
+
+        <!-- Interactive Stock Candlestick & Order-Block Zone Modal (matches reel card tap) -->
+        <div id="obDetailModal" class="ob-detail-modal hidden">
+          <div class="ob-detail-card">
+            <div class="ob-det-head">
+              <div class="ob-det-title-wrap">
+                <div id="obDetAvatar" class="ob-det-avatar">R</div>
+                <div>
+                  <div class="ob-det-sym-row">
+                    <strong id="obDetSym">RELIANCE</strong>
+                    <span id="obDetSec" class="ob-det-sec">OIL &amp; GAS</span>
+                    <span id="obDetBiasBadge" class="ob-det-bias bull">LONG BUILD-UP</span>
+                  </div>
+                  <div id="obDetPriceSub" class="ob-det-price mono">₹-- · --%</div>
+                </div>
+              </div>
+              <div class="ob-det-head-actions">
+                <button id="obDetChartBtn" class="ob-det-chart-btn" type="button">📈 TradingView Chart</button>
+                <button id="obDetCloseBtn" class="ob-det-close" type="button">✕</button>
+              </div>
+            </div>
+
+            <div class="ob-det-stats" id="obDetStats">
+              <div class="ob-det-stat"><span>CONVICTION</span><strong id="obDetConv" class="mono">--</strong></div>
+              <div class="ob-det-stat"><span>LIVE FUNDS FLOW</span><strong id="obDetFlow" class="mono">--</strong></div>
+              <div class="ob-det-stat"><span>VWAP</span><strong id="obDetVwap" class="mono">--</strong></div>
+              <div class="ob-det-stat ob-amber"><span>OB ZONE</span><strong id="obDetObZone" class="mono">--</strong></div>
+              <div class="ob-det-stat"><span>S1 / R1 / R2</span><strong id="obDetLevels" class="mono">--</strong></div>
+              <div class="ob-det-stat"><span>RISK · R:R</span><strong id="obDetRR" class="mono">--</strong></div>
+            </div>
+
+            <div class="ob-det-canvas-wrap">
+              <canvas id="obDetailCanvas"></canvas>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
   </div>
@@ -1463,6 +1487,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216u"></script>
+  <script src="/static/app.js?v=20261216v"></script>
 </body>
 </html>

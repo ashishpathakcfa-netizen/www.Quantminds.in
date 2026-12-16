@@ -197,3 +197,91 @@ def compute_order_block_flow(quotes: dict[str, dict[str, float]]) -> dict[str, A
         "outflow_leaders": outflow_leaders[:30],
         "sectors": sectors,
     }
+
+
+def compute_stock_ob_detail(
+    symbol: str,
+    label: str,
+    sector: str,
+    candles: list[dict[str, Any]],
+    quote: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Compute intraday candlestick Order-Block Zone (OB), VWAP, S1/R1/R2, Risk & R:R for card popup."""
+    series = [dict(c) for c in (candles or [])[-55:]]
+    q = quote or {}
+    ltp = float(q.get("ltp") or (series[-1]["close"] if series else 0.0))
+    chg = float(q.get("change") or 0.0)
+    chg_pct = float(q.get("change_pct") or 0.0)
+    lo_day = float(q.get("low") or (min((float(c["low"]) for c in series), default=ltp) if series else ltp))
+    hi_day = float(q.get("high") or (max((float(c["high"]) for c in series), default=ltp) if series else ltp))
+    vol = max(0, int(q.get("volume") or 0))
+    atp = float(q.get("atp") or ltp) or ltp
+
+    # Session VWAP
+    cum_pv = 0.0
+    cum_vol = 0.0
+    for c in series:
+        tp = (float(c["high"]) + float(c["low"]) + float(c["close"])) / 3.0
+        v = max(100.0, float(c.get("volume") or 1000.0))
+        cum_pv += tp * v
+        cum_vol += v
+    vwap = round(cum_pv / max(1.0, cum_vol), 2) if series else round(ltp, 2)
+    vwap_delta_pct = round(((ltp - vwap) / max(1e-6, vwap)) * 100.0, 2) if vwap > 0 else 0.0
+
+    # Locate strongest institutional Order Block candle (last opposite candle before displacement)
+    is_bull = chg_pct >= 0
+    ob_low = round(ltp * 0.996, 2)
+    ob_high = round(ltp * 0.999, 2)
+    if len(series) >= 5:
+        bodies = [abs(float(c["close"]) - float(c["open"])) for c in series]
+        avg_b = max(1e-6, sum(bodies) / len(bodies))
+        best_score = -1.0
+        for i in range(len(series) - 2):
+            b0, b1 = series[i], series[i + 1]
+            c0, o0 = float(b0["close"]), float(b0["open"])
+            c1, o1 = float(b1["close"]), float(b1["open"])
+            disp = abs(c1 - o1)
+            dir_match = (c0 <= o0 and c1 > o1) if is_bull else (c0 >= o0 and c1 < o1)
+            if dir_match and disp >= avg_b * 1.05 and disp > best_score:
+                best_score = disp
+                ob_low = round(min(float(b0["low"]), o0, c0), 2)
+                ob_high = round(max(float(b0["high"]), o0, c0), 2)
+
+    s1 = round(min(lo_day, ob_low * 0.9985), 2) if is_bull else round(max(lo_day, ltp * 0.991), 2)
+    r1 = round(max(hi_day, ltp * 1.006), 2) if is_bull else round(ob_high, 2)
+    r2 = round(r1 + max(0.5, r1 - ltp) * 1.1, 2) if is_bull else round(min(lo_day, ltp * 0.985), 2)
+
+    risk_base = abs(ltp - ob_low) if is_bull else abs(ob_high - ltp)
+    risk_pct = round(max(0.18, (risk_base / max(1e-6, ltp)) * 100.0), 2)
+    reward_dist = abs(r2 - ltp)
+    rr_val = round(max(1.2, min(4.8, reward_dist / max(ltp * 0.0018, risk_base))), 1)
+
+    day_pos = ((ltp - lo_day) / max(1e-6, hi_day - lo_day)) if hi_day > lo_day else (0.75 if is_bull else 0.25)
+    turnover_cr = (vol * atp) / 1e7 if vol > 0 else max(15.0, abs(chg_pct) * 45.0)
+    clv = (max(0.0, min(1.0, day_pos)) * 2.0) - 1.0
+    pressure = max(-1.0, min(1.0, clv * 0.55 + max(-1.0, min(1.0, chg_pct / 2.5)) * 0.45))
+    net_flow_cr = round(turnover_cr * pressure * 0.42, 2)
+    conv = int(min(99, max(62, round(66 + min(22, abs(chg_pct) * 5.2) + abs(pressure) * 11))))
+
+    return {
+        "symbol": symbol,
+        "label": label,
+        "sector": sector,
+        "ltp": round(ltp, 2),
+        "change": round(chg, 2),
+        "change_pct": round(chg_pct, 2),
+        "conviction": conv,
+        "buildup": _buildup_tag(chg_pct, day_pos) or ("LONG BUILD-UP" if is_bull else "SHORT BUILD-UP"),
+        "net_flow_cr": net_flow_cr,
+        "turnover_cr": round(turnover_cr, 1),
+        "vwap": vwap,
+        "vwap_delta_pct": vwap_delta_pct,
+        "ob_low": ob_low,
+        "ob_high": ob_high,
+        "support_1": s1,
+        "resistance_1": r1,
+        "resistance_2": r2,
+        "risk_pct": risk_pct,
+        "rr_str": f"1:{rr_val}",
+        "candles": series,
+    }
