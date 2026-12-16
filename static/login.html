@@ -3,43 +3,41 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quantminds — Real-Time Options Analytics &amp; Live Flow Terminal</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='17' cy='17' r='13' fill='%2312151a' stroke='%2310c96f' stroke-width='3.6'/%3E%3Crect x='10' y='18' width='3' height='7' rx='1' fill='%23ffffff'/%3E%3Crect x='15.5' y='14' width='3' height='11' rx='1' fill='%23ffffff'/%3E%3Crect x='21' y='10' width='3' height='15' rx='1' fill='%23ffffff'/%3E%3Cpath d='M21 21 L29 29' stroke='%2310c96f' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <title>Quantminds — www.Quantminds.in</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='17' cy='17' r='13' fill='%2312151a' stroke='%2310b981' stroke-width='3.6'/%3E%3Crect x='10' y='18' width='3' height='7' rx='1' fill='%23ffffff'/%3E%3Crect x='15.5' y='14' width='3' height='11' rx='1' fill='%23ffffff'/%3E%3Crect x='21' y='10' width='3' height='15' rx='1' fill='%23ffffff'/%3E%3Cpath d='M21 21 L29 29' stroke='%2310b981' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@300;400;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #050a09;
-      --bg-card: rgba(11, 18, 17, 0.88);
-      --bg-tile: rgba(17, 26, 24, 0.85);
-      --border: rgba(45, 212, 191, 0.14);
-      --border-strong: rgba(16, 201, 111, 0.42);
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --emerald: #10c96f;
-      --teal: #14b8a6;
+      --slate-950: #0f172a;
+      --slate-900: #1e293b;
+      --slate-700: #334155;
+      --slate-400: #94a3b8;
+      --slate-200: #e2e8f0;
+      --accent: #0f766e;
+      --accent-hover: #115e59;
+      --mint: #10b981;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
       font-family: "Inter", system-ui, -apple-system, sans-serif;
-      color: var(--text);
+      color: #f8fafc;
       background:
-        radial-gradient(circle at 22% 18%, rgba(16, 201, 111, 0.13), transparent 44%),
-        radial-gradient(circle at 82% 72%, rgba(20, 184, 166, 0.12), transparent 46%),
-        radial-gradient(rgba(148, 163, 184, 0.11) 1px, transparent 1px),
-        var(--bg);
-      background-size: 100% 100%, 100% 100%, 26px 26px, 100% 100%;
-      overflow-x: hidden;
+        linear-gradient(105deg, rgba(15, 23, 42, 0.72) 0%, rgba(15, 23, 42, 0.56) 52%, rgba(15, 23, 42, 0.80) 100%),
+        url("/static/hero-desk.jpg") center / cover no-repeat fixed #1e293b;
+      display: flex;
+      flex-direction: column;
     }
 
-    /* Top International Header */
+    /* Minimal Top Navigation Bar */
     .qm-nav {
-      max-width: 1320px;
+      width: 100%;
+      max-width: 1260px;
       margin: 0 auto;
-      padding: 16px 28px;
+      padding: 20px 28px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -50,259 +48,145 @@
       align-items: center;
       gap: 10px;
       text-decoration: none;
-      color: var(--text);
+      color: #ffffff;
     }
     .qm-wordmark {
       font-family: "Plus Jakarta Sans", "Inter", sans-serif;
-      font-size: 21px;
-      font-weight: 800;
-      letter-spacing: -0.025em;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
     }
-    .qm-wordmark span { color: var(--emerald); }
+    .qm-wordmark span { color: var(--mint); }
     .qm-nav-links {
       display: flex;
       align-items: center;
-      gap: 20px;
+      gap: 24px;
     }
     .qm-nav-links a {
-      color: #cbd5e1;
+      color: rgba(248, 250, 252, 0.86);
       text-decoration: none;
-      font-size: 13px;
-      font-weight: 500;
+      font-size: 12.5px;
+      font-weight: 400;
+      letter-spacing: 0.02em;
       transition: color 0.15s;
     }
-    .qm-nav-links a:hover { color: var(--emerald); }
+    .qm-nav-links a:hover { color: #ffffff; }
     .qm-nav-cta {
-      border: 1px solid rgba(16, 201, 111, 0.45);
-      background: rgba(16, 201, 111, 0.12);
-      color: #6ee7b7;
-      padding: 8px 15px;
-      border-radius: 9px;
-      font-size: 12.5px;
-      font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(15, 23, 42, 0.38);
+      color: #ffffff;
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
       cursor: pointer;
     }
-    .qm-nav-cta:hover { background: rgba(16, 201, 111, 0.22); }
+    .qm-nav-cta:hover { background: rgba(255, 255, 255, 0.14); }
 
-    /* Hero Two-Column Stage */
+    /* Centered Editorial Stage */
     .qm-hero {
-      max-width: 1320px;
-      margin: 4px auto 0;
-      padding: 10px 28px 28px;
+      width: 100%;
+      max-width: 1260px;
+      margin: auto;
+      padding: 16px 28px 36px;
       display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(380px, 440px);
-      gap: 36px;
-      align-items: start;
+      grid-template-columns: minmax(0, 1.15fr) minmax(350px, 410px);
+      gap: 44px;
+      align-items: center;
     }
 
-    .qm-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 5px 12px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: rgba(16, 201, 111, 0.08);
-      font-size: 11px;
-      font-weight: 600;
-      color: #6ee7b7;
-      margin-bottom: 14px;
-    }
-    .qm-pill-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--emerald);
-      box-shadow: 0 0 8px var(--emerald);
+    /* SMB Capital style frosted centered glass headline box */
+    .qm-glass-hero {
+      background: rgba(15, 23, 42, 0.44);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 34px 36px;
+      border-radius: 6px;
+      margin-bottom: 18px;
     }
     .qm-h1 {
       font-family: "Plus Jakarta Sans", "Inter", sans-serif;
-      font-size: clamp(32px, 3.8vw, 48px);
-      font-weight: 800;
-      line-height: 1.09;
-      letter-spacing: -0.03em;
-      margin: 0 0 10px;
+      font-size: clamp(28px, 3.3vw, 40px);
+      font-weight: 300;
+      line-height: 1.24;
+      letter-spacing: -0.015em;
+      color: #ffffff;
+      margin: 0;
     }
-    .qm-h1 .accent { color: var(--emerald); }
-    .qm-sub {
-      color: var(--muted);
-      font-size: 14.5px;
-      line-height: 1.55;
-      margin: 0 0 18px;
-      max-width: 580px;
-    }
+    .qm-h1 strong { font-weight: 600; }
 
-    /* Interactive Strategy Preview Card (matching TradeFinder/Quantal Mind dark chart preview) */
-    .qm-strat-tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-    .qm-s-pill {
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      background: rgba(15, 23, 22, 0.72);
-      color: #94a3b8;
-      border-radius: 999px;
-      padding: 5px 12px;
-      font-family: "JetBrains Mono", monospace;
-      font-size: 10.5px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      cursor: pointer;
-    }
-    .qm-s-pill.active {
-      border-color: var(--emerald);
-      background: rgba(16, 201, 111, 0.15);
-      color: #6ee7b7;
-    }
-
-    .qm-preview-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px 18px;
-      box-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
-      margin-bottom: 16px;
-    }
-    .qm-prev-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 6px;
-    }
-    .qm-prev-title {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 12.5px;
-      font-weight: 700;
-      color: #e2e8f0;
-    }
-    .qm-prev-sub {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 10px;
-      color: #64748b;
-    }
-    .qm-payoff-svg {
-      width: 100%;
-      height: 135px;
-      display: block;
-    }
-    .qm-prev-stats {
+    /* Minimal 4 Feature Strip */
+    .qm-feature-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 10px;
-      padding-top: 10px;
-      border-top: 1px solid rgba(148, 163, 184, 0.12);
-    }
-    .qm-stat-lbl {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 9.5px;
-      color: #64748b;
-      letter-spacing: 0.05em;
-      margin-bottom: 2px;
-    }
-    .qm-stat-val {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 13px;
-      font-weight: 700;
-      color: #e2e8f0;
-    }
-    .qm-stat-val.pos { color: #34d399; }
-    .qm-stat-val.neg { color: #fb7185; }
-
-    /* 4 Clean Feature Prompts Grid */
-    .qm-feature-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
     }
     .qm-feat-card {
-      background: var(--bg-tile);
-      border: 1px solid rgba(148, 163, 184, 0.13);
-      border-radius: 12px;
-      padding: 12px 14px;
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      transition: border-color 0.15s;
-    }
-    .qm-feat-card:hover { border-color: var(--border-strong); }
-    .qm-feat-ico {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      background: rgba(16, 201, 111, 0.13);
-      border: 1px solid rgba(16, 201, 111, 0.28);
-      display: grid;
-      place-items: center;
-      font-size: 14px;
-      flex-shrink: 0;
+      background: rgba(15, 23, 42, 0.54);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      border-radius: 6px;
+      padding: 12px 13px;
     }
     .qm-feat-title {
-      font-family: "Plus Jakarta Sans", "Inter", sans-serif;
-      font-size: 13px;
-      font-weight: 700;
-      color: #f1f5f9;
-      margin-bottom: 2px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #f8fafc;
+      margin-bottom: 3px;
     }
     .qm-feat-desc {
-      font-size: 11.5px;
-      color: var(--muted);
-      line-height: 1.4;
+      font-size: 11px;
+      color: #cbd5e1;
+      font-weight: 400;
     }
 
-    /* Right Auth + Broker Panel (matching Image 2) */
+    /* Right Minimal Auth Card */
     .qm-auth-card {
-      background: rgba(10, 16, 15, 0.94);
-      border: 1px solid rgba(45, 212, 191, 0.22);
-      border-radius: 16px;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
       padding: 24px 24px 20px;
-      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
-    }
-    .qm-eyebrow {
-      font-family: "JetBrains Mono", monospace;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      color: var(--emerald);
-      margin-bottom: 4px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
     }
     .qm-mode-tabs {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      margin-bottom: 14px;
-      background: #060b0a;
-      border: 1px solid #1e2d29;
-      padding: 4px;
-      border-radius: 10px;
+      gap: 4px;
+      margin-bottom: 16px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      padding: 3px;
+      border-radius: 7px;
     }
     .qm-mode-tab {
       border: none;
       background: transparent;
-      color: #94a3b8;
-      border-radius: 7px;
+      color: var(--slate-400);
+      border-radius: 5px;
       padding: 7px 10px;
       font-size: 12px;
-      font-weight: 700;
+      font-weight: 600;
       cursor: pointer;
     }
     .qm-mode-tab.active {
-      background: rgba(16, 201, 111, 0.18);
-      color: #6ee7b7;
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
     }
+
     .qm-card-h2 {
       font-family: "Plus Jakarta Sans", "Inter", sans-serif;
-      font-size: 22px;
-      font-weight: 800;
+      font-size: 19px;
+      font-weight: 600;
       margin: 0 0 4px;
-      letter-spacing: -0.02em;
+      color: #ffffff;
     }
     .qm-card-sub {
-      font-size: 12.5px;
-      color: var(--muted);
+      font-size: 12px;
+      color: var(--slate-400);
       margin: 0 0 16px;
-      line-height: 1.45;
     }
 
     .qm-field {
@@ -313,10 +197,10 @@
     }
     .qm-field label {
       font-size: 10.5px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
+      font-weight: 600;
+      letter-spacing: 0.05em;
       text-transform: uppercase;
-      color: #94a3b8;
+      color: var(--slate-400);
     }
     .qm-input-wrap {
       display: flex;
@@ -325,115 +209,101 @@
     }
     .qm-input {
       width: 100%;
-      padding: 10px 12px;
-      background: #060b0a;
-      border: 1px solid #1e2d29;
-      border-radius: 8px;
+      padding: 9px 11px;
+      background: rgba(2, 6, 23, 0.68);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: 6px;
       color: #f8fafc;
       font-family: "Inter", sans-serif;
       font-size: 13px;
       outline: none;
       transition: border-color 0.15s;
     }
-    .qm-input:focus { border-color: var(--emerald); }
+    .qm-input:focus { border-color: var(--mint); }
     .qm-mini-btn {
-      border: 1px solid #263934;
-      background: #0e1917;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(255, 255, 255, 0.05);
       color: #cbd5e1;
-      border-radius: 8px;
-      padding: 0 11px;
-      font-size: 11.5px;
-      font-weight: 600;
+      border-radius: 6px;
+      padding: 0 10px;
+      font-size: 12px;
       cursor: pointer;
-      white-space: nowrap;
     }
-    .qm-mini-btn:hover { border-color: var(--emerald); color: #6ee7b7; }
+    .qm-mini-btn:hover { color: #ffffff; border-color: rgba(255, 255, 255, 0.4); }
 
     .qm-btn-primary {
       width: 100%;
       border: none;
-      border-radius: 9px;
-      padding: 11px 16px;
-      background: linear-gradient(135deg, #10c96f, #0d9488);
-      color: #032215;
-      font-family: "Plus Jakarta Sans", "Inter", sans-serif;
-      font-size: 13.5px;
-      font-weight: 800;
+      border-radius: 6px;
+      padding: 10px 14px;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
       cursor: pointer;
       margin-top: 2px;
-      transition: filter 0.15s;
+      transition: background 0.15s;
     }
-    .qm-btn-primary:hover { filter: brightness(1.07); }
+    .qm-btn-primary:hover { background: var(--accent-hover); }
 
     .qm-sep-lbl {
       display: flex;
       align-items: center;
       gap: 10px;
-      margin: 16px 0 10px;
+      margin: 15px 0 9px;
       font-family: "JetBrains Mono", monospace;
-      font-size: 10px;
+      font-size: 9.5px;
       letter-spacing: 0.08em;
-      color: #64748b;
+      color: var(--slate-400);
       text-transform: uppercase;
     }
     .qm-sep-lbl::before, .qm-sep-lbl::after {
       content: "";
       flex: 1;
       height: 1px;
-      background: rgba(148, 163, 184, 0.14);
+      background: rgba(148, 163, 184, 0.18);
     }
 
-    /* 6-Broker Grid matching Image 2 */
     .qm-broker-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
       margin-bottom: 10px;
     }
     .qm-broker-btn {
       display: flex;
       align-items: center;
-      gap: 9px;
-      padding: 9px 11px;
-      background: #0c1413;
-      border: 1px solid #1c2b28;
-      border-radius: 9px;
-      color: #e2e8f0;
-      font-size: 12.5px;
-      font-weight: 600;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 6px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 6px;
+      color: var(--slate-200);
+      font-size: 11.5px;
+      font-weight: 500;
       cursor: pointer;
-      text-align: left;
       transition: border-color 0.15s, background 0.15s;
     }
-    .qm-broker-btn:hover { border-color: rgba(16, 201, 111, 0.45); background: #101c1a; }
+    .qm-broker-btn:hover { border-color: rgba(255, 255, 255, 0.42); background: rgba(255, 255, 255, 0.08); }
     .qm-broker-btn.selected {
-      border-color: var(--emerald);
-      background: rgba(16, 201, 111, 0.12);
+      border-color: var(--mint);
+      background: rgba(16, 185, 129, 0.14);
+      color: #ffffff;
     }
-    .qm-b-icon {
-      width: 24px;
-      height: 24px;
-      border-radius: 6px;
-      display: grid;
-      place-items: center;
-      font-size: 11px;
-      font-weight: 800;
+    .qm-b-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
       flex-shrink: 0;
-    }
-    .qm-b-tag {
-      display: block;
-      font-family: "JetBrains Mono", monospace;
-      font-size: 9px;
-      color: #6ee7b7;
-      font-weight: 600;
     }
 
     .qm-broker-panel {
-      background: #070d0c;
-      border: 1px solid rgba(16, 201, 111, 0.28);
-      border-radius: 10px;
-      padding: 11px 12px;
-      margin-bottom: 10px;
+      background: rgba(2, 6, 23, 0.62);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 7px;
+      padding: 10px;
+      margin-bottom: 9px;
       display: none;
     }
     .qm-broker-panel.open { display: block; }
@@ -442,9 +312,9 @@
       align-items: center;
       justify-content: space-between;
       font-size: 11.5px;
-      font-weight: 700;
-      color: #6ee7b7;
-      margin-bottom: 8px;
+      font-weight: 600;
+      color: #e2e8f0;
+      margin-bottom: 7px;
     }
     .qm-broker-row {
       display: grid;
@@ -454,48 +324,44 @@
     }
     .qm-broker-note {
       font-size: 10.5px;
-      color: #94a3b8;
+      color: var(--slate-400);
       margin-top: 4px;
-      line-height: 1.35;
     }
 
     .qm-later-btn {
       width: 100%;
-      padding: 9px 12px;
-      border-radius: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
       border: 1px solid rgba(148, 163, 184, 0.2);
-      background: rgba(255, 255, 255, 0.03);
-      color: #cbd5e1;
-      font-family: "JetBrains Mono", monospace;
-      font-size: 10.5px;
-      font-weight: 700;
-      letter-spacing: 0.05em;
+      background: transparent;
+      color: var(--slate-400);
+      font-size: 11px;
+      font-weight: 500;
       cursor: pointer;
     }
-    .qm-later-btn:hover { border-color: var(--emerald); color: #ffffff; }
+    .qm-later-btn:hover { color: #ffffff; border-color: rgba(255, 255, 255, 0.35); }
 
     .qm-msg {
       margin-top: 10px;
-      padding: 9px 11px;
-      border-radius: 8px;
-      font-size: 12px;
-      line-height: 1.4;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
       display: none;
     }
     .qm-msg.show { display: block; }
-    .qm-msg.ok { background: rgba(16, 201, 111, 0.13); border: 1px solid rgba(16, 201, 111, 0.4); color: #6ee7b7; }
-    .qm-msg.err { background: rgba(244, 63, 94, 0.13); border: 1px solid rgba(244, 63, 94, 0.4); color: #fda4af; }
+    .qm-msg.ok { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.38); color: #a7f3d0; }
+    .qm-msg.err { background: rgba(244, 63, 94, 0.14); border: 1px solid rgba(244, 63, 94, 0.38); color: #fecdd3; }
 
     .qm-foot {
       margin-top: 12px;
-      font-size: 11px;
-      color: #64748b;
+      font-size: 10.5px;
+      color: var(--slate-400);
       text-align: center;
-      line-height: 1.4;
     }
 
     @media (max-width: 980px) {
-      .qm-hero { grid-template-columns: 1fr; gap: 24px; }
+      .qm-hero { grid-template-columns: 1fr; gap: 22px; }
+      .qm-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .qm-nav-links a { display: none; }
     }
   </style>
@@ -503,86 +369,47 @@
 <body>
   <header class="qm-nav">
     <a href="/" class="qm-brand">
-      <svg viewBox="0 0 38 38" width="32" height="32" aria-hidden="true">
-        <circle cx="17.5" cy="17.5" r="13.5" fill="#12151a" stroke="#10c96f" stroke-width="3.6" />
+      <svg viewBox="0 0 38 38" width="28" height="28" aria-hidden="true">
+        <circle cx="17.5" cy="17.5" r="13.5" fill="#0f172a" stroke="#10b981" stroke-width="3.4" />
         <rect x="10.2" y="18.2" width="3.2" height="6.8" rx="1" fill="#ffffff" />
         <rect x="15.9" y="14.2" width="3.2" height="10.8" rx="1" fill="#ffffff" />
         <rect x="21.6" y="10.4" width="3.2" height="14.6" rx="1" fill="#ffffff" />
-        <path d="M22.2 22.2 L32 32" stroke="#10c96f" stroke-width="3.8" stroke-linecap="round" />
+        <path d="M22.2 22.2 L32 32" stroke="#10b981" stroke-width="3.6" stroke-linecap="round" />
       </svg>
       <div class="qm-wordmark">Quant<span>minds</span></div>
     </a>
     <nav class="qm-nav-links">
       <a href="#features">Options Analytics</a>
       <a href="#features">Strategy Live Excel</a>
-      <a href="#features">Money Flow</a>
+      <a href="#features">Money Flow Data</a>
       <a href="#features">Index Movers</a>
-      <button type="button" class="qm-nav-cta" onclick="document.getElementById('emailInput').focus()">Login Now</button>
+      <button type="button" class="qm-nav-cta" onclick="document.getElementById('emailInput').focus()">Sign In</button>
     </nav>
   </header>
 
   <main class="qm-hero">
-    <!-- Left Showcase Section -->
+    <!-- Left Minimal Institutional Statement + 4 Features -->
     <section>
-      <div class="qm-pill"><span class="qm-pill-dot"></span> WWW.QUANTMINDS.IN · LIVE INDIAN DERIVATIVES TERMINAL</div>
-      <h1 class="qm-h1">Real-time <span class="accent">options &amp; flow</span> analytics for Indian derivatives.</h1>
-      <p class="qm-sub">Live Options Analytics, Strategy Live Excel matrices, 222-stock Money Flow Data &amp; Index Movers — powered directly by your own Broker API.</p>
-
-      <div class="qm-strat-tabs" id="qmStratTabs">
-        <button class="qm-s-pill active" data-s="bfly" type="button">BUTTERFLY 1:2:1</button>
-        <button class="qm-s-pill" data-s="ratio" type="button">RATIO 1:3:2</button>
-        <button class="qm-s-pill" data-s="ifly" type="button">IRONFLY</button>
-        <button class="qm-s-pill" data-s="flow" type="button">MONEY FLOW</button>
-      </div>
-
-      <div class="qm-preview-card">
-        <div class="qm-prev-head">
-          <span id="prevTitle" class="qm-prev-title">BUTTERFLY 1:2:1</span>
-          <span id="prevSub" class="qm-prev-sub">PAYOFF AT EXPIRY · NIFTY LIVE SHEET</span>
-        </div>
-        <svg id="prevSvg" class="qm-payoff-svg" viewBox="0 0 600 135" preserveAspectRatio="none">
-          <line x1="0" y1="92" x2="600" y2="92" stroke="rgba(148,163,184,0.22)" stroke-width="1" />
-          <line x1="342" y1="8" x2="342" y2="128" stroke="rgba(255,255,255,0.45)" stroke-dasharray="4 4" stroke-width="1" />
-          <polygon id="prevArea" points="0,114 195,114 300,20 405,114 600,114 600,92 0,92" fill="rgba(16,201,111,0.16)" />
-          <polyline id="prevLine" points="0,114 195,114 300,20 405,114 600,114" fill="none" stroke="#10c96f" stroke-width="2.4" />
-          <circle id="prevDot" cx="342" cy="58" r="4.5" fill="#ffffff" />
-        </svg>
-        <div class="qm-prev-stats">
-          <div><div class="qm-stat-lbl" id="lblStat1">MAX PROFIT</div><div class="qm-stat-val pos" id="valStat1">+₹4,180</div></div>
-          <div><div class="qm-stat-lbl" id="lblStat2">MAX RISK</div><div class="qm-stat-val neg" id="valStat2">-₹820</div></div>
-          <div><div class="qm-stat-lbl" id="lblStat3">BREAKEVENS</div><div class="qm-stat-val" id="valStat3">25,762 / 25,938</div></div>
-          <div><div class="qm-stat-lbl" id="lblStat4">IV PERCENTILE</div><div class="qm-stat-val" id="valStat4">38</div></div>
-        </div>
+      <div class="qm-glass-hero">
+        <h1 class="qm-h1">Disciplined tools for <strong>options &amp; flow</strong> traders</h1>
       </div>
 
       <div id="features" class="qm-feature-grid">
         <div class="qm-feat-card">
-          <div class="qm-feat-ico">📊</div>
-          <div>
-            <div class="qm-feat-title">Options Analytics</div>
-            <div class="qm-feat-desc">Live Option Chain, Greeks I &amp; II, GEX Gamma Exposure &amp; 3D Vol Surface</div>
-          </div>
+          <div class="qm-feat-title">Options Analytics</div>
+          <div class="qm-feat-desc">Chain · GEX · 3D IV</div>
         </div>
         <div class="qm-feat-card">
-          <div class="qm-feat-ico">⚡</div>
-          <div>
-            <div class="qm-feat-title">Strategy Live Excel</div>
-            <div class="qm-feat-desc">Real-time Ratio, Butterfly, Broken Wing, Calendar, Iron Fly &amp; Straddle sheets</div>
-          </div>
+          <div class="qm-feat-title">Strategy Live Excel</div>
+          <div class="qm-feat-desc">Ratio · Iron Fly · Straddle</div>
         </div>
         <div class="qm-feat-card">
-          <div class="qm-feat-ico">🧱</div>
-          <div>
-            <div class="qm-feat-title">Money Flow Data</div>
-            <div class="qm-feat-desc">222 F&amp;O stocks Order-Block inflow/outflow curves &amp; candlestick zones</div>
-          </div>
+          <div class="qm-feat-title">Money Flow Data</div>
+          <div class="qm-feat-desc">222 F&amp;O Order-Block</div>
         </div>
         <div class="qm-feat-card">
-          <div class="qm-feat-ico">⚖️</div>
-          <div>
-            <div class="qm-feat-title">Index Movers</div>
-            <div class="qm-feat-desc">Live heavyweight point drivers for NIFTY, BANKNIFTY, SENSEX &amp; FINNIFTY</div>
-          </div>
+          <div class="qm-feat-title">Index Movers</div>
+          <div class="qm-feat-desc">Nifty · BankNifty · Sensex</div>
         </div>
       </div>
     </section>
@@ -591,58 +418,39 @@
     <aside class="qm-auth-card">
       <div class="qm-mode-tabs" id="qmModeTabs">
         <button id="tabSignIn" class="qm-mode-tab active" type="button">Sign In</button>
-        <button id="tabChangePw" class="qm-mode-tab" type="button">🔑 Change Password</button>
+        <button id="tabChangePw" class="qm-mode-tab" type="button">Change Password</button>
       </div>
 
       <div id="authMainStep">
-        <div class="qm-eyebrow">SIGN IN · WWW.QUANTMINDS.IN</div>
-        <h2 class="qm-card-h2">Welcome to Quantminds</h2>
-        <p class="qm-card-sub">Sign in with your email &amp; password (or 6-digit access code), and optionally connect your own Broker API.</p>
+        <h2 class="qm-card-h2">Quantminds Portal</h2>
+        <p class="qm-card-sub">Sign in with email &amp; password or 6-digit code.</p>
 
         <form id="loginForm">
           <div class="qm-field">
-            <label for="emailInput">Email Address</label>
+            <label for="emailInput">Email</label>
             <input id="emailInput" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="email" required />
           </div>
 
           <div class="qm-field">
-            <label for="secretInput">Password or 6-Digit Access Code</label>
+            <label for="secretInput">Password / 6-Digit Code</label>
             <div class="qm-input-wrap">
-              <input id="secretInput" class="qm-input" type="password" placeholder="Enter password or 6-digit code" autocomplete="current-password" />
+              <input id="secretInput" class="qm-input" type="password" placeholder="Password or 6-digit code" autocomplete="current-password" />
               <button id="togglePwBtn" class="qm-mini-btn" type="button" title="Show / Hide">👁</button>
             </div>
           </div>
 
-          <button id="signInBtn" class="qm-btn-primary" type="submit">Sign In to Quantminds</button>
+          <button id="signInBtn" class="qm-btn-primary" type="submit">Sign In</button>
         </form>
 
-        <div class="qm-sep-lbl">USE YOUR BROKER API</div>
+        <div class="qm-sep-lbl">Your Broker API</div>
 
         <div class="qm-broker-grid" id="brokerGrid">
-          <button type="button" class="qm-broker-btn" data-broker="fyers">
-            <span class="qm-b-icon" style="background:#2563eb;color:#fff;">F</span>
-            <span>FYERS <span class="qm-b-tag">LIVE API + OAUTH</span></span>
-          </button>
-          <button type="button" class="qm-broker-btn" data-broker="zerodha">
-            <span class="qm-b-icon" style="background:#0ea5e9;color:#fff;">Z</span>
-            <span>Zerodha <span class="qm-b-tag">Kite API</span></span>
-          </button>
-          <button type="button" class="qm-broker-btn" data-broker="dhan">
-            <span class="qm-b-icon" style="background:#10b981;color:#052e16;">ध</span>
-            <span>Dhan <span class="qm-b-tag">Data API</span></span>
-          </button>
-          <button type="button" class="qm-broker-btn" data-broker="arrow">
-            <span class="qm-b-icon" style="background:#f97316;color:#fff;">↗</span>
-            <span>Arrow <span class="qm-b-tag">Low Latency</span></span>
-          </button>
-          <button type="button" class="qm-broker-btn" data-broker="aliceblue">
-            <span class="qm-b-icon" style="background:#0284c7;color:#fff;">A</span>
-            <span>Alice Blue <span class="qm-b-tag">ANT API</span></span>
-          </button>
-          <button type="button" class="qm-broker-btn" data-broker="arihant">
-            <span class="qm-b-icon" style="background:#8b5cf6;color:#fff;">A+</span>
-            <span>Arihant <span class="qm-b-tag">API Key</span></span>
-          </button>
+          <button type="button" class="qm-broker-btn" data-broker="fyers"><span class="qm-b-dot" style="background:#3b82f6;"></span>FYERS</button>
+          <button type="button" class="qm-broker-btn" data-broker="zerodha"><span class="qm-b-dot" style="background:#0ea5e9;"></span>Zerodha</button>
+          <button type="button" class="qm-broker-btn" data-broker="dhan"><span class="qm-b-dot" style="background:#10b981;"></span>Dhan</button>
+          <button type="button" class="qm-broker-btn" data-broker="arrow"><span class="qm-b-dot" style="background:#f59e0b;"></span>Arrow</button>
+          <button type="button" class="qm-broker-btn" data-broker="aliceblue"><span class="qm-b-dot" style="background:#06b6d4;"></span>Alice Blue</button>
+          <button type="button" class="qm-broker-btn" data-broker="arihant"><span class="qm-b-dot" style="background:#8b5cf6;"></span>Arihant</button>
         </div>
 
         <div id="brokerPanel" class="qm-broker-panel">
@@ -654,62 +462,60 @@
             <input id="brAppId" class="qm-input" type="text" placeholder="App ID / API Key" />
             <input id="brSecretId" class="qm-input" type="password" placeholder="Secret Key" />
           </div>
-          <input id="brAccessToken" class="qm-input" type="text" placeholder="Access Token (optional — or use 1-Click Fyers OAuth after sign-in)" />
-          <div id="brokerPanelNote" class="qm-broker-note">Sign in above with your email &amp; password — your Broker API will connect immediately to stream live data into your dashboard.</div>
+          <input id="brAccessToken" class="qm-input" type="text" placeholder="Access Token (optional)" />
+          <div id="brokerPanelNote" class="qm-broker-note">Runs live data from your broker API.</div>
         </div>
 
-        <button id="connectLaterBtn" class="qm-later-btn" type="button">CONNECT WITH BROKER LATER →</button>
+        <button id="connectLaterBtn" class="qm-later-btn" type="button">Connect Broker Later →</button>
       </div>
 
-      <!-- Direct Change Password Tab Form (from 6-digit code or old password) -->
+      <!-- Direct Change Password Tab Form -->
       <div id="directChangePwStep" style="display:none;">
-        <div class="qm-eyebrow">CHANGE PASSWORD · NO MORE OTP NEEDED</div>
         <h2 class="qm-card-h2">Change Password</h2>
-        <p class="qm-card-sub">Enter your email, current password or 6-digit access code, and choose a new permanent password.</p>
+        <p class="qm-card-sub">Use your 6-digit code or old password once.</p>
 
         <form id="directChangePwForm">
           <div class="qm-field">
-            <label for="chgEmailInput">Authorized Email Address</label>
+            <label for="chgEmailInput">Email</label>
             <input id="chgEmailInput" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="email" required />
           </div>
           <div class="qm-field">
-            <label for="chgCurrentInput">6-Digit Access Code or Current Password</label>
-            <input id="chgCurrentInput" class="qm-input" type="password" placeholder="Enter 6-digit code or old password" required />
+            <label for="chgCurrentInput">6-Digit Code or Current Password</label>
+            <input id="chgCurrentInput" class="qm-input" type="password" placeholder="Code or current password" required />
           </div>
           <div class="qm-field">
-            <label for="chgNewInput">New Password (min 4 characters)</label>
-            <input id="chgNewInput" class="qm-input" type="password" minlength="4" placeholder="Enter new password" required />
+            <label for="chgNewInput">New Password</label>
+            <input id="chgNewInput" class="qm-input" type="password" minlength="4" placeholder="Min 4 characters" required />
           </div>
           <div class="qm-field">
-            <label for="chgConfirmInput">Confirm New Password</label>
-            <input id="chgConfirmInput" class="qm-input" type="password" minlength="4" placeholder="Re-enter new password" required />
+            <label for="chgConfirmInput">Confirm Password</label>
+            <input id="chgConfirmInput" class="qm-input" type="password" minlength="4" placeholder="Confirm password" required />
           </div>
           <button class="qm-btn-primary" type="submit">Update Password &amp; Sign In</button>
         </form>
       </div>
 
-      <!-- Post-6-Digit-Code Set / Change Password Step -->
+      <!-- Post-6-Digit-Code Set Password Step -->
       <div id="setPwCard" style="display:none;">
-        <div class="qm-eyebrow">VERIFIED · NO MORE OTP NEEDED</div>
-        <h2 class="qm-card-h2">Create Your Password</h2>
-        <p id="setPwSub" class="qm-card-sub">Set a permanent password for your account so next time you can sign in with Email + Password instead of a 6-digit code.</p>
+        <h2 class="qm-card-h2">Create Password</h2>
+        <p id="setPwSub" class="qm-card-sub">Set a password so no 6-digit code is needed next time.</p>
 
         <form id="postLoginPwForm">
           <div class="qm-field">
-            <label for="newPwInput">New Password (min 4 characters)</label>
-            <input id="newPwInput" class="qm-input" type="password" minlength="4" placeholder="Enter your new password" required />
+            <label for="newPwInput">New Password</label>
+            <input id="newPwInput" class="qm-input" type="password" minlength="4" placeholder="Min 4 characters" required />
           </div>
           <div class="qm-field">
             <label for="confirmPwInput">Confirm Password</label>
-            <input id="confirmPwInput" class="qm-input" type="password" minlength="4" placeholder="Re-enter your new password" required />
+            <input id="confirmPwInput" class="qm-input" type="password" minlength="4" placeholder="Confirm password" required />
           </div>
           <button class="qm-btn-primary" type="submit">Save Password &amp; Enter Quantminds</button>
         </form>
-        <button id="skipSetPwBtn" class="qm-later-btn" type="button" style="margin-top:8px;">SKIP &amp; CONTINUE TO DASHBOARD →</button>
+        <button id="skipSetPwBtn" class="qm-later-btn" type="button" style="margin-top:8px;">Skip →</button>
       </div>
 
       <div id="statusMsg" class="qm-msg"></div>
-      <div class="qm-foot">Quantminds.in is an analytics platform and does not provide investment advice.</div>
+      <div class="qm-foot">www.Quantminds.in · Analytics platform only</div>
     </aside>
   </main>
 
@@ -721,74 +527,6 @@
     const emailEl = document.getElementById("emailInput");
     const secretEl = document.getElementById("secretInput");
     let selectedBroker = "";
-
-    const STRAT_PREVIEWS = {
-      bfly: {
-        title: "BUTTERFLY 1:2:1",
-        sub: "PAYOFF AT EXPIRY · NIFTY LIVE SHEET",
-        pts: "0,114 195,114 300,20 405,114 600,114",
-        area: "0,114 195,114 300,20 405,114 600,114 600,92 0,92",
-        dot: [342, 58],
-        s1: ["MAX PROFIT", "+₹4,180", "pos"],
-        s2: ["MAX RISK", "-₹820", "neg"],
-        s3: ["BREAKEVENS", "25,762 / 25,938", ""],
-        s4: ["IV PERCENTILE", "38", ""],
-      },
-      ratio: {
-        title: "RATIO 1:3:2",
-        sub: "LIVE RATIO SPREAD · NIFTY WEEKLY",
-        pts: "0,82 220,82 320,18 430,82 600,122",
-        area: "0,82 220,82 320,18 430,82 600,122 600,92 0,92",
-        dot: [320, 18],
-        s1: ["NET CREDIT", "+₹2,450", "pos"],
-        s2: ["MARGIN EST.", "₹1.42L", ""],
-        s3: ["UPPER BEP", "26,185", ""],
-        s4: ["STRADDLE DIFF", "+133.3", "pos"],
-      },
-      ifly: {
-        title: "IRONFLY · CURRENT & NEXT WEEK",
-        sub: "DEFINED RISK STRADDLE · HEDGED WINGS",
-        pts: "0,110 180,110 300,24 420,110 600,110",
-        area: "0,110 180,110 300,24 420,110 600,110 600,92 0,92",
-        dot: [300, 24],
-        s1: ["MAX PROFIT", "+₹8,940", "pos"],
-        s2: ["MAX RISK", "-₹3,560", "neg"],
-        s3: ["WING WIDTH", "400 PTS", ""],
-        s4: ["R:R RATIO", "1 : 2.51", "pos"],
-      },
-      flow: {
-        title: "ORDER-BLOCK MONEY FLOW (222 F&O)",
-        sub: "INSTITUTIONAL INFLOW / OUTFLOW · LIVE",
-        pts: "0,92 95,78 190,62 290,70 400,36 510,28 600,18",
-        area: "0,92 95,78 190,62 290,70 400,36 510,28 600,18 600,92 0,92",
-        dot: [510, 28],
-        s1: ["NET INFLOW", "+₹1,840 Cr", "pos"],
-        s2: ["BREADTH", "146 ▲ / 76 ▼", ""],
-        s3: ["TOP SECTOR", "DEFENCE +1.9%", "pos"],
-        s4: ["INDEX DRIVER", "HDFCBANK +42", "pos"],
-      },
-    };
-
-    document.getElementById("qmStratTabs").addEventListener("click", (e) => {
-      const btn = e.target.closest(".qm-s-pill");
-      if (!btn) return;
-      document.querySelectorAll(".qm-s-pill").forEach((x) => x.classList.toggle("active", x === btn));
-      const d = STRAT_PREVIEWS[btn.dataset.s];
-      if (!d) return;
-      document.getElementById("prevTitle").textContent = d.title;
-      document.getElementById("prevSub").textContent = d.sub;
-      document.getElementById("prevLine").setAttribute("points", d.pts);
-      document.getElementById("prevArea").setAttribute("points", d.area);
-      document.getElementById("prevDot").setAttribute("cx", String(d.dot[0]));
-      document.getElementById("prevDot").setAttribute("cy", String(d.dot[1]));
-      [1, 2, 3, 4].forEach((i) => {
-        const [lbl, val, cls] = d[`s${i}`];
-        document.getElementById(`lblStat${i}`).textContent = lbl;
-        const vEl = document.getElementById(`valStat${i}`);
-        vEl.textContent = val;
-        vEl.className = `qm-stat-val ${cls}`;
-      });
-    });
 
     function showMsg(text, ok) {
       msgEl.textContent = text;
@@ -805,12 +543,12 @@
       selectedBroker = btn.dataset.broker;
       document.querySelectorAll(".qm-broker-btn").forEach((b) => b.classList.toggle("selected", b === btn));
       document.getElementById("brokerPanel").classList.add("open");
-      const names = { fyers: "FYERS", zerodha: "Zerodha Kite", dhan: "Dhan", arrow: "Arrow", aliceblue: "Alice Blue", arihant: "Arihant" };
-      document.getElementById("brokerPanelTitle").textContent = `Connect ${names[selectedBroker] || selectedBroker} API`;
+      const names = { fyers: "FYERS", zerodha: "Zerodha", dhan: "Dhan", arrow: "Arrow", aliceblue: "Alice Blue", arihant: "Arihant" };
+      document.getElementById("brokerPanelTitle").textContent = `${names[selectedBroker] || selectedBroker} API`;
       document.getElementById("brokerPanelNote").textContent =
         selectedBroker === "fyers"
-          ? "FYERS streams live NSE/BSE option chains & ticks from your own account immediately after sign-in."
-          : `Enter your ${names[selectedBroker]} API credentials to bind them to your profile (FYERS live feed runs natively today; additional broker adapters activate when connected inside the terminal).`;
+          ? "Live NSE/BSE feed streams from your FYERS API."
+          : `Saves ${names[selectedBroker]} credentials to your profile.`;
     });
 
     document.getElementById("brokerCloseBtn").addEventListener("click", () => {
@@ -860,11 +598,11 @@
       const newPw = document.getElementById("chgNewInput").value.trim();
       const confirmPw = document.getElementById("chgConfirmInput").value.trim();
       if (newPw.length < 4) {
-        showMsg("New password must be at least 4 characters.", false);
+        showMsg("Password must be at least 4 characters.", false);
         return;
       }
       if (newPw !== confirmPw) {
-        showMsg("New passwords do not match.", false);
+        showMsg("Passwords do not match.", false);
         return;
       }
       try {
@@ -878,10 +616,10 @@
           showMsg(body.detail || "Unable to update password.", false);
           return;
         }
-        showMsg("Password updated! Signing you in to Quantminds...", true);
+        showMsg("Password updated. Entering Quantminds...", true);
         window.location.replace(nextUrl);
       } catch (err) {
-        showMsg("Failed to contact server.", false);
+        showMsg("Server unavailable.", false);
       }
     });
 
@@ -894,8 +632,7 @@
       document.getElementById("authMainStep").style.display = "none";
       document.getElementById("directChangePwStep").style.display = "none";
       document.getElementById("setPwCard").style.display = "block";
-      document.getElementById("setPwSub").textContent =
-        `Signed in as ${user?.email || ""}. Set a permanent password now so you don't need a 6-digit code next time.`;
+      document.getElementById("setPwSub").textContent = `${user?.email || ""} · Set a permanent password.`;
       msgEl.className = "qm-msg";
       document.getElementById("newPwInput").focus();
     }
@@ -922,7 +659,7 @@
         showMsg(body.detail || "Unable to save password.", false);
         return;
       }
-      showMsg("Password saved! Next time sign in with Email + Password. Entering Quantminds...", true);
+      showMsg("Password saved. Entering Quantminds...", true);
       window.location.replace(nextUrl);
     });
 
@@ -931,7 +668,7 @@
     });
 
     async function completeInvite(token) {
-      showMsg("Verifying your Quantminds invite link...", true);
+      showMsg("Verifying invite...", true);
       try {
         const res = await fetch("/api/auth/verify", {
           method: "POST",
@@ -940,12 +677,12 @@
         });
         const body = await res.json();
         if (!res.ok) {
-          showMsg(body.detail || "Invite link is invalid or revoked.", false);
+          showMsg(body.detail || "Invalid or revoked link.", false);
           return;
         }
         showPostOtpPasswordPrompt(body.user, !body.user?.has_password);
       } catch (err) {
-        showMsg("Unable to verify invite link right now.", false);
+        showMsg("Unable to verify link.", false);
       }
     }
 
@@ -953,7 +690,7 @@
       const email = emailEl.value.trim();
       const val = secretEl.value.trim();
       if (!email || !val) {
-        showMsg("Enter your email address and password (or 6-digit access code).", false);
+        showMsg("Enter email and password or code.", false);
         return;
       }
       try {
@@ -964,14 +701,14 @@
         });
         const body = await res.json();
         if (!res.ok) {
-          showMsg(body.detail || "Invalid email or password.", false);
+          showMsg(body.detail || "Invalid credentials.", false);
           return;
         }
         await saveSelectedBrokerIfFilled();
         const usedSixDigitCode = /^\d{6}$/.test(val);
         showPostOtpPasswordPrompt(body.user, usedSixDigitCode);
       } catch (err) {
-        showMsg("Unable to sign in right now.", false);
+        showMsg("Unable to sign in.", false);
       }
     }
 
