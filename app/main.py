@@ -346,12 +346,18 @@ async def _build_payload(
 
 
 @app.get("/", response_class=HTMLResponse)
-async def root() -> HTMLResponse:
+async def root(request: Request) -> HTMLResponse:
     index_file = STATIC_DIR / "index.html"
-    return HTMLResponse(
+    resp = HTMLResponse(
         index_file.read_text(encoding="utf-8"),
         headers={"Cache-Control": "no-store"},
     )
+    supplied_key = (request.query_params.get("admin_key") or "").strip()
+    if config.admin_key and supplied_key == config.admin_key and config.admin_email:
+        adm_user = users.ensure_admin_email(config.admin_email)
+        if adm_user:
+            _set_session_cookie(resp, request, adm_user)
+    return resp
 
 
 @app.get("/chart", response_class=HTMLResponse)
@@ -1115,7 +1121,9 @@ async def reorder_watchlist_items(slot: int, body: WatchlistReorderRequest) -> d
 async def websocket_stream(websocket: WebSocket) -> None:
     if config.require_auth:
         ws_user = users.verify_session_token(websocket.cookies.get(SESSION_COOKIE_NAME))
-        if not ws_user:
+        ws_key = (websocket.query_params.get("admin_key") or "").strip()
+        key_ok = bool(config.admin_key and ws_key == config.admin_key)
+        if not ws_user and not key_ok:
             await websocket.close(code=4401)
             return
     await websocket.accept()

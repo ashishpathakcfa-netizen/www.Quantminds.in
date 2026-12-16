@@ -1379,7 +1379,11 @@ async function fetchStateRest() {
 
 function connectWebSocket() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  const k = getAdminKey();
+  const wsUrl = k
+    ? `${proto}://${location.host}/ws?admin_key=${encodeURIComponent(k)}`
+    : `${proto}://${location.host}/ws`;
+  const ws = new WebSocket(wsUrl);
   state.ws = ws;
 
   ws.onopen = () => {

@@ -101,3 +101,12 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
     )
     assert r_rev.status_code == 200
     assert member_client.get("/api/state?index=NIFTY").status_code == 401
+
+    # 9. Admin can bootstrap session seamlessly via /?admin_key=... including WebSocket
+    key_client = TestClient(main_mod.app)
+    r_boot = key_client.get("/?admin_key=secret-admin-key")
+    assert r_boot.status_code == 200
+    assert key_client.get("/api/admin/users").status_code == 200
+    with key_client.websocket_connect("/ws") as ws:
+        ws_msg = ws.receive_json()
+        assert ws_msg["active_index"] == "NIFTY"
