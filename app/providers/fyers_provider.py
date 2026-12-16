@@ -682,12 +682,16 @@ class FyersProvider:
                     cached_q = self._quote_cache.get(s, (None, {}))[1]
                     low_val = float(t.get("low") or 0.0) or float(cached_q.get("low") or t["ltp"])
                     high_val = float(t.get("high") or 0.0) or float(cached_q.get("high") or t["ltp"])
+                    vol_val = int(t.get("volume") or 0) or int(cached_q.get("volume") or 0)
+                    atp_val = float(cached_q.get("atp") or t["ltp"])
                     out[s] = {
                         "ltp": round(t["ltp"], 2),
                         "change": round(t["change"], 2),
                         "change_pct": round(t["change_pct"], 2),
                         "low": round(min(low_val, t["ltp"]), 2),
                         "high": round(max(high_val, t["ltp"]), 2),
+                        "volume": vol_val,
+                        "atp": round(atp_val, 2),
                     }
                 elif s in self._quote_cache:
                     ts, q = self._quote_cache[s]
@@ -720,12 +724,16 @@ class FyersProvider:
                     chg_pct = float(v.get("chp") or 0.0)
                     low_p = float(v.get("low_price") or ltp)
                     high_p = float(v.get("high_price") or ltp)
+                    vol_p = int(v.get("volume") or 0)
+                    atp_p = float(v.get("atp") or ltp)
                     q_obj = {
                         "ltp": round(ltp, 2),
                         "change": round(chg, 2),
                         "change_pct": round(chg_pct, 2),
                         "low": round(min(low_p, ltp), 2),
                         "high": round(max(high_p, ltp), 2),
+                        "volume": vol_p,
+                        "atp": round(atp_p, 2),
                     }
                     out[sym] = q_obj
                     with self._lock:

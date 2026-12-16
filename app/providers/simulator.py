@@ -167,7 +167,17 @@ class MarketSimulator:
             pct = round((chg / op) * 100.0, 2) if op else 0.0
             lo = round(min(op, ltp) * 0.996, 2)
             hi = round(max(op, ltp) * 1.005, 2)
-            out[sym] = {"ltp": round(ltp, 2), "change": chg, "change_pct": pct, "low": lo, "high": hi}
+            h_vol = sum((idx + 1) * ord(ch) for idx, ch in enumerate(u_sym))
+            sim_vol = int((450000 + (h_vol % 3200000)) * (1.0 + min(2.0, abs(pct) * 0.35)))
+            out[sym] = {
+                "ltp": round(ltp, 2),
+                "change": chg,
+                "change_pct": pct,
+                "low": lo,
+                "high": hi,
+                "volume": sim_vol,
+                "atp": round((lo + hi + ltp) / 3.0, 2),
+            }
         return out
 
     def _build_expiries(self, spec: IndexSpec) -> list[ExpiryInfo]:

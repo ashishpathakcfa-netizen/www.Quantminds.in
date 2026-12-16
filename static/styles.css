@@ -4282,29 +4282,33 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
   padding: 8px 10px;
   gap: 6px;
   border-radius: 10px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   min-height: calc(100vh - 64px);
   overflow: hidden;
   position: relative;
 }
 .ob-top-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 210px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 10px;
   align-items: stretch;
-  height: 78px;
+  min-height: 78px;
   flex-shrink: 0;
 }
 .ob-top-left {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 .ob-search-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 .ob-search-box {
   display: inline-flex;
@@ -4314,7 +4318,7 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
   border: 1px solid #1e293b;
   border-radius: 6px;
   padding: 3px 8px;
-  width: 245px;
+  width: 215px;
 }
 .ob-search-ico { font-size: 11px; opacity: 0.7; }
 .ob-search-box input {
@@ -4338,15 +4342,15 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
 .ob-mini-icon:hover { border-color: #22c55e; color: #22c55e; }
 .ob-filter-pills {
   display: inline-flex;
-  gap: 4px;
+  gap: 3px;
 }
 .ob-f-pill {
   border: 1px solid #1e293b;
   background: #0b1019;
   color: #94a3b8;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  padding: 3px 8px;
+  padding: 3px 7px;
   border-radius: 5px;
   cursor: pointer;
 }
@@ -4369,34 +4373,61 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
   height: 100%;
   display: block;
 }
-.ob-breadth-counters {
+.ob-hud-card {
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: space-between;
   gap: 4px;
   background: #080c14;
   border: 1px solid #1e293b;
   border-radius: 8px;
-  padding: 6px 12px;
+  padding: 6px 10px;
 }
-.ob-cnt-block {
+.ob-funds-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+}
+.ob-fund-stat {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.ob-fund-stat.net { text-align: center; }
+.ob-fund-stat.bear { text-align: right; }
+.ob-hud-lbl {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #64748b;
+}
+.ob-fund-stat strong { font-size: 12px; font-weight: 800; }
+.ob-fund-stat.bull strong, .ob-hud-breadth .bull { color: #22c55e; }
+.ob-fund-stat.bear strong, .ob-hud-breadth .bear { color: #f43f5e; }
+.ob-fund-stat.net strong.pos { color: #4ade80; }
+.ob-fund-stat.net strong.neg { color: #fb7185; }
+.ob-hud-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: #0f172a;
+  display: flex;
+  overflow: hidden;
+}
+.ob-hud-in-fill { background: #22c55e; height: 100%; }
+.ob-hud-out-fill { background: #f43f5e; height: 100%; }
+.ob-hud-breadth {
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-.ob-cnt-lbl {
   font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
+  font-weight: 700;
 }
-.ob-cnt-block.bull .ob-cnt-lbl, .ob-cnt-block.bull .ob-cnt-num { color: #22c55e; }
-.ob-cnt-block.bear .ob-cnt-lbl, .ob-cnt-block.bear .ob-cnt-num { color: #f43f5e; }
-.ob-cnt-num { font-size: 20px; font-weight: 800; line-height: 1; }
 
 /* 3-Zone Main Flow Stage */
 .ob-main-stage {
   display: grid;
-  grid-template-columns: minmax(0, 1.32fr) 74px minmax(360px, 1fr);
+  grid-template-columns: minmax(0, 1.24fr) 58px minmax(330px, 0.96fr);
   flex: 1;
   min-height: 520px;
   gap: 0;
@@ -4520,13 +4551,20 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
 }
 .ob-sc-foot {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   font-size: 8.5px;
   font-weight: 800;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   color: rgba(255, 255, 255, 0.85);
   z-index: 2;
-  min-height: 11px;
+  min-height: 12px;
 }
+.ob-sc-flow { font-weight: 800; }
+.ob-stock-card.bull .ob-sc-flow { color: #86efac; }
+.ob-stock-card.bear .ob-sc-flow { color: #fda4af; }
 .ob-tooltip {
   position: fixed;
   z-index: 90;

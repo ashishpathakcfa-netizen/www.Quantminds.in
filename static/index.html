@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216t" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216u" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -1233,23 +1233,27 @@
         </div>
       </section>
 
-      <!-- VIEW 10: ORDER-BLOCK TERMINAL (218 F&O MARKET FLOW MAP matching order-block.com) -->
+      <!-- VIEW 10: ORDER-BLOCK TERMINAL (222 F&O MARKET FLOW MAP + LIVE FUNDS INFLOW/OUTFLOW) -->
       <section id="view-orderblock" class="view-panel ob-term">
-        <!-- Top Header: Search + Sector Money Flow Ribbon + Bullish / Bearish Breadth Counters -->
+        <!-- Top Header: Search + Sort/Filters + Live Funds In/Out & Bullish/Bearish HUD -->
         <div class="ob-top-strip">
           <div class="ob-top-left">
             <div class="ob-search-row">
               <div class="ob-search-box">
                 <span class="ob-search-ico">🔍</span>
-                <input id="obSearchInput" type="text" placeholder="Search 218 stocks" autocomplete="off" />
-                <button id="obRefreshBtn" class="ob-mini-icon" type="button" title="Refresh Live F&O Flow">↻</button>
+                <input id="obSearchInput" type="text" placeholder="Search 222 F&amp;O stocks..." autocomplete="off" />
+                <button id="obRefreshBtn" class="ob-mini-icon" type="button" title="Refresh Live Funds Flow">↻</button>
+              </div>
+              <div class="ob-filter-pills" id="obSortPills" title="Rank stocks by Live Funds Flow (₹ Cr) or % Change">
+                <button class="ob-f-pill active" data-sort="flow" type="button">₹ Money Flow</button>
+                <button class="ob-f-pill" data-sort="pct" type="button">% Change</button>
               </div>
               <div class="ob-filter-pills" id="obBuildupPills">
                 <button class="ob-f-pill active" data-filter="ALL" type="button">ALL</button>
-                <button class="ob-f-pill" data-filter="BULL" type="button">BULLISH</button>
-                <button class="ob-f-pill" data-filter="BEAR" type="button">BEARISH</button>
-                <button class="ob-f-pill" data-filter="LBU" type="button">LONG BUILD</button>
-                <button class="ob-f-pill" data-filter="SBU" type="button">SHORT BUILD</button>
+                <button class="ob-f-pill" data-filter="BULL" type="button">BULL</button>
+                <button class="ob-f-pill" data-filter="BEAR" type="button">BEAR</button>
+                <button class="ob-f-pill" data-filter="LBU" type="button">LBU</button>
+                <button class="ob-f-pill" data-filter="SBU" type="button">SBU</button>
               </div>
             </div>
             <div class="ob-top-ribbon-wrap">
@@ -1257,14 +1261,29 @@
             </div>
           </div>
 
-          <div class="ob-breadth-counters">
-            <div class="ob-cnt-block bull">
-              <span class="ob-cnt-lbl">▲ BULLISH</span>
-              <strong id="obBullCnt" class="ob-cnt-num mono">--</strong>
+          <div class="ob-hud-card">
+            <div class="ob-funds-row">
+              <div class="ob-fund-stat bull">
+                <span class="ob-hud-lbl">FUNDS IN</span>
+                <strong id="obFundsInVal" class="mono">+₹-- Cr</strong>
+              </div>
+              <div class="ob-fund-stat net">
+                <span class="ob-hud-lbl">NET FLOW</span>
+                <strong id="obFundsNetVal" class="mono">₹-- Cr</strong>
+              </div>
+              <div class="ob-fund-stat bear">
+                <span class="ob-hud-lbl">FUNDS OUT</span>
+                <strong id="obFundsOutVal" class="mono">-₹-- Cr</strong>
+              </div>
             </div>
-            <div class="ob-cnt-block bear">
-              <span class="ob-cnt-lbl">▼ BEARISH</span>
-              <strong id="obBearCnt" class="ob-cnt-num mono">--</strong>
+            <div class="ob-hud-meter">
+              <div id="obHudInFill" class="ob-hud-in-fill" style="width:50%"></div>
+              <div id="obHudOutFill" class="ob-hud-out-fill" style="width:50%"></div>
+            </div>
+            <div class="ob-hud-breadth">
+              <span class="bull">▲ BULLISH <strong id="obBullCnt" class="mono">--</strong></span>
+              <span id="obFlowRatioTxt" class="mono muted-lbl">50% IN / 50% OUT</span>
+              <span class="bear">▼ BEARISH <strong id="obBearCnt" class="mono">--</strong></span>
             </div>
           </div>
         </div>
@@ -1444,6 +1463,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216t"></script>
+  <script src="/static/app.js?v=20261216u"></script>
 </body>
 </html>

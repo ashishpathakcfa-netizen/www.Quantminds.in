@@ -95,6 +95,7 @@ const state = {
   moversData: null,
   obSearch: "",
   obFilter: "ALL",
+  obSort: "flow",
   obHoverSym: null,
   obData: null,
 };
@@ -3756,21 +3757,31 @@ function getFilteredObLists(data) {
   const f = state.obFilter || "ALL";
   const matches = (s) => {
     if (q && !s.label.includes(q) && !s.sector.includes(q)) return false;
-    if (f === "BULL") return s.change_pct >= 0;
-    if (f === "BEAR") return s.change_pct < 0;
+    if (f === "BULL") return s.change_pct >= 0 || s.net_flow_cr >= 0;
+    if (f === "BEAR") return s.change_pct < 0 || s.net_flow_cr < 0;
     if (f === "LBU") return s.buildup === "LONG BUILD-UP";
     if (f === "SBU") return s.buildup === "SHORT BUILD-UP";
     return true;
   };
-  const bullList = (data.bullish_top || []).filter(matches);
-  const bearList = (data.bearish_top || []).filter(matches);
+  const baseBull = state.obSort === "flow" ? data.inflow_leaders || data.bullish_top || [] : data.bullish_top || [];
+  const baseBear = state.obSort === "flow" ? data.outflow_leaders || data.bearish_top || [] : data.bearish_top || [];
+  const bullList = baseBull.filter(matches);
+  const bearList = baseBear.filter(matches);
   if (q) {
-    const extraBull = (data.stocks || []).filter((s) => s.change_pct >= 0 && matches(s) && !bullList.some((x) => x.symbol === s.symbol));
-    const extraBear = (data.stocks || []).filter((s) => s.change_pct < 0 && matches(s) && !bearList.some((x) => x.symbol === s.symbol));
+    const extraBull = (data.stocks || []).filter((s) => s.net_flow_cr >= 0 && matches(s) && !bullList.some((x) => x.symbol === s.symbol));
+    const extraBear = (data.stocks || []).filter((s) => s.net_flow_cr < 0 && matches(s) && !bearList.some((x) => x.symbol === s.symbol));
     bullList.push(...extraBull);
     bearList.push(...extraBear);
   }
   return { bullList: bullList.slice(0, 24), bearList: bearList.slice(0, 24) };
+}
+
+function fmtCr(v) {
+  const n = Number(v || 0);
+  const sign = n > 0 ? "+" : n < 0 ? "-" : "";
+  const a = Math.abs(n);
+  if (a >= 1000) return `${sign}₹${(a / 1000).toFixed(2)}K Cr`;
+  return `${sign}₹${a.toFixed(1)} Cr`;
 }
 
 function cardSparkSvg(curve, isBull) {
@@ -3795,16 +3806,34 @@ function renderOrderBlockView(data) {
   document.getElementById("obBullCnt").textContent = String(data.bullish_count ?? 0);
   document.getElementById("obBearCnt").textContent = String(data.bearish_count ?? 0);
 
+  const inCr = Number(data.total_inflow_cr || 0);
+  const outCr = Number(data.total_outflow_cr || 0);
+  const netCr = Number(data.net_market_flow_cr || 0);
+  const inPct = Number(data.inflow_share_pct ?? 50);
+  const outPct = Number(data.outflow_share_pct ?? 50);
+
+  document.getElementById("obFundsInVal").textContent = `+₹${fmtNum(inCr, 0)} Cr`;
+  document.getElementById("obFundsOutVal").textContent = `-₹${fmtNum(outCr, 0)} Cr`;
+  const netEl = document.getElementById("obFundsNetVal");
+  if (netEl) {
+    netEl.textContent = `${netCr >= 0 ? "+" : "-"}₹${fmtNum(Math.abs(netCr), 0)} Cr`;
+    netEl.className = `mono ${netCr >= 0 ? "pos" : "neg"}`;
+  }
+  document.getElementById("obHudInFill").style.width = `${inPct}%`;
+  document.getElementById("obHudOutFill").style.width = `${outPct}%`;
+  document.getElementById("obFlowRatioTxt").textContent = `${fmtNum(inPct, 0)}% IN / ${fmtNum(outPct, 0)}% OUT`;
+
   const railBadge = document.getElementById("robRailBadge");
   if (railBadge) {
-    railBadge.textContent = `${data.bullish_count ?? 0}▲ ${data.bearish_count ?? 0}▼`;
-    railBadge.className = `rm-badge ${(data.bullish_count || 0) >= (data.bearish_count || 0) ? "pos" : "neg"}`;
+    railBadge.textContent = `${netCr >= 0 ? "+" : "-"}${fmtNum(Math.abs(netCr), 0)}Cr`;
+    railBadge.className = `rm-badge ${netCr >= 0 ? "pos" : "neg"}`;
   }
 
   const { bullList, bearList } = getFilteredObLists(data);
   const renderCard = (s, isBull) => {
     const act = state.obHoverSym === s.symbol ? "active" : "";
     const sign = s.change_pct >= 0 ? "+" : "";
+    const flowTag = `${s.net_flow_cr >= 0 ? "+" : "-"}₹${fmtNum(Math.abs(s.net_flow_cr || 0), 1)}Cr ${s.net_flow_cr >= 0 ? "IN" : "OUT"}`;
     return `
       <div class="ob-stock-card ${isBull ? "bull" : "bear"} ${act}" data-symbol="${s.symbol}" data-label="${s.label}">
         ${cardSparkSvg(s.curve, isBull)}
@@ -3816,7 +3845,10 @@ function renderOrderBlockView(data) {
           <span class="ob-sc-pct mono">${sign}${fmtNum(s.change_pct, 2)}%</span>
           <span class="ob-sc-ltp mono">₹${fmtNum(s.ltp, 1)}</span>
         </div>
-        <div class="ob-sc-foot">${s.buildup || s.sector}</div>
+        <div class="ob-sc-foot">
+          <span class="ob-sc-flow mono">${flowTag}</span>
+          <span>${s.buildup ? s.buildup.replace(" BUILD-UP", "") : s.sector}</span>
+        </div>
       </div>`;
   };
 
@@ -3913,12 +3945,13 @@ function drawOrderBlockFlowCanvas(data) {
   const sectors = data.sectors || [];
   if (!stocks.length) return;
 
-  const spineW = 54;
+  const spineW = 50;
   const spineX = W - spineW - 2;
   const spineT = 8;
-  const spineH = H - 28;
-  const axisX = 112;
-  const originX = axisX + 12;
+  const spineH = H - 24;
+  const pillW = Math.min(156, Math.max(124, Math.floor(W * 0.25)));
+  const axisX = pillW + 8;
+  const originX = axisX + 10;
 
   const bullCount = data.bullish_count || 0;
   const zeroRatio = Math.max(0.12, Math.min(0.88, bullCount / stocks.length));
@@ -3933,7 +3966,7 @@ function drawOrderBlockFlowCanvas(data) {
   ctx.lineTo(spineX, zeroY);
   ctx.stroke();
 
-  // Sector Pills stacked cleanly on far-left column (bullish above zeroY, bearish below zeroY)
+  // Sector Pills stacked cleanly on far-left column showing BOTH % and Live Fund Flow (₹ Cr)
   const bullSecs = sectors.filter((s) => s.avg_pct >= 0);
   const bearSecs = sectors.filter((s) => s.avg_pct < 0);
   const drawSecPills = (list, yTop, yBot, isBull) => {
@@ -3943,14 +3976,16 @@ function drawOrderBlockFlowCanvas(data) {
       const y = yTop + ((idx + 0.5) / n) * span;
       ctx.fillStyle = isBull ? "rgba(16, 185, 129, 0.16)" : "rgba(244, 63, 94, 0.14)";
       ctx.strokeStyle = isBull ? "rgba(34, 197, 94, 0.5)" : "rgba(244, 63, 94, 0.45)";
-      ctx.fillRect(4, y - 8, 102, 15);
-      ctx.strokeRect(4, y - 8, 102, 15);
+      ctx.fillRect(4, y - 8, pillW, 15);
+      ctx.strokeRect(4, y - 8, pillW, 15);
       ctx.font = 'bold 8.5px "Inter", sans-serif';
       ctx.fillStyle = isBull ? "#4ade80" : "#fb7185";
       ctx.textAlign = "left";
       ctx.fillText(sec.name.slice(0, 9), 7, y + 3);
       ctx.textAlign = "right";
-      ctx.fillText(`${sec.avg_pct >= 0 ? "+" : ""}${fmtNum(sec.avg_pct, 2)}%`, 103, y + 3);
+      const sf = Number(sec.net_flow_cr || 0);
+      const sfStr = `${sf >= 0 ? "+" : "-"}${Math.abs(sf) >= 100 ? Math.round(Math.abs(sf)) : Math.abs(sf).toFixed(0)}Cr`;
+      ctx.fillText(`${sec.avg_pct >= 0 ? "+" : ""}${fmtNum(sec.avg_pct, 1)}% · ${sfStr}`, pillW, y + 3);
 
       // Subtle guide curve to spine cluster
       ctx.strokeStyle = isBull ? "rgba(34, 197, 94, 0.22)" : "rgba(59, 130, 246, 0.18)";
@@ -4094,6 +4129,13 @@ function setupOrderBlockEventHandlers() {
     state.obSearch = e.target.value;
     if (state.obData) renderOrderBlockView(state.obData);
   });
+  document.getElementById("obSortPills")?.addEventListener("click", (e) => {
+    const b = e.target.closest(".ob-f-pill");
+    if (!b) return;
+    state.obSort = b.dataset.sort;
+    document.querySelectorAll("#obSortPills .ob-f-pill").forEach((x) => x.classList.toggle("active", x === b));
+    if (state.obData) renderOrderBlockView(state.obData);
+  });
   document.getElementById("obBuildupPills")?.addEventListener("click", (e) => {
     const b = e.target.closest(".ob-f-pill");
     if (!b) return;
@@ -4112,7 +4154,7 @@ function setupOrderBlockEventHandlers() {
     const s = (state.obData?.stocks || []).find((x) => x.symbol === card.dataset.symbol);
     if (s && tip) {
       tip.classList.remove("hidden");
-      tip.innerHTML = `<strong>${s.label}</strong> (${s.sector})<br/>LTP ₹${fmtNum(s.ltp, 2)} · <span class="${s.change_pct >= 0 ? "pos" : "neg"}">${s.change_pct >= 0 ? "+" : ""}${fmtNum(s.change_pct, 2)}%</span><br/>Rank #${s.rank}/${state.obData?.total_stocks || 0} ${s.buildup ? `· ${s.buildup}` : ""}`;
+      tip.innerHTML = `<strong>${s.label}</strong> (${s.sector})<br/>LTP ₹${fmtNum(s.ltp, 2)} · <span class="${s.change_pct >= 0 ? "pos" : "neg"}">${s.change_pct >= 0 ? "+" : ""}${fmtNum(s.change_pct, 2)}%</span><br/>Funds Flow: <strong class="${s.net_flow_cr >= 0 ? "pos" : "neg"}">${fmtCr(s.net_flow_cr)}</strong> (Turnover ₹${fmtNum(s.turnover_cr, 0)} Cr)<br/>Rank #${s.rank}/${state.obData?.total_stocks || 0} ${s.buildup ? `· ${s.buildup}` : ""}`;
       tip.style.left = `${Math.min(window.innerWidth - 210, e.clientX + 12)}px`;
       tip.style.top = `${Math.min(window.innerHeight - 90, e.clientY + 12)}px`;
     }
@@ -4153,7 +4195,7 @@ function setupOrderBlockEventHandlers() {
       state.obHoverSym = s.symbol;
       if (tip) {
         tip.classList.remove("hidden");
-        tip.innerHTML = `<strong>${s.label}</strong> (${s.sector})<br/>LTP ₹${fmtNum(s.ltp, 2)} · <span class="${s.change_pct >= 0 ? "pos" : "neg"}">${s.change_pct >= 0 ? "+" : ""}${fmtNum(s.change_pct, 2)}%</span> · #${s.rank}`;
+        tip.innerHTML = `<strong>${s.label}</strong> (${s.sector})<br/>LTP ₹${fmtNum(s.ltp, 2)} · <span class="${s.change_pct >= 0 ? "pos" : "neg"}">${s.change_pct >= 0 ? "+" : ""}${fmtNum(s.change_pct, 2)}%</span><br/>Funds Flow: <strong class="${s.net_flow_cr >= 0 ? "pos" : "neg"}">${fmtCr(s.net_flow_cr)}</strong> · #${s.rank}`;
         tip.style.left = `${e.clientX + 14}px`;
         tip.style.top = `${Math.max(10, e.clientY - 24)}px`;
       }
