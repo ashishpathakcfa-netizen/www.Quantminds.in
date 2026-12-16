@@ -93,9 +93,9 @@ const state = {
   vsHoverStrikeIdx: null,
   moversIndex: "NIFTY50",
   moversData: null,
-  obSymbol: "NIFTY",
-  obInterval: "5m",
-  obScanSide: "inflows",
+  obSearch: "",
+  obFilter: "ALL",
+  obHoverSym: null,
   obData: null,
 };
 
@@ -2851,6 +2851,7 @@ function setupTvCanvasInteraction() {
 
   window.addEventListener("resize", () => {
     if (state.activeView === "watchlist") drawTvChart();
+    if (state.activeView === "orderblock" && state.obData) renderOrderBlockView(state.obData);
     if (state.activeView === "tools") {
       if (state.toolsSubTab === "gex") drawGexProfileCanvas();
       if (state.toolsSubTab === "volsurface") drawVolSurface3D();
@@ -3740,113 +3741,315 @@ function setupMoversEventHandlers() {
 }
 
 /* =====================================================================
-   ORDER-BLOCK & SESSION MONEY FLOW TRACKER
+   ORDER-BLOCK MARKET FLOW TERMINAL (218 F&O Stocks · Sector Flow · Breadth Spine)
    ===================================================================== */
 async function loadOrderBlockData() {
-  const sym = state.obSymbol || "NIFTY";
-  const iv = state.obInterval || "5m";
-  const res = await fetch(`/api/order-block?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(iv)}`);
+  const res = await fetch("/api/order-block");
   if (!res.ok) return;
   const data = await res.json();
   state.obData = data;
   renderOrderBlockView(data);
 }
 
-function renderOrderBlockView(data) {
-  if (!data) return;
-  const isIn = data.inflow_pct >= data.outflow_pct;
-  const biasEl = document.getElementById("obFlowBiasVal");
-  if (biasEl) {
-    biasEl.textContent = `${data.session_bias || "NEUTRAL"} (${data.net_flow_cr >= 0 ? "+" : ""}${fmtNum(data.net_flow_cr, 2)} Cr)`;
-    biasEl.className = `ob-kpi-val ${data.net_flow_cr >= 0 ? "pos" : "neg"}`;
+function getFilteredObLists(data) {
+  const q = (state.obSearch || "").trim().toUpperCase();
+  const f = state.obFilter || "ALL";
+  const matches = (s) => {
+    if (q && !s.label.includes(q) && !s.sector.includes(q)) return false;
+    if (f === "BULL") return s.change_pct >= 0;
+    if (f === "BEAR") return s.change_pct < 0;
+    if (f === "LBU") return s.buildup === "LONG BUILD-UP";
+    if (f === "SBU") return s.buildup === "SHORT BUILD-UP";
+    return true;
+  };
+  const bullList = (data.bullish_top || []).filter(matches);
+  const bearList = (data.bearish_top || []).filter(matches);
+  if (q) {
+    const extraBull = (data.stocks || []).filter((s) => s.change_pct >= 0 && matches(s) && !bullList.some((x) => x.symbol === s.symbol));
+    const extraBear = (data.stocks || []).filter((s) => s.change_pct < 0 && matches(s) && !bearList.some((x) => x.symbol === s.symbol));
+    bullList.push(...extraBull);
+    bearList.push(...extraBear);
   }
-  const railBadge = document.getElementById("robRailBadge");
-  if (railBadge) {
-    railBadge.textContent = `${Math.round(data.inflow_pct)}% IN`;
-    railBadge.className = `rm-badge ${isIn ? "pos" : "neg"}`;
-  }
-
-  document.getElementById("obInFill").style.width = `${data.inflow_pct || 50}%`;
-  document.getElementById("obOutFill").style.width = `${data.outflow_pct || 50}%`;
-  document.getElementById("obFlowPctLbl").textContent = `${fmtNum(data.inflow_pct, 1)}% IN · ${fmtNum(data.outflow_pct, 1)}% OUT`;
-
-  const mfiEl = document.getElementById("obMfiVal");
-  if (mfiEl) {
-    mfiEl.textContent = `MFI ${data.mfi} · CMF ${data.cmf >= 0 ? "+" : ""}${data.cmf}`;
-    mfiEl.className = `ob-kpi-val mono ${data.cmf >= 0 ? "pos" : "neg"}`;
-  }
-  document.getElementById("obVwapSub").textContent = `Spot ${fmtNum(data.spot, 2)} (${data.change_pct >= 0 ? "+" : ""}${fmtNum(data.change_pct, 2)}%) · VWAP ${fmtNum(data.vwap, 2)}`;
-
-  const nd = data.nearest_demand;
-  document.getElementById("obDemandVal").textContent = nd ? `${fmtNum(nd.zone_low, 2)} – ${fmtNum(nd.zone_high, 2)}` : "No Active Demand OB";
-  document.getElementById("obDemandSub").textContent = nd
-    ? `${nd.status} · ${nd.dist_pct}% from Spot · Score ${nd.flow_score}`
-    : "Wait for fresh bullish impulse";
-
-  const ns = data.nearest_supply;
-  document.getElementById("obSupplyVal").textContent = ns ? `${fmtNum(ns.zone_low, 2)} – ${fmtNum(ns.zone_high, 2)}` : "No Active Supply OB";
-  document.getElementById("obSupplySub").textContent = ns
-    ? `${ns.status} · +${Math.abs(ns.dist_pct)}% above Spot · Score ${ns.flow_score}`
-    : "No overhead distribution zone";
-
-  document.getElementById("obChartTitle").textContent = `${data.label || data.symbol} · ${data.interval} Order-Blocks & Money Flow`;
-  const netBadge = document.getElementById("obChartNetBadge");
-  if (netBadge) {
-    netBadge.textContent = `${data.net_flow_cr >= 0 ? "+" : ""}${fmtNum(data.net_flow_cr, 2)} Cr`;
-    netBadge.className = `delta-pill mono ${data.net_flow_cr >= 0 ? "pos" : "neg"}`;
-  }
-
-  // Zones table
-  const blocks = data.blocks || [];
-  document.getElementById("obZonesCnt").textContent = `${blocks.length} zones`;
-  const zBody = document.getElementById("obZonesBody");
-  if (zBody) {
-    zBody.innerHTML = blocks
-      .map(
-        (b) => `
-        <tr>
-          <td><span class="ob-badge ${b.type === "DEMAND" ? "demand" : "supply"}">${b.type}</span></td>
-          <td class="mono">${b.time}</td>
-          <td class="mono"><strong>${fmtNum(b.zone_low, 2)} – ${fmtNum(b.zone_high, 2)}</strong></td>
-          <td class="mono ${b.disp_pct >= 0 ? "pos" : "neg"}">${b.disp_pct >= 0 ? "+" : ""}${b.disp_pct}%</td>
-          <td class="mono">${b.flow_score}/100</td>
-          <td><span class="ob-status ${b.status.toLowerCase()}">${b.status}</span></td>
-        </tr>`
-      )
-      .join("") || `<tr><td colspan="6" class="muted-lbl" style="text-align:center;padding:14px;">No order blocks detected in current window</td></tr>`;
-  }
-
-  // Scanner list
-  const scanner = data.scanner || {};
-  document.getElementById("obMarketBreadth").textContent = ` ${fmtNum(scanner.inflow_pct || 50, 1)}% IN / ${fmtNum(scanner.outflow_pct || 50, 1)}% OUT (${scanner.scanned_count || 0} tracked)`;
-  const listRows = state.obScanSide === "outflows" ? scanner.outflows || [] : scanner.inflows || [];
-  const listEl = document.getElementById("obScannerList");
-  if (listEl) {
-    listEl.innerHTML = listRows
-      .map((r) => {
-        const isPos = r.flow_score >= 0;
-        const barW = Math.min(100, Math.max(8, Math.abs(r.flow_score)));
-        return `
-          <div class="ob-scan-row" data-sym="${r.label}">
-            <div><strong>${r.label}</strong> <span class="muted-lbl" style="font-size:10px;">${r.bias}</span></div>
-            <div class="mono" style="text-align:right;">${fmtNum(r.ltp, 2)}</div>
-            <div class="mono ${r.change_pct >= 0 ? "pos" : "neg"}" style="text-align:right;">${r.change_pct >= 0 ? "+" : ""}${fmtNum(r.change_pct, 2)}%</div>
-            <div class="ob-scan-bar-bg"><div class="ob-scan-bar-fill" style="width:${barW}%;background:${isPos ? "#10b981" : "#ef4444"}"></div></div>
-            <div class="mono ${isPos ? "pos" : "neg"}" style="text-align:right;font-weight:700;">${isPos ? "+" : ""}${r.flow_score}</div>
-          </div>`;
-      })
-      .join("") || `<div class="muted-lbl" style="padding:14px;text-align:center;">Waiting for session flow quotes...</div>`;
-  }
-
-  requestAnimationFrame(() => drawOrderBlockCanvas(data));
+  return { bullList: bullList.slice(0, 24), bearList: bearList.slice(0, 24) };
 }
 
-function drawOrderBlockCanvas(data) {
-  const canvas = document.getElementById("obChartCanvas");
-  if (!canvas || !data || !data.candles || !data.candles.length) return;
-  const wrap = canvas.parentElement;
-  const rect = wrap.getBoundingClientRect();
-  if (rect.width < 40 || rect.height < 40) return;
+function cardSparkSvg(curve, isBull) {
+  if (!curve || curve.length < 2) return "";
+  let mn = Math.min(...curve, 0);
+  let mx = Math.max(...curve, 0);
+  if (mx - mn < 0.05) { mn -= 0.05; mx += 0.05; }
+  const pts = curve.map((v, idx) => {
+    const x = (idx / (curve.length - 1)) * 100;
+    const y = 34 - ((v - mn) / (mx - mn)) * 28;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const line = `M ${pts.join(" L ")}`;
+  const area = `${line} L 100,36 L 0,36 Z`;
+  const stroke = isBull ? "#22c55e" : "#f43f5e";
+  const fill = isBull ? "rgba(34,197,94,0.22)" : "rgba(244,63,94,0.22)";
+  return `<svg class="ob-sc-spark" viewBox="0 0 100 36" preserveAspectRatio="none"><path d="${area}" fill="${fill}"/><path d="${line}" fill="none" stroke="${stroke}" stroke-width="1.4"/></svg>`;
+}
+
+function renderOrderBlockView(data) {
+  if (!data) return;
+  document.getElementById("obBullCnt").textContent = String(data.bullish_count ?? 0);
+  document.getElementById("obBearCnt").textContent = String(data.bearish_count ?? 0);
+
+  const railBadge = document.getElementById("robRailBadge");
+  if (railBadge) {
+    railBadge.textContent = `${data.bullish_count ?? 0}▲ ${data.bearish_count ?? 0}▼`;
+    railBadge.className = `rm-badge ${(data.bullish_count || 0) >= (data.bearish_count || 0) ? "pos" : "neg"}`;
+  }
+
+  const { bullList, bearList } = getFilteredObLists(data);
+  const renderCard = (s, isBull) => {
+    const act = state.obHoverSym === s.symbol ? "active" : "";
+    const sign = s.change_pct >= 0 ? "+" : "";
+    return `
+      <div class="ob-stock-card ${isBull ? "bull" : "bear"} ${act}" data-symbol="${s.symbol}" data-label="${s.label}">
+        ${cardSparkSvg(s.curve, isBull)}
+        <div class="ob-sc-head">
+          <span class="ob-sc-sym">${s.label}</span>
+          <span class="ob-sc-rank">#${s.rank}</span>
+        </div>
+        <div class="ob-sc-mid">
+          <span class="ob-sc-pct mono">${sign}${fmtNum(s.change_pct, 2)}%</span>
+          <span class="ob-sc-ltp mono">₹${fmtNum(s.ltp, 1)}</span>
+        </div>
+        <div class="ob-sc-foot">${s.buildup || s.sector}</div>
+      </div>`;
+  };
+
+  const bGrid = document.getElementById("obBullGrid");
+  const rGrid = document.getElementById("obBearGrid");
+  if (bGrid) bGrid.innerHTML = bullList.map((s) => renderCard(s, true)).join("") || `<div class="muted-lbl" style="padding:12px;">No bullish matches</div>`;
+  if (rGrid) rGrid.innerHTML = bearList.map((s) => renderCard(s, false)).join("") || `<div class="muted-lbl" style="padding:12px;">No bearish matches</div>`;
+
+  requestAnimationFrame(() => {
+    drawOrderBlockTopRibbon(data);
+    drawOrderBlockFlowCanvas(data);
+    drawOrderBlockConnectors(data, bullList, bearList);
+  });
+}
+
+function drawOrderBlockTopRibbon(data) {
+  const canvas = document.getElementById("obTopRibbonCanvas");
+  if (!canvas || !data) return;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  if (rect.width < 30 || rect.height < 20) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const W = rect.width;
+  const H = rect.height;
+  const midY = H * 0.52;
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.strokeStyle = "rgba(148,163,184,0.22)";
+  ctx.beginPath();
+  ctx.moveTo(0, midY);
+  ctx.lineTo(W, midY);
+  ctx.stroke();
+
+  const sectors = data.sectors || [];
+  if (!sectors.length) return;
+  const maxAbs = Math.max(1.0, ...sectors.map((s) => Math.abs(s.avg_pct)));
+
+  for (const sec of sectors) {
+    const pts = sec.curve || [];
+    if (pts.length < 2) continue;
+    const isPos = sec.avg_pct >= 0;
+    ctx.strokeStyle = isPos ? "rgba(34, 197, 94, 0.72)" : "rgba(244, 63, 94, 0.72)";
+    ctx.fillStyle = isPos ? "rgba(34, 197, 94, 0.10)" : "rgba(244, 63, 94, 0.10)";
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(0, midY);
+    for (let i = 0; i < pts.length; i += 1) {
+      const x = (i / (pts.length - 1)) * (W - 4);
+      const y = midY - (pts[i] / maxAbs) * (H * 0.42);
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.lineTo(W - 4, midY);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Highlight top & bottom leading sector pill labels inside the ribbon
+  const topSec = sectors[0];
+  const botSec = sectors[sectors.length - 1];
+  ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+  if (topSec) {
+    ctx.fillStyle = "#4ade80";
+    ctx.textAlign = "right";
+    ctx.fillText(`${topSec.name} ${topSec.avg_pct >= 0 ? "+" : ""}${fmtNum(topSec.avg_pct, 2)}%`, W - 8, 12);
+  }
+  if (botSec) {
+    ctx.fillStyle = "#fb7185";
+    ctx.textAlign = "left";
+    ctx.fillText(`${botSec.name} ${botSec.avg_pct >= 0 ? "+" : ""}${fmtNum(botSec.avg_pct, 2)}%`, 8, H - 6);
+  }
+}
+
+function drawOrderBlockFlowCanvas(data) {
+  const canvas = document.getElementById("obFlowCanvas");
+  if (!canvas || !data) return;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  if (rect.width < 60 || rect.height < 120) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const W = rect.width;
+  const H = rect.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const stocks = data.stocks || [];
+  const sectors = data.sectors || [];
+  if (!stocks.length) return;
+
+  const spineW = 54;
+  const spineX = W - spineW - 2;
+  const spineT = 8;
+  const spineH = H - 28;
+  const axisX = 112;
+  const originX = axisX + 12;
+
+  const bullCount = data.bullish_count || 0;
+  const zeroRatio = Math.max(0.12, Math.min(0.88, bullCount / stocks.length));
+  const zeroY = spineT + zeroRatio * spineH;
+
+  // Vertical % axis on left
+  ctx.strokeStyle = "rgba(148,163,184,0.22)";
+  ctx.beginPath();
+  ctx.moveTo(originX, spineT);
+  ctx.lineTo(originX, spineT + spineH);
+  ctx.moveTo(originX, zeroY);
+  ctx.lineTo(spineX, zeroY);
+  ctx.stroke();
+
+  // Sector Pills stacked cleanly on far-left column (bullish above zeroY, bearish below zeroY)
+  const bullSecs = sectors.filter((s) => s.avg_pct >= 0);
+  const bearSecs = sectors.filter((s) => s.avg_pct < 0);
+  const drawSecPills = (list, yTop, yBot, isBull) => {
+    const span = Math.max(24, yBot - yTop);
+    const n = Math.max(1, list.length);
+    list.forEach((sec, idx) => {
+      const y = yTop + ((idx + 0.5) / n) * span;
+      ctx.fillStyle = isBull ? "rgba(16, 185, 129, 0.16)" : "rgba(244, 63, 94, 0.14)";
+      ctx.strokeStyle = isBull ? "rgba(34, 197, 94, 0.5)" : "rgba(244, 63, 94, 0.45)";
+      ctx.fillRect(4, y - 8, 102, 15);
+      ctx.strokeRect(4, y - 8, 102, 15);
+      ctx.font = 'bold 8.5px "Inter", sans-serif';
+      ctx.fillStyle = isBull ? "#4ade80" : "#fb7185";
+      ctx.textAlign = "left";
+      ctx.fillText(sec.name.slice(0, 9), 7, y + 3);
+      ctx.textAlign = "right";
+      ctx.fillText(`${sec.avg_pct >= 0 ? "+" : ""}${fmtNum(sec.avg_pct, 2)}%`, 103, y + 3);
+
+      // Subtle guide curve to spine cluster
+      ctx.strokeStyle = isBull ? "rgba(34, 197, 94, 0.22)" : "rgba(59, 130, 246, 0.18)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(originX, y);
+      ctx.bezierCurveTo(originX + (spineX - originX) * 0.45, y, originX + (spineX - originX) * 0.65, y, spineX, y);
+      ctx.stroke();
+    });
+  };
+  drawSecPills(bullSecs, spineT + 4, zeroY - 6, true);
+  drawSecPills(bearSecs, zeroY + 8, spineT + spineH - 4, false);
+
+  // Draw all 218 diverging intraday trajectories from (originX, zeroY) -> each ranked slot on Central Spine
+  const q = (state.obSearch || "").trim().toUpperCase();
+  const slotH = spineH / stocks.length;
+
+  for (let i = 0; i < stocks.length; i += 1) {
+    const s = stocks[i];
+    const isBull = s.change_pct >= 0;
+    const targetY = spineT + (i + 0.5) * slotH;
+    const isMatch = q && (s.label.includes(q) || s.sector.includes(q));
+    const isHover = state.obHoverSym === s.symbol;
+    const dimmed = (q && !isMatch) || (state.obHoverSym && !isHover);
+
+    const curve = s.curve || [0, s.change_pct];
+    const col = isHover ? "#38bdf8" : isBull
+      ? `rgba(34, 197, 94, ${dimmed ? 0.08 : 0.44})`
+      : `rgba(244, 63, 94, ${dimmed ? 0.08 : 0.36})`;
+
+    ctx.strokeStyle = col;
+    ctx.lineWidth = isHover || isMatch ? 2.1 : 0.85;
+    ctx.beginPath();
+    ctx.moveTo(originX, zeroY);
+    const maxS = Math.max(0.4, Math.abs(s.change_pct));
+    for (let k = 1; k < curve.length; k += 1) {
+      const t = k / (curve.length - 1);
+      const x = originX + t * (spineX - originX);
+      const norm = curve[k] / (s.change_pct || (isBull ? 1 : -1));
+      const y = zeroY + (targetY - zeroY) * Math.max(-0.2, Math.min(1.15, t * 0.55 + norm * 0.45 * (Math.abs(s.change_pct) / maxS)));
+      ctx.lineTo(x, k === curve.length - 1 ? targetY : y);
+    }
+    ctx.stroke();
+  }
+
+  // Convergence dot at (originX, zeroY)
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(originX, zeroY, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Central Vertical Breadth Stack Spine
+  ctx.fillStyle = "#080d16";
+  ctx.fillRect(spineX, spineT, spineW, spineH);
+  for (let i = 0; i < stocks.length; i += 1) {
+    const s = stocks[i];
+    const y = spineT + i * slotH;
+    const h = Math.max(1.2, slotH - 0.3);
+    const isBull = s.change_pct >= 0;
+    const intensity = Math.min(0.95, 0.22 + Math.abs(s.change_pct) / 4.0);
+    const isHover = state.obHoverSym === s.symbol;
+    ctx.fillStyle = isHover
+      ? "#38bdf8"
+      : isBull
+      ? `rgba(34, 197, 94, ${intensity})`
+      : `rgba(244, 63, 94, ${intensity})`;
+    ctx.fillRect(spineX + 1, y, spineW - 2, h);
+  }
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1.1;
+  ctx.strokeRect(spineX, spineT, spineW, spineH);
+
+  // Horizontal breadth divider line across Spine
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(spineX - 4, zeroY);
+  ctx.lineTo(spineX + spineW + 4, zeroY);
+  ctx.stroke();
+
+  ctx.font = 'bold 9px "JetBrains Mono", monospace';
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "right";
+  ctx.fillText(String(stocks.length), spineX - 6, zeroY - 3);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#4ade80";
+  ctx.fillText(String(bullCount), spineX + spineW + 4, zeroY - 3);
+
+  // Store Spine geometry for interactive hover
+  data._spineGeo = { spineX, spineW, spineT, spineH, slotH };
+}
+
+function drawOrderBlockConnectors(data, bullList, bearList) {
+  const canvas = document.getElementById("obConnCanvas");
+  const stage = document.getElementById("obMainStage");
+  if (!canvas || !stage || !data || !data._spineGeo) return;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const stageRect = stage.getBoundingClientRect();
+  if (rect.width < 12 || rect.height < 80) return;
 
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.floor(rect.width * dpr);
@@ -3856,178 +4059,122 @@ function drawOrderBlockCanvas(data) {
 
   const W = rect.width;
   const H = rect.height;
-  const isDark = document.documentElement.dataset.theme === "dark";
-  const textCol = isDark ? "#94a3b8" : "#64748b";
-  const gridCol = isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.06)";
-
   ctx.clearRect(0, 0, W, H);
-  const candles = data.candles;
-  const vwap = data.vwap_series || [];
-  const flowBars = data.flow_bars || [];
-  const blocks = data.blocks || [];
+  const { spineT, slotH } = data._spineGeo;
+  const stocks = data.stocks || [];
+  const rankBySym = new Map(stocks.map((s, idx) => [s.symbol, idx]));
 
-  const padL = 8;
-  const padR = 66;
-  const padT = 12;
-  const padB = 22;
-  const plotW = Math.max(40, W - padL - padR);
-  const flowH = Math.min(82, Math.floor(H * 0.24));
-  const priceH = Math.max(120, H - padT - padB - flowH - 10);
-
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const c of candles) {
-    if (c.low < lo) lo = c.low;
-    if (c.high > hi) hi = c.high;
-  }
-  const pad = Math.max((hi - lo) * 0.08, lo * 0.001);
-  lo -= pad;
-  hi += pad;
-  const yP = (p) => padT + priceH - ((p - lo) / Math.max(1e-6, hi - lo)) * priceH;
-  const stepX = plotW / candles.length;
-  const xAt = (i) => padL + (i + 0.5) * stepX;
-
-  // Grid & Y labels
-  ctx.strokeStyle = gridCol;
-  ctx.fillStyle = textCol;
-  ctx.font = '10px "JetBrains Mono", monospace';
-  ctx.textAlign = "left";
-  for (let g = 0; g <= 5; g += 1) {
-    const frac = g / 5;
-    const y = padT + priceH - frac * priceH;
-    const val = lo + frac * (hi - lo);
-    ctx.beginPath();
-    ctx.moveTo(padL, y);
-    ctx.lineTo(W - padR, y);
-    ctx.stroke();
-    ctx.fillText(fmtNum(val, 1), W - padR + 5, y + 3.5);
-  }
-
-  // Draw Order Block Zones (Demand / Supply boxes extending to right edge)
-  for (const b of blocks) {
-    if (b.status === "BREACHED") continue;
-    const xStart = Math.max(padL, xAt(Math.max(0, b.idx)));
-    const yTop = Math.max(padT, Math.min(padT + priceH, yP(b.zone_high)));
-    const yBot = Math.max(padT, Math.min(padT + priceH, yP(b.zone_low)));
-    const bh = Math.max(4, yBot - yTop);
-    const isDem = b.type === "DEMAND";
-    ctx.fillStyle = isDem ? "rgba(16, 185, 129, 0.16)" : "rgba(239, 68, 68, 0.16)";
-    ctx.fillRect(xStart, yTop, W - padR - xStart, bh);
-    ctx.strokeStyle = isDem ? "rgba(16, 185, 129, 0.65)" : "rgba(239, 68, 68, 0.65)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(xStart, yTop, W - padR - xStart, bh);
-    ctx.fillStyle = isDem ? "#10b981" : "#ef4444";
-    ctx.font = 'bold 9.5px "Inter", sans-serif';
-    ctx.fillText(`${isDem ? "OB+" : "OB-"} ${fmtNum(b.zone_low, 0)}–${fmtNum(b.zone_high, 0)}`, xStart + 4, Math.max(padT + 10, yTop + 11));
-  }
-
-  // Draw Candles
-  const cw = Math.max(2, Math.min(11, stepX * 0.65));
-  for (let i = 0; i < candles.length; i += 1) {
-    const c = candles[i];
-    const x = xAt(i);
-    const up = c.close >= c.open;
-    const col = up ? "#10b981" : "#ef4444";
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(x, yP(c.high));
-    ctx.lineTo(x, yP(c.low));
-    ctx.stroke();
-    const yt = Math.min(yP(c.open), yP(c.close));
-    const yh = Math.max(1.5, Math.abs(yP(c.close) - yP(c.open)));
-    ctx.fillStyle = col;
-    ctx.fillRect(x - cw / 2, yt, cw, yh);
-  }
-
-  // Draw Session VWAP line
-  if (vwap.length === candles.length) {
-    ctx.save();
-    ctx.strokeStyle = "#f59e0b";
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    for (let i = 0; i < vwap.length; i += 1) {
-      if (i === 0) ctx.moveTo(xAt(i), yP(vwap[i]));
-      else ctx.lineTo(xAt(i), yP(vwap[i]));
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Bottom Money Flow Histogram (Inflow green above center, Outflow red below)
-  const flowTop = padT + priceH + 10;
-  const flowMid = flowTop + flowH / 2;
-  ctx.strokeStyle = gridCol;
-  ctx.beginPath();
-  ctx.moveTo(padL, flowMid);
-  ctx.lineTo(W - padR, flowMid);
-  ctx.stroke();
-
-  let maxMF = 1e-6;
-  for (const fb of flowBars) maxMF = Math.max(maxMF, Math.abs(fb.money_cr));
-  for (let i = 0; i < flowBars.length; i += 1) {
-    const fb = flowBars[i];
-    const bh = (Math.abs(fb.money_cr) / maxMF) * (flowH * 0.44);
-    ctx.fillStyle = fb.is_inflow ? "rgba(16, 185, 129, 0.78)" : "rgba(239, 68, 68, 0.78)";
-    const y = fb.is_inflow ? flowMid - bh : flowMid;
-    ctx.fillRect(xAt(i) - cw / 2, y, cw, Math.max(1.5, bh));
-  }
-  ctx.fillStyle = textCol;
-  ctx.font = 'bold 9.5px "Inter", sans-serif';
-  ctx.fillText("Money Flow In/Out", padL + 4, flowTop + 10);
-
-  // X-axis time ticks
-  const tickStep = Math.max(1, Math.floor(candles.length / 7));
-  ctx.textAlign = "center";
-  ctx.font = '10px "JetBrains Mono", monospace';
-  for (let i = 0; i < candles.length; i += tickStep) {
-    ctx.fillText(candles[i].time, xAt(i), H - 6);
-  }
+  const drawLinks = (cardsSelector, isBull) => {
+    document.querySelectorAll(`${cardsSelector} .ob-stock-card`).forEach((el) => {
+      const sym = el.dataset.symbol;
+      const rankIdx = rankBySym.get(sym);
+      if (rankIdx === undefined) return;
+      const cr = el.getBoundingClientRect();
+      const targetY = Math.max(4, Math.min(H - 4, cr.top - stageRect.top + cr.height * 0.5));
+      const srcY = spineT + (rankIdx + 0.5) * slotH;
+      const isHover = state.obHoverSym === sym;
+      ctx.strokeStyle = isHover
+        ? "#ffffff"
+        : isBull
+        ? "rgba(34, 197, 94, 0.36)"
+        : "rgba(244, 63, 94, 0.34)";
+      ctx.lineWidth = isHover ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(0, srcY);
+      ctx.bezierCurveTo(W * 0.5, srcY, W * 0.5, targetY, W, targetY);
+      ctx.stroke();
+    });
+  };
+  drawLinks("#obBullGrid", true);
+  drawLinks("#obBearGrid", false);
 }
 
 function setupOrderBlockEventHandlers() {
-  document.getElementById("obSymSelect")?.addEventListener("change", (e) => {
-    state.obSymbol = e.target.value;
-    loadOrderBlockData();
-  });
-  document.getElementById("obTfPills")?.addEventListener("click", (e) => {
-    const b = e.target.closest(".ob-tf-btn");
-    if (!b) return;
-    state.obInterval = b.dataset.tf;
-    document.querySelectorAll("#obTfPills .ob-tf-btn").forEach((x) => x.classList.toggle("active", x === b));
-    loadOrderBlockData();
-  });
-  document.getElementById("obRefreshBtn")?.addEventListener("click", () => loadOrderBlockData());
-  document.getElementById("obOpenChartBtn")?.addEventListener("click", () => {
-    const d = state.obData;
-    const sym = d?.symbol || "NSE:NIFTY50-INDEX";
-    const lbl = d?.label || state.obSymbol;
-    window.open(`/chart?symbol=${encodeURIComponent(sym)}&label=${encodeURIComponent(lbl)}&interval=${encodeURIComponent(state.obInterval)}&slot=${state.wlSlot}`, "_blank", "noopener");
-  });
-  document.getElementById("obScanTabs")?.addEventListener("click", (e) => {
-    const b = e.target.closest(".ob-scan-tab");
-    if (!b) return;
-    state.obScanSide = b.dataset.side;
-    document.querySelectorAll("#obScanTabs .ob-scan-tab").forEach((x) => x.classList.toggle("active", x === b));
+  document.getElementById("obSearchInput")?.addEventListener("input", (e) => {
+    state.obSearch = e.target.value;
     if (state.obData) renderOrderBlockView(state.obData);
   });
-  document.getElementById("obScannerList")?.addEventListener("click", (e) => {
-    const row = e.target.closest(".ob-scan-row");
-    if (!row || !row.dataset.sym) return;
-    state.obSymbol = row.dataset.sym;
-    const sel = document.getElementById("obSymSelect");
-    if (sel) {
-      if (![...sel.options].some((o) => o.value === state.obSymbol)) {
-        const opt = document.createElement("option");
-        opt.value = state.obSymbol;
-        opt.textContent = state.obSymbol;
-        sel.appendChild(opt);
-      }
-      sel.value = state.obSymbol;
-    }
-    loadOrderBlockData();
+  document.getElementById("obBuildupPills")?.addEventListener("click", (e) => {
+    const b = e.target.closest(".ob-f-pill");
+    if (!b) return;
+    state.obFilter = b.dataset.filter;
+    document.querySelectorAll("#obBuildupPills .ob-f-pill").forEach((x) => x.classList.toggle("active", x === b));
+    if (state.obData) renderOrderBlockView(state.obData);
   });
+  document.getElementById("obRefreshBtn")?.addEventListener("click", () => loadOrderBlockData());
+
+  const cardsPane = document.getElementById("obCardsPane");
+  const tip = document.getElementById("obTooltip");
+  cardsPane?.addEventListener("mouseover", (e) => {
+    const card = e.target.closest(".ob-stock-card");
+    if (!card) return;
+    state.obHoverSym = card.dataset.symbol;
+    const s = (state.obData?.stocks || []).find((x) => x.symbol === card.dataset.symbol);
+    if (s && tip) {
+      tip.classList.remove("hidden");
+      tip.innerHTML = `<strong>${s.label}</strong> (${s.sector})<br/>LTP ₹${fmtNum(s.ltp, 2)} · <span class="${s.change_pct >= 0 ? "pos" : "neg"}">${s.change_pct >= 0 ? "+" : ""}${fmtNum(s.change_pct, 2)}%</span><br/>Rank #${s.rank}/${state.obData?.total_stocks || 0} ${s.buildup ? `· ${s.buildup}` : ""}`;
+      tip.style.left = `${Math.min(window.innerWidth - 210, e.clientX + 12)}px`;
+      tip.style.top = `${Math.min(window.innerHeight - 90, e.clientY + 12)}px`;
+    }
+    if (state.obData) {
+      drawOrderBlockFlowCanvas(state.obData);
+      const { bullList, bearList } = getFilteredObLists(state.obData);
+      drawOrderBlockConnectors(state.obData, bullList, bearList);
+    }
+  });
+  cardsPane?.addEventListener("mouseleave", () => {
+    state.obHoverSym = null;
+    tip?.classList.add("hidden");
+    if (state.obData) {
+      drawOrderBlockFlowCanvas(state.obData);
+      const { bullList, bearList } = getFilteredObLists(state.obData);
+      drawOrderBlockConnectors(state.obData, bullList, bearList);
+    }
+  });
+  cardsPane?.addEventListener("click", (e) => {
+    const card = e.target.closest(".ob-stock-card");
+    if (!card || !card.dataset.symbol) return;
+    const url = `/chart?symbol=${encodeURIComponent(card.dataset.symbol)}&label=${encodeURIComponent(card.dataset.label)}&slot=${state.wlSlot}`;
+    window.open(url, "_blank", "noopener");
+  });
+
+  // Hover directly over Central Spine or Flow curves to inspect any of the 218 stocks
+  const flowCanvas = document.getElementById("obFlowCanvas");
+  flowCanvas?.addEventListener("mousemove", (e) => {
+    const d = state.obData;
+    if (!d || !d._spineGeo || !d.stocks?.length) return;
+    const rect = flowCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const { spineX, spineW, spineT, spineH, slotH } = d._spineGeo;
+    if (x >= spineX - 16 && x <= spineX + spineW + 6 && y >= spineT && y <= spineT + spineH) {
+      const idx = Math.max(0, Math.min(d.stocks.length - 1, Math.floor((y - spineT) / slotH)));
+      const s = d.stocks[idx];
+      state.obHoverSym = s.symbol;
+      if (tip) {
+        tip.classList.remove("hidden");
+        tip.innerHTML = `<strong>${s.label}</strong> (${s.sector})<br/>LTP ₹${fmtNum(s.ltp, 2)} · <span class="${s.change_pct >= 0 ? "pos" : "neg"}">${s.change_pct >= 0 ? "+" : ""}${fmtNum(s.change_pct, 2)}%</span> · #${s.rank}`;
+        tip.style.left = `${e.clientX + 14}px`;
+        tip.style.top = `${Math.max(10, e.clientY - 24)}px`;
+      }
+      drawOrderBlockFlowCanvas(d);
+    }
+  });
+  flowCanvas?.addEventListener("mouseleave", () => {
+    state.obHoverSym = null;
+    tip?.classList.add("hidden");
+    if (state.obData) drawOrderBlockFlowCanvas(state.obData);
+  });
+  flowCanvas?.addEventListener("click", () => {
+    if (!state.obHoverSym || !state.obData) return;
+    const s = state.obData.stocks.find((x) => x.symbol === state.obHoverSym);
+    if (!s) return;
+    window.open(`/chart?symbol=${encodeURIComponent(s.symbol)}&label=${encodeURIComponent(s.label)}&slot=${state.wlSlot}`, "_blank", "noopener");
+  });
+
+  setInterval(() => {
+    if (state.activeView === "orderblock") loadOrderBlockData();
+  }, 15000);
 }
 
 // Init

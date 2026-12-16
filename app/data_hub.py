@@ -197,7 +197,9 @@ class DataHub:
     def last_error(self) -> str | None:
         return self._last_error
 
-    async def get_watchlist_quotes(self, symbols: list[str]) -> dict[str, dict[str, float]]:
+    async def get_watchlist_quotes(
+        self, symbols: list[str], *, subscribe_ws: bool = True
+    ) -> dict[str, dict[str, float]]:
         if not symbols:
             return {}
         if self.config.data_source == "fyers":
@@ -208,7 +210,9 @@ class DataHub:
                 out.update(self.sim.get_quotes(global_syms, {}))
             if indian_syms and self.fyers.is_configured:
                 try:
-                    fyers_q = await asyncio.to_thread(self.fyers.fetch_quotes, indian_syms)
+                    fyers_q = await asyncio.to_thread(
+                        self.fyers.fetch_quotes, indian_syms, subscribe_ws=subscribe_ws
+                    )
                     out.update(fyers_q)
                 except Exception:
                     pass

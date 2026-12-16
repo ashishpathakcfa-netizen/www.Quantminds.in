@@ -658,7 +658,7 @@ class FyersProvider:
     # ------------------------------------------------------------------
     # Quotes (Fyers WebSocket ticks + cached REST fallback)
     # ------------------------------------------------------------------
-    def fetch_quotes(self, symbols: list[str]) -> dict[str, dict[str, float]]:
+    def fetch_quotes(self, symbols: list[str], *, subscribe_ws: bool = True) -> dict[str, dict[str, float]]:
         if not symbols:
             return {}
         now = datetime.now(IST)
@@ -666,7 +666,7 @@ class FyersProvider:
             s for s in dict.fromkeys(symbols)
             if isinstance(s, str) and (s.startswith("NSE:") or s.startswith("BSE:")) and " " not in s
         ]
-        if valid_indian:
+        if valid_indian and subscribe_ws:
             self.subscribe_symbols(valid_indian, pin=True)
 
         out: dict[str, dict[str, float]] = {}

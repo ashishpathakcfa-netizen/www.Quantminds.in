@@ -20,7 +20,7 @@ from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
 from app.data_hub import DataHub
 from app.journal import TradingJournalStore
 from app.movers import INDEX_MOVERS_META, build_index_movers_payload, get_mover_symbols
-from app.order_block import compute_order_block_analysis, order_block_universe
+from app.order_block import FNO_SYMBOLS, compute_order_block_flow
 from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
 from app.tools import compute_tools_payload
@@ -634,31 +634,11 @@ async def get_index_movers(index: str = Query("NIFTY50")) -> dict[str, Any]:
 
 
 @app.get("/api/order-block")
-async def get_order_block(
-    symbol: str = Query("NIFTY"),
-    interval: str = Query("5m"),
-) -> dict[str, Any]:
-    raw_u = symbol.strip().upper()
-    sym_norm = INDICES[raw_u].fyers_symbol if raw_u in INDICES else (normalize_symbol(symbol) or raw_u)
-    lbl = raw_u if raw_u in INDICES else infer_label(sym_norm)
-    scanner_syms = [x["symbol"] for x in order_block_universe()]
-    if sym_norm not in scanner_syms:
-        scanner_syms.append(sym_norm)
-    quotes = await hub.get_watchlist_quotes(scanner_syms)
-    live_spot: float | None = None
-    if raw_u in INDICES:
-        live_spot = hub.get_snapshot(raw_u).spot or None
-    elif sym_norm in quotes:
-        live_spot = float(quotes[sym_norm].get("ltp") or 0.0) or None
-    fyers_client = hub.fyers._client if (config.data_source == "fyers" and hub.fyers.is_configured) else None
-    ohlcv = await fetch_ohlcv(symbol=sym_norm, interval=interval, fyers_client=fyers_client, live_spot=live_spot)
-    return compute_order_block_analysis(
-        symbol=sym_norm,
-        label=lbl,
-        interval=interval,
-        candles=ohlcv.get("candles", []),
-        quotes=quotes,
-    )
+async def get_order_block() -> dict[str, Any]:
+    quotes = await hub.get_watchlist_quotes(FNO_SYMBOLS, subscribe_ws=False)
+    payload = compute_order_block_flow(quotes)
+    payload["source"] = config.data_source
+    return payload
 
 
 @app.get("/api/journal")

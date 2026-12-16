@@ -1,70 +1,37 @@
-"""Unit & API tests for Order-Block detection and Session Money Flow In/Out analytics."""
+"""Unit & API tests for Order-Block 218 F&O Market Flow Terminal."""
 
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.order_block import compute_order_block_analysis
+from app.order_block import FNO_SYMBOLS, compute_order_block_flow
 
 
-def test_order_block_detection_and_money_flow():
-    # Craft deterministic candles with a sharp bullish displacement (Demand OB) and bearish displacement (Supply OB)
-    candles = []
-    p = 25000.0
-    for i in range(30):
-        op = p
-        cl = p + 12.0
-        vol = 10000
-        if i == 10:
-            # Bearish base candle before bullish displacement
-            op, cl, vol = p + 10.0, p - 15.0, 14000
-        elif i == 11:
-            # Strong bullish displacement breaking base high
-            op, cl, vol = p - 14.0, p + 140.0, 48000
-        elif i == 20:
-            # Bullish base candle before bearish displacement
-            op, cl, vol = p - 10.0, p + 18.0, 13000
-        elif i == 21:
-            # Strong bearish displacement breaking base low
-            op, cl, vol = p + 16.0, p - 135.0, 52000
-        hi = max(op, cl) + 8.0
-        lo = min(op, cl) - 8.0
-        candles.append(
-            {
-                "ts": 1797400000 + i * 300,
-                "time": f"16 Dec {10 + i // 12:02d}:{(i * 5) % 60:02d}",
-                "open": op,
-                "high": hi,
-                "low": lo,
-                "close": cl,
-                "volume": vol,
-            }
-        )
-        p = cl
-
+def test_order_block_218_flow_engine():
+    assert len(FNO_SYMBOLS) >= 200
     quotes = {
-        "NSE:RELIANCE-EQ": {"ltp": 1275.0, "low": 1250.0, "high": 1278.0, "change_pct": 1.4},
-        "NSE:TCS-EQ": {"ltp": 2580.0, "low": 2575.0, "high": 2640.0, "change_pct": -1.6},
+        "NSE:KAYNES-EQ": {"ltp": 6420.0, "change": 262.0, "change_pct": 4.27, "low": 6120.0, "high": 6450.0},
+        "NSE:MAXHEALTH-EQ": {"ltp": 1120.0, "change": 37.6, "change_pct": 3.48, "low": 1075.0, "high": 1128.0},
+        "NSE:SWIGGY-EQ": {"ltp": 485.0, "change": -19.8, "change_pct": -3.92, "low": 482.0, "high": 510.0},
+        "NSE:FEDERALBNK-EQ": {"ltp": 192.5, "change": -5.6, "change_pct": -2.81, "low": 191.0, "high": 199.0},
     }
-    res = compute_order_block_analysis("NSE:NIFTY50-INDEX", "NIFTY", "5m", candles, quotes)
-
-    assert len(res["candles"]) == 30
-    assert len(res["flow_bars"]) == 30
-    assert len(res["blocks"]) >= 2
-    types = {b["type"] for b in res["blocks"]}
-    assert "DEMAND" in types and "SUPPLY" in types
-    assert 0.0 <= res["mfi"] <= 100.0
-    assert res["inflow_pct"] + res["outflow_pct"] == 100.0
-    assert res["scanner"]["scanned_count"] == 2
-    assert res["scanner"]["inflows"][0]["label"] == "RELIANCE"
-    assert res["scanner"]["outflows"][0]["label"] == "TCS"
+    res = compute_order_block_flow(quotes)
+    assert res["total_stocks"] == 4
+    assert res["bullish_count"] == 2
+    assert res["bearish_count"] == 2
+    assert res["bullish_top"][0]["label"] == "KAYNES"
+    assert res["bullish_top"][0]["buildup"] == "LONG BUILD-UP"
+    assert res["bearish_top"][0]["label"] == "SWIGGY"
+    assert res["bearish_top"][0]["buildup"] == "SHORT BUILD-UP"
+    assert len(res["sectors"]) >= 3
 
 
 def test_order_block_api_endpoint():
     client = TestClient(app)
-    r = client.get("/api/order-block?symbol=NIFTY&interval=5m")
+    r = client.get("/api/order-block")
     assert r.status_code == 200
     body = r.json()
-    assert body["symbol"] == "NSE:NIFTY50-INDEX"
-    assert len(body["candles"]) >= 20
-    assert len(body["blocks"]) >= 1
-    assert "scanner" in body
+    assert body["total_stocks"] >= 190
+    assert body["bullish_count"] + body["bearish_count"] == body["total_stocks"]
+    assert len(body["sectors"]) >= 15
+    assert len(body["bullish_top"]) >= 1
+    assert len(body["bearish_top"]) >= 1

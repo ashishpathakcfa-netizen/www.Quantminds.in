@@ -155,10 +155,12 @@ class MarketSimulator:
                         self._quote_prices[u_sym] = round(self._quote_prices[eq_sym] * 1.0032, 2)
                         self._quote_opens[u_sym] = round(self._quote_opens.get(eq_sym, self._quote_prices[u_sym]) * 1.0032, 2)
             if u_sym not in self._quote_prices:
-                # Deterministic starting seed for any custom symbol
-                seed = float((sum(ord(c) for c in u_sym) % 2400) + 120)
+                # Deterministic realistic seed across both bullish & bearish % moves
+                h_seed = sum((idx + 1) * ord(ch) for idx, ch in enumerate(u_sym))
+                seed = float((h_seed % 2400) + 120)
+                offset_pct = ((h_seed % 61) - 34) / 1000.0
                 self._quote_prices[u_sym] = seed
-                self._quote_opens[u_sym] = round(seed * 0.994, 2)
+                self._quote_opens[u_sym] = round(seed / (1.0 + offset_pct), 2)
             ltp = self._quote_prices[u_sym]
             op = self._quote_opens.get(u_sym, ltp)
             chg = round(ltp - op, 2)
