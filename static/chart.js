@@ -1,4 +1,4 @@
-/* Quantlabs Standalone TradingView Charting Platform + Custom Watchlist Breadth */
+/* Quantminds Standalone TradingView Charting Platform + Custom Watchlist Breadth */
 
 const qs = new URLSearchParams(window.location.search);
 const hasExplicitSlot = qs.has("slot");
@@ -539,10 +539,10 @@ async function loadChartData(preserveOffset = false) {
     ct.yManualSpan = null;
   }
 
-  document.title = `${ct.label} (${fmtNum(ct.last, ct.last < 10 ? 4 : 2)}) — Quantlabs Charts`;
+  document.title = `${ct.label} (${fmtNum(ct.last, ct.last < 10 ? 4 : 2)}) — Quantminds Charts`;
   document.getElementById("ctActiveLabel").textContent = ct.label;
   document.getElementById("ctActiveSym").textContent = ct.symbol;
-  document.getElementById("ctLegendTitle").textContent = `${ct.label} · ${ct.interval} · Quantlabs`;
+  document.getElementById("ctLegendTitle").textContent = `${ct.label} · ${ct.interval} · Quantminds`;
   updateSpreadAndStats();
   drawChart();
 }
@@ -830,7 +830,7 @@ function drawChart() {
   ctx.fillStyle = isLight ? "rgba(19, 23, 34, 0.16)" : "rgba(255, 255, 255, 0.14)";
   ctx.font = 'bold 12px "Inter", sans-serif';
   ctx.textAlign = "left";
-  ctx.fillText("Quantlabs Charting", padL + 12, padT + priceH - 12);
+  ctx.fillText("Quantminds Charting", padL + 12, padT + priceH - 12);
   ctx.restore();
 
   // Clip main price region

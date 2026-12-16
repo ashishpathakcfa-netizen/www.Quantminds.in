@@ -39,7 +39,7 @@ watchlists = WatchlistStore()
 fii_dii = FiiDiiProvider()
 journal = TradingJournalStore()
 
-app = FastAPI(title="www.Quantlabs.in — NSE/BSE Live Option Sheets", version="1.0.0")
+app = FastAPI(title="www.Quantminds.in — NSE/BSE Live Option Sheets", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -65,7 +65,7 @@ def _require_admin(request: Request) -> None:
     if not _is_admin_authorized(request):
         raise HTTPException(
             status_code=403,
-            detail="Admin access required to modify Fyers credentials or data source on www.Quantlabs.in.",
+            detail="Admin access required to modify Fyers credentials or data source on www.Quantminds.in.",
         )
 
 
@@ -257,7 +257,7 @@ async def chart_terminal_page() -> HTMLResponse:
 async def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "site": "www.Quantlabs.in",
+        "site": "www.Quantminds.in",
         "source": config.data_source,
         "fyers_ready": hub.fyers.is_configured,
         "fyers_ws_connected": hub.fyers.ws_connected,

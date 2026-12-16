@@ -1,4 +1,4 @@
-"""Production server launcher for www.Quantlabs.in (binds 0.0.0.0 and honors $PORT)."""
+"""Production server launcher for www.Quantminds.in (binds 0.0.0.0 and honors $PORT)."""
 
 from __future__ import annotations
 

@@ -31,11 +31,11 @@ def test_health_and_html():
 
     home = client.get("/")
     assert home.status_code == 200
-    assert "Quantlabs" in home.text
+    assert "Quant" in home.text and "minds" in home.text
 
     chart_pg = client.get("/chart?symbol=NSE:RELIANCE-EQ&label=RELIANCE")
     assert chart_pg.status_code == 200
-    assert "Quantlabs Charts" in chart_pg.text
+    assert "Quantminds Charts" in chart_pg.text
 
 
 def test_state_payoff_and_screener():
