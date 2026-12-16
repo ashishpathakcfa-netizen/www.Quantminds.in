@@ -27,7 +27,7 @@ LAST_CHAINS_PATH = CACHE_DIR / "fyers_last_chains.json"
 INDIA_VIX_SYM = "NSE:INDIAVIX-INDEX"
 CORE_INDEX_SYMS = {INDICES[k].fyers_symbol for k in INDEX_ORDER} | {INDIA_VIX_SYM}
 MAX_WS_SYMBOLS = 180
-REST_MIN_INTERVAL_SECS = 0.42
+REST_MIN_INTERVAL_SECS = 0.52
 
 
 def _is_market_hours(now_ist: datetime | None = None) -> bool:
@@ -707,6 +707,12 @@ class FyersProvider:
                 chunk = missing[i : i + 50]
                 self._throttle_rest()
                 res = self._client.quotes(data={"symbols": ",".join(chunk)})
+                if not isinstance(res, dict) or res.get("s") != "ok":
+                    msg = str(res.get("message") if isinstance(res, dict) else res or "")
+                    if "second" in msg.lower():
+                        time.sleep(1.1)
+                        self._throttle_rest()
+                        res = self._client.quotes(data={"symbols": ",".join(chunk)})
                 if not isinstance(res, dict) or res.get("s") != "ok":
                     msg = res.get("message") if isinstance(res, dict) else str(res)
                     code = res.get("code") if isinstance(res, dict) else None

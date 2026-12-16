@@ -28,7 +28,10 @@ def test_order_block_218_flow_engine():
     assert len(res["sectors"]) >= 3
 
 
-def test_order_block_api_endpoint():
+def test_order_block_api_endpoint(monkeypatch):
+    import app.main as main_mod
+
+    monkeypatch.setattr(main_mod.config, "data_source", "simulator")
     client = TestClient(app)
     r = client.get("/api/order-block")
     assert r.status_code == 200
