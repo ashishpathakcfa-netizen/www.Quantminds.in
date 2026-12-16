@@ -93,6 +93,10 @@ const state = {
   vsHoverStrikeIdx: null,
   moversIndex: "NIFTY50",
   moversData: null,
+  obSymbol: "NIFTY",
+  obInterval: "5m",
+  obScanSide: "inflows",
+  obData: null,
 };
 
 const EXCHANGE_MAP = {
@@ -700,6 +704,7 @@ function switchMainView(view) {
   if (view === "optionchain") loadFullOptionChain();
   if (view === "tools") loadToolsAnalytics();
   if (view === "movers") loadIndexMovers();
+  if (view === "orderblock") loadOrderBlockData();
   if (view === "watchlist") {
     if (state.tvChartOpen) requestAnimationFrame(() => loadTvChart());
   }
@@ -3734,6 +3739,297 @@ function setupMoversEventHandlers() {
   });
 }
 
+/* =====================================================================
+   ORDER-BLOCK & SESSION MONEY FLOW TRACKER
+   ===================================================================== */
+async function loadOrderBlockData() {
+  const sym = state.obSymbol || "NIFTY";
+  const iv = state.obInterval || "5m";
+  const res = await fetch(`/api/order-block?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(iv)}`);
+  if (!res.ok) return;
+  const data = await res.json();
+  state.obData = data;
+  renderOrderBlockView(data);
+}
+
+function renderOrderBlockView(data) {
+  if (!data) return;
+  const isIn = data.inflow_pct >= data.outflow_pct;
+  const biasEl = document.getElementById("obFlowBiasVal");
+  if (biasEl) {
+    biasEl.textContent = `${data.session_bias || "NEUTRAL"} (${data.net_flow_cr >= 0 ? "+" : ""}${fmtNum(data.net_flow_cr, 2)} Cr)`;
+    biasEl.className = `ob-kpi-val ${data.net_flow_cr >= 0 ? "pos" : "neg"}`;
+  }
+  const railBadge = document.getElementById("robRailBadge");
+  if (railBadge) {
+    railBadge.textContent = `${Math.round(data.inflow_pct)}% IN`;
+    railBadge.className = `rm-badge ${isIn ? "pos" : "neg"}`;
+  }
+
+  document.getElementById("obInFill").style.width = `${data.inflow_pct || 50}%`;
+  document.getElementById("obOutFill").style.width = `${data.outflow_pct || 50}%`;
+  document.getElementById("obFlowPctLbl").textContent = `${fmtNum(data.inflow_pct, 1)}% IN · ${fmtNum(data.outflow_pct, 1)}% OUT`;
+
+  const mfiEl = document.getElementById("obMfiVal");
+  if (mfiEl) {
+    mfiEl.textContent = `MFI ${data.mfi} · CMF ${data.cmf >= 0 ? "+" : ""}${data.cmf}`;
+    mfiEl.className = `ob-kpi-val mono ${data.cmf >= 0 ? "pos" : "neg"}`;
+  }
+  document.getElementById("obVwapSub").textContent = `Spot ${fmtNum(data.spot, 2)} (${data.change_pct >= 0 ? "+" : ""}${fmtNum(data.change_pct, 2)}%) · VWAP ${fmtNum(data.vwap, 2)}`;
+
+  const nd = data.nearest_demand;
+  document.getElementById("obDemandVal").textContent = nd ? `${fmtNum(nd.zone_low, 2)} – ${fmtNum(nd.zone_high, 2)}` : "No Active Demand OB";
+  document.getElementById("obDemandSub").textContent = nd
+    ? `${nd.status} · ${nd.dist_pct}% from Spot · Score ${nd.flow_score}`
+    : "Wait for fresh bullish impulse";
+
+  const ns = data.nearest_supply;
+  document.getElementById("obSupplyVal").textContent = ns ? `${fmtNum(ns.zone_low, 2)} – ${fmtNum(ns.zone_high, 2)}` : "No Active Supply OB";
+  document.getElementById("obSupplySub").textContent = ns
+    ? `${ns.status} · +${Math.abs(ns.dist_pct)}% above Spot · Score ${ns.flow_score}`
+    : "No overhead distribution zone";
+
+  document.getElementById("obChartTitle").textContent = `${data.label || data.symbol} · ${data.interval} Order-Blocks & Money Flow`;
+  const netBadge = document.getElementById("obChartNetBadge");
+  if (netBadge) {
+    netBadge.textContent = `${data.net_flow_cr >= 0 ? "+" : ""}${fmtNum(data.net_flow_cr, 2)} Cr`;
+    netBadge.className = `delta-pill mono ${data.net_flow_cr >= 0 ? "pos" : "neg"}`;
+  }
+
+  // Zones table
+  const blocks = data.blocks || [];
+  document.getElementById("obZonesCnt").textContent = `${blocks.length} zones`;
+  const zBody = document.getElementById("obZonesBody");
+  if (zBody) {
+    zBody.innerHTML = blocks
+      .map(
+        (b) => `
+        <tr>
+          <td><span class="ob-badge ${b.type === "DEMAND" ? "demand" : "supply"}">${b.type}</span></td>
+          <td class="mono">${b.time}</td>
+          <td class="mono"><strong>${fmtNum(b.zone_low, 2)} – ${fmtNum(b.zone_high, 2)}</strong></td>
+          <td class="mono ${b.disp_pct >= 0 ? "pos" : "neg"}">${b.disp_pct >= 0 ? "+" : ""}${b.disp_pct}%</td>
+          <td class="mono">${b.flow_score}/100</td>
+          <td><span class="ob-status ${b.status.toLowerCase()}">${b.status}</span></td>
+        </tr>`
+      )
+      .join("") || `<tr><td colspan="6" class="muted-lbl" style="text-align:center;padding:14px;">No order blocks detected in current window</td></tr>`;
+  }
+
+  // Scanner list
+  const scanner = data.scanner || {};
+  document.getElementById("obMarketBreadth").textContent = ` ${fmtNum(scanner.inflow_pct || 50, 1)}% IN / ${fmtNum(scanner.outflow_pct || 50, 1)}% OUT (${scanner.scanned_count || 0} tracked)`;
+  const listRows = state.obScanSide === "outflows" ? scanner.outflows || [] : scanner.inflows || [];
+  const listEl = document.getElementById("obScannerList");
+  if (listEl) {
+    listEl.innerHTML = listRows
+      .map((r) => {
+        const isPos = r.flow_score >= 0;
+        const barW = Math.min(100, Math.max(8, Math.abs(r.flow_score)));
+        return `
+          <div class="ob-scan-row" data-sym="${r.label}">
+            <div><strong>${r.label}</strong> <span class="muted-lbl" style="font-size:10px;">${r.bias}</span></div>
+            <div class="mono" style="text-align:right;">${fmtNum(r.ltp, 2)}</div>
+            <div class="mono ${r.change_pct >= 0 ? "pos" : "neg"}" style="text-align:right;">${r.change_pct >= 0 ? "+" : ""}${fmtNum(r.change_pct, 2)}%</div>
+            <div class="ob-scan-bar-bg"><div class="ob-scan-bar-fill" style="width:${barW}%;background:${isPos ? "#10b981" : "#ef4444"}"></div></div>
+            <div class="mono ${isPos ? "pos" : "neg"}" style="text-align:right;font-weight:700;">${isPos ? "+" : ""}${r.flow_score}</div>
+          </div>`;
+      })
+      .join("") || `<div class="muted-lbl" style="padding:14px;text-align:center;">Waiting for session flow quotes...</div>`;
+  }
+
+  requestAnimationFrame(() => drawOrderBlockCanvas(data));
+}
+
+function drawOrderBlockCanvas(data) {
+  const canvas = document.getElementById("obChartCanvas");
+  if (!canvas || !data || !data.candles || !data.candles.length) return;
+  const wrap = canvas.parentElement;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width < 40 || rect.height < 40) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const W = rect.width;
+  const H = rect.height;
+  const isDark = document.documentElement.dataset.theme === "dark";
+  const textCol = isDark ? "#94a3b8" : "#64748b";
+  const gridCol = isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.06)";
+
+  ctx.clearRect(0, 0, W, H);
+  const candles = data.candles;
+  const vwap = data.vwap_series || [];
+  const flowBars = data.flow_bars || [];
+  const blocks = data.blocks || [];
+
+  const padL = 8;
+  const padR = 66;
+  const padT = 12;
+  const padB = 22;
+  const plotW = Math.max(40, W - padL - padR);
+  const flowH = Math.min(82, Math.floor(H * 0.24));
+  const priceH = Math.max(120, H - padT - padB - flowH - 10);
+
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const c of candles) {
+    if (c.low < lo) lo = c.low;
+    if (c.high > hi) hi = c.high;
+  }
+  const pad = Math.max((hi - lo) * 0.08, lo * 0.001);
+  lo -= pad;
+  hi += pad;
+  const yP = (p) => padT + priceH - ((p - lo) / Math.max(1e-6, hi - lo)) * priceH;
+  const stepX = plotW / candles.length;
+  const xAt = (i) => padL + (i + 0.5) * stepX;
+
+  // Grid & Y labels
+  ctx.strokeStyle = gridCol;
+  ctx.fillStyle = textCol;
+  ctx.font = '10px "JetBrains Mono", monospace';
+  ctx.textAlign = "left";
+  for (let g = 0; g <= 5; g += 1) {
+    const frac = g / 5;
+    const y = padT + priceH - frac * priceH;
+    const val = lo + frac * (hi - lo);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(W - padR, y);
+    ctx.stroke();
+    ctx.fillText(fmtNum(val, 1), W - padR + 5, y + 3.5);
+  }
+
+  // Draw Order Block Zones (Demand / Supply boxes extending to right edge)
+  for (const b of blocks) {
+    if (b.status === "BREACHED") continue;
+    const xStart = Math.max(padL, xAt(Math.max(0, b.idx)));
+    const yTop = Math.max(padT, Math.min(padT + priceH, yP(b.zone_high)));
+    const yBot = Math.max(padT, Math.min(padT + priceH, yP(b.zone_low)));
+    const bh = Math.max(4, yBot - yTop);
+    const isDem = b.type === "DEMAND";
+    ctx.fillStyle = isDem ? "rgba(16, 185, 129, 0.16)" : "rgba(239, 68, 68, 0.16)";
+    ctx.fillRect(xStart, yTop, W - padR - xStart, bh);
+    ctx.strokeStyle = isDem ? "rgba(16, 185, 129, 0.65)" : "rgba(239, 68, 68, 0.65)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(xStart, yTop, W - padR - xStart, bh);
+    ctx.fillStyle = isDem ? "#10b981" : "#ef4444";
+    ctx.font = 'bold 9.5px "Inter", sans-serif';
+    ctx.fillText(`${isDem ? "OB+" : "OB-"} ${fmtNum(b.zone_low, 0)}–${fmtNum(b.zone_high, 0)}`, xStart + 4, Math.max(padT + 10, yTop + 11));
+  }
+
+  // Draw Candles
+  const cw = Math.max(2, Math.min(11, stepX * 0.65));
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    const x = xAt(i);
+    const up = c.close >= c.open;
+    const col = up ? "#10b981" : "#ef4444";
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x, yP(c.high));
+    ctx.lineTo(x, yP(c.low));
+    ctx.stroke();
+    const yt = Math.min(yP(c.open), yP(c.close));
+    const yh = Math.max(1.5, Math.abs(yP(c.close) - yP(c.open)));
+    ctx.fillStyle = col;
+    ctx.fillRect(x - cw / 2, yt, cw, yh);
+  }
+
+  // Draw Session VWAP line
+  if (vwap.length === candles.length) {
+    ctx.save();
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    for (let i = 0; i < vwap.length; i += 1) {
+      if (i === 0) ctx.moveTo(xAt(i), yP(vwap[i]));
+      else ctx.lineTo(xAt(i), yP(vwap[i]));
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Bottom Money Flow Histogram (Inflow green above center, Outflow red below)
+  const flowTop = padT + priceH + 10;
+  const flowMid = flowTop + flowH / 2;
+  ctx.strokeStyle = gridCol;
+  ctx.beginPath();
+  ctx.moveTo(padL, flowMid);
+  ctx.lineTo(W - padR, flowMid);
+  ctx.stroke();
+
+  let maxMF = 1e-6;
+  for (const fb of flowBars) maxMF = Math.max(maxMF, Math.abs(fb.money_cr));
+  for (let i = 0; i < flowBars.length; i += 1) {
+    const fb = flowBars[i];
+    const bh = (Math.abs(fb.money_cr) / maxMF) * (flowH * 0.44);
+    ctx.fillStyle = fb.is_inflow ? "rgba(16, 185, 129, 0.78)" : "rgba(239, 68, 68, 0.78)";
+    const y = fb.is_inflow ? flowMid - bh : flowMid;
+    ctx.fillRect(xAt(i) - cw / 2, y, cw, Math.max(1.5, bh));
+  }
+  ctx.fillStyle = textCol;
+  ctx.font = 'bold 9.5px "Inter", sans-serif';
+  ctx.fillText("Money Flow In/Out", padL + 4, flowTop + 10);
+
+  // X-axis time ticks
+  const tickStep = Math.max(1, Math.floor(candles.length / 7));
+  ctx.textAlign = "center";
+  ctx.font = '10px "JetBrains Mono", monospace';
+  for (let i = 0; i < candles.length; i += tickStep) {
+    ctx.fillText(candles[i].time, xAt(i), H - 6);
+  }
+}
+
+function setupOrderBlockEventHandlers() {
+  document.getElementById("obSymSelect")?.addEventListener("change", (e) => {
+    state.obSymbol = e.target.value;
+    loadOrderBlockData();
+  });
+  document.getElementById("obTfPills")?.addEventListener("click", (e) => {
+    const b = e.target.closest(".ob-tf-btn");
+    if (!b) return;
+    state.obInterval = b.dataset.tf;
+    document.querySelectorAll("#obTfPills .ob-tf-btn").forEach((x) => x.classList.toggle("active", x === b));
+    loadOrderBlockData();
+  });
+  document.getElementById("obRefreshBtn")?.addEventListener("click", () => loadOrderBlockData());
+  document.getElementById("obOpenChartBtn")?.addEventListener("click", () => {
+    const d = state.obData;
+    const sym = d?.symbol || "NSE:NIFTY50-INDEX";
+    const lbl = d?.label || state.obSymbol;
+    window.open(`/chart?symbol=${encodeURIComponent(sym)}&label=${encodeURIComponent(lbl)}&interval=${encodeURIComponent(state.obInterval)}&slot=${state.wlSlot}`, "_blank", "noopener");
+  });
+  document.getElementById("obScanTabs")?.addEventListener("click", (e) => {
+    const b = e.target.closest(".ob-scan-tab");
+    if (!b) return;
+    state.obScanSide = b.dataset.side;
+    document.querySelectorAll("#obScanTabs .ob-scan-tab").forEach((x) => x.classList.toggle("active", x === b));
+    if (state.obData) renderOrderBlockView(state.obData);
+  });
+  document.getElementById("obScannerList")?.addEventListener("click", (e) => {
+    const row = e.target.closest(".ob-scan-row");
+    if (!row || !row.dataset.sym) return;
+    state.obSymbol = row.dataset.sym;
+    const sel = document.getElementById("obSymSelect");
+    if (sel) {
+      if (![...sel.options].some((o) => o.value === state.obSymbol)) {
+        const opt = document.createElement("option");
+        opt.value = state.obSymbol;
+        opt.textContent = state.obSymbol;
+        sel.appendChild(opt);
+      }
+      sel.value = state.obSymbol;
+    }
+    loadOrderBlockData();
+  });
+}
+
 // Init
 (function init() {
   loadTvDrawings();
@@ -3745,6 +4041,7 @@ function setupMoversEventHandlers() {
   setupEventHandlers();
   setupToolsEventHandlers();
   setupMoversEventHandlers();
+  setupOrderBlockEventHandlers();
   connectWebSocket();
 
   const urlParams = new URLSearchParams(location.search);

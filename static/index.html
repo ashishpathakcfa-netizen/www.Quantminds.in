@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216q" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216s" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -98,6 +98,11 @@
 
       <!-- Bottom Options Menu (below all the index straddles) -->
       <nav class="rail-menu-list" aria-label="Market Modules">
+        <button id="railOrderBlockBtn" class="rail-menu-item" data-view="orderblock" type="button">
+          <span class="rm-icon" style="background:rgba(16,185,129,0.18);color:#10b981;">🧱</span>
+          <span class="rm-label">Order-Block</span>
+          <span id="robRailBadge" class="rm-badge">FLOW</span>
+        </button>
         <button id="railWatchlistBtn" class="rail-menu-item" data-view="watchlist" type="button">
           <span class="rm-icon" style="background:rgba(20,184,166,0.18);color:#2dd4bf;">📋</span>
           <span class="rm-label">Watchlist</span>
@@ -1227,6 +1232,129 @@
           </div>
         </div>
       </section>
+
+      <!-- VIEW 10: ORDER-BLOCK & SESSION MONEY FLOW IN/OUT TRACKER -->
+      <section id="view-orderblock" class="view-panel ob-shell">
+        <div class="subview-header ob-topbar">
+          <div>
+            <h2>Order-Block · Institutional Session Money Flow</h2>
+            <p class="muted-lbl" id="obSubLbl">Real-time Demand/Supply Order Blocks, Session VWAP &amp; Money Flow In/Out Scanner</p>
+          </div>
+          <div class="ob-controls">
+            <select id="obSymSelect" class="tools-mini-sel" title="Select Symbol">
+              <option value="NIFTY">NIFTY 50</option>
+              <option value="BANKNIFTY">BANKNIFTY</option>
+              <option value="SENSEX">SENSEX</option>
+              <option value="NIFTY FUT">NIFTY FUTURES</option>
+              <option value="BANKNIFTY FUT">BANKNIFTY FUTURES</option>
+              <option value="RELIANCE">RELIANCE</option>
+              <option value="HDFCBANK">HDFCBANK</option>
+              <option value="ICICIBANK">ICICIBANK</option>
+              <option value="INFY">INFY</option>
+              <option value="TCS">TCS</option>
+              <option value="SBIN">SBIN</option>
+              <option value="LT">L&amp;T</option>
+              <option value="BAJFINANCE">BAJFINANCE</option>
+              <option value="ADANIENT">ADANIENT</option>
+              <option value="TITAN">TITAN</option>
+              <option value="TRENT">TRENT</option>
+            </select>
+            <div class="ob-tf-pills" id="obTfPills">
+              <button class="ob-tf-btn" data-tf="1m" type="button">1m</button>
+              <button class="ob-tf-btn active" data-tf="5m" type="button">5m</button>
+              <button class="ob-tf-btn" data-tf="15m" type="button">15m</button>
+              <button class="ob-tf-btn" data-tf="30m" type="button">30m</button>
+              <button class="ob-tf-btn" data-tf="1h" type="button">1h</button>
+            </div>
+            <button id="obOpenChartBtn" class="btn btn-outline" type="button" title="Open Full Chart">📈 Full Chart</button>
+            <button id="obRefreshBtn" class="btn btn-primary" type="button">↻ Refresh Flow</button>
+          </div>
+        </div>
+
+        <!-- 4 Top Money Flow KPI Cards -->
+        <div class="ob-kpi-grid">
+          <div class="ob-card ob-kpi">
+            <div class="ob-kpi-lbl">SESSION MONEY FLOW (IN vs OUT)</div>
+            <div id="obFlowBiasVal" class="ob-kpi-val pos">--</div>
+            <div class="ob-flow-meter">
+              <div id="obInFill" class="ob-in-fill" style="width:50%"></div>
+              <div id="obOutFill" class="ob-out-fill" style="width:50%"></div>
+            </div>
+            <div id="obFlowPctLbl" class="ob-kpi-sub mono">50.0% IN · 50.0% OUT</div>
+          </div>
+          <div class="ob-card ob-kpi">
+            <div class="ob-kpi-lbl">MFI (14) · CMF · SESSION VWAP</div>
+            <div id="obMfiVal" class="ob-kpi-val mono">--</div>
+            <div id="obVwapSub" class="ob-kpi-sub mono">Spot -- · VWAP --</div>
+          </div>
+          <div class="ob-card ob-kpi ob-kpi-demand">
+            <div class="ob-kpi-lbl">NEAREST BULLISH ORDER-BLOCK (DEMAND)</div>
+            <div id="obDemandVal" class="ob-kpi-val pos mono">--</div>
+            <div id="obDemandSub" class="ob-kpi-sub">Accumulation Buy Zone</div>
+          </div>
+          <div class="ob-card ob-kpi ob-kpi-supply">
+            <div class="ob-kpi-lbl">NEAREST BEARISH ORDER-BLOCK (SUPPLY)</div>
+            <div id="obSupplyVal" class="ob-kpi-val neg mono">--</div>
+            <div id="obSupplySub" class="ob-kpi-sub">Distribution Sell Zone</div>
+          </div>
+        </div>
+
+        <!-- Main Workspace: Order-Block Chart + Zones & Live Money Flow In/Out Scanner -->
+        <div class="ob-main-grid">
+          <div class="ob-card ob-chart-card">
+            <div class="ob-card-head">
+              <div>
+                <strong id="obChartTitle">NIFTY · 5m Order-Block &amp; Money Flow</strong>
+                <span class="muted-lbl">Green = Demand Zone · Red = Supply Zone · Dashed = Session VWAP</span>
+              </div>
+              <span id="obChartNetBadge" class="delta-pill pos mono">--</span>
+            </div>
+            <div class="ob-canvas-wrap">
+              <canvas id="obChartCanvas"></canvas>
+            </div>
+          </div>
+
+          <div class="ob-right-stack">
+            <!-- Active Institutional Order Blocks -->
+            <div class="ob-card ob-zones-card">
+              <div class="ob-card-head">
+                <strong>Detected Order-Block Zones</strong>
+                <span id="obZonesCnt" class="muted-lbl mono">0 zones</span>
+              </div>
+              <div class="ob-zones-scroll">
+                <table class="data-table compact ob-table">
+                  <thead>
+                    <tr>
+                      <th>ZONE</th>
+                      <th>TIME</th>
+                      <th>PRICE BAND</th>
+                      <th>IMPULSE</th>
+                      <th>SCORE</th>
+                      <th>STATUS</th>
+                    </tr>
+                  </thead>
+                  <tbody id="obZonesBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Live Multi-Asset Money Flow In / Out Scanner -->
+            <div class="ob-card ob-scanner-card">
+              <div class="ob-card-head">
+                <div>
+                  <strong>Session Money Flow Scanner</strong>
+                  <span id="obMarketBreadth" class="muted-lbl mono"> --% IN / --% OUT</span>
+                </div>
+                <div class="ob-scan-tabs" id="obScanTabs">
+                  <button class="ob-scan-tab active" data-side="inflows" type="button">Money IN (Buying)</button>
+                  <button class="ob-scan-tab" data-side="outflows" type="button">Money OUT (Selling)</button>
+                </div>
+              </div>
+              <div id="obScannerList" class="ob-scanner-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1382,6 +1510,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216r"></script>
+  <script src="/static/app.js?v=20261216s"></script>
 </body>
 </html>
