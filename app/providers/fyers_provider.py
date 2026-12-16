@@ -27,7 +27,7 @@ LAST_CHAINS_PATH = CACHE_DIR / "fyers_last_chains.json"
 INDIA_VIX_SYM = "NSE:INDIAVIX-INDEX"
 CORE_INDEX_SYMS = {INDICES[k].fyers_symbol for k in INDEX_ORDER} | {INDIA_VIX_SYM}
 MAX_WS_SYMBOLS = 180
-REST_MIN_INTERVAL_SECS = 0.28
+REST_MIN_INTERVAL_SECS = 0.42
 
 
 def _is_market_hours(now_ist: datetime | None = None) -> bool:
@@ -190,10 +190,12 @@ class FyersProvider:
 
     def _apply_rest_cooldown(self, code: Any, msg: str | None, now_ist: datetime) -> None:
         text = str(msg or "").lower()
-        if "per second" in text or "requests/second" in text or "second" in text:
-            self._rest_blocked_until = now_ist + timedelta(seconds=2)
-        elif code == -360 or "requests/day" in text or "daily" in text or "per day" in text:
+        if "requests/day" in text or "daily" in text or "per day" in text:
             self._rest_blocked_until = now_ist + timedelta(minutes=10)
+        elif "minute" in text:
+            self._rest_blocked_until = now_ist + timedelta(seconds=12)
+        elif code == -360 or "second" in text or "limit" in text:
+            self._rest_blocked_until = now_ist + timedelta(seconds=3)
 
     def _rebuild_client(self) -> None:
         if self.config.fyers_app_id and self.config.fyers_access_token:
@@ -671,6 +673,7 @@ class FyersProvider:
 
         out: dict[str, dict[str, float]] = {}
         missing: list[str] = []
+        quote_ttl = 45.0 if not subscribe_ws else 20.0
 
         with self._lock:
             for s in valid_indian:
@@ -688,7 +691,7 @@ class FyersProvider:
                     }
                 elif s in self._quote_cache:
                     ts, q = self._quote_cache[s]
-                    if (now - ts).total_seconds() < 20.0:
+                    if (now - ts).total_seconds() < quote_ttl:
                         out[s] = q
                     else:
                         missing.append(s)
@@ -727,6 +730,12 @@ class FyersProvider:
                     out[sym] = q_obj
                     with self._lock:
                         self._quote_cache[sym] = (now, q_obj)
+
+        # Preserve last known Fyers quote for any missing symbol during REST cooldown
+        with self._lock:
+            for s in missing:
+                if s not in out and s in self._quote_cache:
+                    out[s] = self._quote_cache[s][1]
         return out
 
     # ------------------------------------------------------------------
