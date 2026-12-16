@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import copy
+import csv
+import gc
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -305,52 +308,55 @@ class FyersProvider:
                 fut_candidates: dict[str, list[tuple[str, str]]] = {}
 
                 for url, target_set in (
-                    ("https://public.fyers.in/sym_details/NSE_FO_sym_master.json", wanted_nse),
-                    ("https://public.fyers.in/sym_details/BSE_FO_sym_master.json", wanted_bse),
+                    ("https://public.fyers.in/sym_details/NSE_FO.csv", wanted_nse),
+                    ("https://public.fyers.in/sym_details/BSE_FO.csv", wanted_bse),
                 ):
                     try:
-                        res = httpx.get(url, timeout=20.0)
-                        if res.status_code != 200:
-                            continue
-                        raw_json = res.json()
-                        for rec in raw_json.values():
-                            if not isinstance(rec, dict):
+                        with httpx.stream("GET", url, timeout=25.0) as res:
+                            if res.status_code != 200:
                                 continue
-                            under = str(rec.get("underSym") or "").upper()
-                            if under not in target_set:
-                                continue
-                            opt_type = str(rec.get("optType") or "").upper()
-                            exp_tok = str(rec.get("expiryDate") or "")
-                            sym_t = str(rec.get("symTicker") or "")
-                            if not exp_tok or not sym_t:
-                                continue
+                            for row in csv.reader(res.iter_lines()):
+                                if len(row) < 17:
+                                    continue
+                                under = str(row[13] or "").strip().upper()
+                                if under not in target_set:
+                                    continue
+                                opt_type = str(row[16] or "").strip().upper()
+                                exp_tok = str(row[8] or "").strip()
+                                sym_t = str(row[9] or "").strip()
+                                if not exp_tok or not sym_t:
+                                    continue
 
-                            # Parse Futures (optType == "XX" / "" or ticker ends with FUT)
-                            if opt_type not in ("CE", "PE"):
-                                if sym_t.endswith("FUT"):
-                                    fut_candidates.setdefault(under, []).append((exp_tok, sym_t))
-                                continue
+                                # Parse Futures (optType == "XX" / "" or ticker ends with FUT)
+                                if opt_type not in ("CE", "PE"):
+                                    if sym_t.endswith("FUT"):
+                                        fut_candidates.setdefault(under, []).append((exp_tok, sym_t))
+                                    continue
 
-                            exp_disp = str(rec.get("display_format_mob") or "")
-                            exp_flag = str(rec.get("expiryType") or "W")
-                            strike_f = float(rec.get("strikePrice") or 0.0)
-                            strike_i = int(round(strike_f))
-                            lot = int(rec.get("minLotSize") or 1)
-                            if strike_i <= 0:
-                                continue
-                            u_bucket = parsed.setdefault(under, {"lot": lot, "expiries": {}, "strikes": {}})
-                            u_bucket["lot"] = lot
-                            if exp_tok not in u_bucket["expiries"]:
-                                u_bucket["expiries"][exp_tok] = {
-                                    "token": exp_tok,
-                                    "disp": exp_disp,
-                                    "flag": exp_flag,
-                                }
-                            exp_map = u_bucket["strikes"].setdefault(exp_tok, {})
-                            k_entry = exp_map.setdefault(str(strike_i), {})
-                            k_entry[opt_type] = sym_t
+                                try:
+                                    exp_disp = datetime.fromtimestamp(int(exp_tok), IST).strftime("%d %b %Y")
+                                    strike_i = int(round(float(row[15] or 0.0)))
+                                    lot = int(float(row[3] or 1))
+                                except Exception:
+                                    continue
+                                if strike_i <= 0:
+                                    continue
+                                exp_flag = "M" if re.search(r"\d{2}[A-Z]{3}\d+", sym_t) else "W"
+                                u_bucket = parsed.setdefault(under, {"lot": lot, "expiries": {}, "strikes": {}})
+                                u_bucket["lot"] = lot
+                                if exp_tok not in u_bucket["expiries"]:
+                                    u_bucket["expiries"][exp_tok] = {
+                                        "token": exp_tok,
+                                        "disp": exp_disp,
+                                        "flag": exp_flag,
+                                    }
+                                exp_map = u_bucket["strikes"].setdefault(exp_tok, {})
+                                k_entry = exp_map.setdefault(str(strike_i), {})
+                                k_entry[opt_type] = sym_t
                     except Exception as exc:
                         logger.debug("Fyers symbol master fetch skip (%s): %s", url, exc)
+                    finally:
+                        gc.collect()
 
                 resolved_futs: dict[str, str] = {}
                 for under, cands in fut_candidates.items():
