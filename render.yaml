@@ -2,7 +2,7 @@ services:
   - type: web
     name: quantminds-in
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python run_server.py
     healthCheckPath: /api/health
