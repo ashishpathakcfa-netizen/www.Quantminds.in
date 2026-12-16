@@ -451,6 +451,7 @@ async def auth_session(request: Request) -> dict[str, Any]:
                 "email": user.email,
                 "name": user.name or user.email.split("@", 1)[0],
                 "role": user.role,
+                "has_password": bool(user.password_hash),
                 "broker": user.broker_summary(),
             }
             if user
@@ -518,6 +519,7 @@ async def auth_verify(body: AuthVerifyRequest, request: Request) -> JSONResponse
                 "email": user.email,
                 "name": user.name or user.email.split("@", 1)[0],
                 "role": user.role,
+                "has_password": bool(user.password_hash),
                 "broker": user.broker_summary(),
             },
         }

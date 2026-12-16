@@ -78,7 +78,7 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
     assert user_info["invite_url"].startswith("https://www.quantminds.in/login?invite=")
     assert len(user_info["passcode"]) == 6
 
-    # 5. Member signs in using their 6-digit code (on a fresh client)
+    # 5. Member signs in using their 6-digit code (on a fresh client) and can change their password
     member_client = TestClient(main_mod.app)
     r_login = member_client.post(
         "/api/auth/verify",
@@ -86,6 +86,15 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
     )
     assert r_login.status_code == 200
     assert r_login.json()["user"]["role"] == "member"
+    assert r_login.json()["user"]["has_password"] is False
+
+    r_set_pw = member_client.post("/api/auth/set-password", json={"password": "TraderNewPassword1"})
+    assert r_set_pw.status_code == 200
+    member_pw_relogin = TestClient(main_mod.app)
+    assert member_pw_relogin.post(
+        "/api/auth/verify",
+        json={"email": "trader@gmail.com", "password": "TraderNewPassword1"},
+    ).status_code == 200
 
     # 6. Authenticated member can open live sheets, chart, and state API
     assert member_client.get("/").status_code == 200

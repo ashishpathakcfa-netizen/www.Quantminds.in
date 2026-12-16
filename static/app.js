@@ -1628,9 +1628,13 @@ async function loadAuthSession() {
     state.authSession = s;
     const chip = document.getElementById("authUserChip");
     const emailEl = document.getElementById("authUserEmail");
+    const pwBtn = document.getElementById("changePwBtn");
     if (chip && emailEl) {
       chip.classList.toggle("hidden", !s.authenticated);
       if (s.user) emailEl.textContent = s.user.email;
+    }
+    if (pwBtn && s.user) {
+      pwBtn.textContent = s.user.has_password ? "🔑 Password" : "🔑 Set Password";
     }
     const isAdmin = Boolean(s.is_admin);
     document.getElementById("fyersBtn")?.classList.toggle("hidden", !isAdmin);
@@ -2244,6 +2248,50 @@ function setupEventHandlers() {
       fb.classList.remove("hidden", "error");
       fb.textContent = "Switched back to default Quantminds server feed.";
     }
+  });
+
+  // Set / Change Password Modal
+  document.getElementById("changePwBtn")?.addEventListener("click", () => {
+    const sub = document.getElementById("cpwEmailSub");
+    if (sub && state.authSession?.user?.email) {
+      sub.textContent = `Account: ${state.authSession.user.email}`;
+    }
+    document.getElementById("cpwNewInput").value = "";
+    document.getElementById("cpwConfirmInput").value = "";
+    document.getElementById("cpwFeedback")?.classList.add("hidden");
+    document.getElementById("changePasswordModal")?.classList.remove("hidden");
+    document.getElementById("cpwNewInput")?.focus();
+  });
+
+  document.getElementById("changePasswordForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pw = document.getElementById("cpwNewInput").value.trim();
+    const confirmPw = document.getElementById("cpwConfirmInput").value.trim();
+    const fb = document.getElementById("cpwFeedback");
+    fb.classList.remove("hidden", "error");
+    if (pw.length < 4) {
+      fb.classList.add("error");
+      fb.textContent = "Password must be at least 4 characters.";
+      return;
+    }
+    if (pw !== confirmPw) {
+      fb.classList.add("error");
+      fb.textContent = "Passwords do not match.";
+      return;
+    }
+    const res = await fetch("/api/auth/set-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pw }),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      fb.classList.add("error");
+      fb.textContent = out.detail || "Unable to update password.";
+      return;
+    }
+    fb.textContent = "Password saved! You can now sign in with Email + this Password.";
+    loadAuthSession();
   });
 
   document.getElementById("usersTableBody")?.addEventListener("click", async (e) => {

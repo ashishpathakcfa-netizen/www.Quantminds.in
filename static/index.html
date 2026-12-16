@@ -211,6 +211,7 @@
 
           <div id="authUserChip" class="auth-user-chip hidden">
             <span id="authUserEmail" class="auth-user-email"></span>
+            <button id="changePwBtn" class="auth-logout-btn" type="button" title="Set / Change Your Login Password">🔑 Password</button>
             <button id="authLogoutBtn" class="auth-logout-btn" type="button" title="Sign Out">Sign Out</button>
           </div>
 
@@ -1603,6 +1604,34 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261216z"></script>
+  <!-- SET / CHANGE PASSWORD MODAL -->
+  <div id="changePasswordModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:440px;">
+      <div class="modal-head">
+        <div>
+          <h3>Set / Change Login Password</h3>
+          <p id="cpwEmailSub" class="muted-lbl">Use this password to sign in to www.Quantminds.in</p>
+        </div>
+        <button class="modal-close" data-close="changePasswordModal">✕</button>
+      </div>
+      <form id="changePasswordForm" class="fyers-form">
+        <label>
+          <span>New Password (min 4 characters)</span>
+          <input type="password" id="cpwNewInput" minlength="4" placeholder="Enter new password" required />
+        </label>
+        <label>
+          <span>Confirm New Password</span>
+          <input type="password" id="cpwConfirmInput" minlength="4" placeholder="Re-enter new password" required />
+        </label>
+        <div id="cpwFeedback" class="fyers-feedback hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('changePasswordModal').classList.add('hidden')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=20261216aa"></script>
 </body>
 </html>
