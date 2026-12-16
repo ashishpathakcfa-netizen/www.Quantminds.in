@@ -470,7 +470,7 @@ class WatchlistStore:
         sym = normalize_symbol(raw_symbol)
         if not sym:
             raise ValueError("Symbol cannot be empty")
-        if any(it.symbol == sym for it in wl.items):
+        if any(it.symbol.upper() == sym.upper() for it in wl.items):
             return wl
         wl.items.append(
             WatchlistItem(

@@ -950,7 +950,7 @@ function renderSectorDrilldown(sectorName) {
       const sign = st.change_pct >= 0 ? "+" : "";
       const status = st.change_pct > 0 ? "UP ▲" : st.change_pct < 0 ? "DOWN ▼" : "FLAT";
       return `
-        <tr>
+        <tr class="sec-drill-row" data-symbol="${st.symbol}" data-label="${st.label}" style="cursor:pointer;" title="Click to view TradingView chart &amp; add to active Watchlist">
           <td><strong>${st.label}</strong></td>
           <td class="mono">${st.symbol}</td>
           <td>₹${fmtNum(st.ltp, 2)}</td>
@@ -1309,7 +1309,7 @@ async function selectWatchlistSlot(slotNum, openFull = true) {
   sendWsUpdate();
 }
 
-async function addSymbolToWatchlist(symbol, label = null, kind = null) {
+async function addSymbolToWatchlist(symbol, label = null, kind = null, clearSearch = true) {
   if (!symbol || !symbol.trim()) return;
   const res = await fetch(`/api/watchlists/${state.wlSlot}/items`, {
     method: "POST",
@@ -1318,8 +1318,31 @@ async function addSymbolToWatchlist(symbol, label = null, kind = null) {
   });
   if (res.ok) {
     renderCustomWatchlist(await res.json());
-    document.getElementById("rwlSearchInput").value = "";
-    document.getElementById("rwlSuggestBox").classList.add("hidden");
+    if (clearSearch) {
+      const inp = document.getElementById("rwlSearchInput");
+      if (inp) inp.value = "";
+      document.getElementById("rwlSuggestBox")?.classList.add("hidden");
+    }
+  }
+}
+
+function openSymbolChart(symbol, label = null, interval = "1D") {
+  const sym = String(symbol || "").trim();
+  if (!sym) return;
+  const lbl = String(label || sym).trim();
+  const qs = new URLSearchParams({
+    symbol: sym,
+    label: lbl,
+    slot: String(state.wlSlot || 1),
+  });
+  if (interval && interval !== "1D") qs.set("interval", interval);
+  window.open(`/chart?${qs.toString()}`, "_blank", "noopener");
+
+  const alreadyLoaded = (state.wlData?.items || []).some(
+    (it) => String(it.symbol || "").toUpperCase() === sym.toUpperCase()
+  );
+  if (!alreadyLoaded) {
+    addSymbolToWatchlist(sym, lbl, null, false);
   }
 }
 
@@ -2100,6 +2123,11 @@ function setupEventHandlers() {
     if (!row) return;
     renderSectorDrilldown(row.dataset.sector);
   });
+  document.getElementById("sectorDrillBody").addEventListener("click", (e) => {
+    const row = e.target.closest(".sec-drill-row");
+    if (!row || !row.dataset.symbol) return;
+    openSymbolChart(row.dataset.symbol, row.dataset.label);
+  });
   const hmGrid = document.getElementById("sectorHeatmapGrid");
   const tmTip = document.getElementById("treemapTooltip");
   hmGrid.addEventListener("mousemove", (e) => {
@@ -2252,8 +2280,7 @@ function setupEventHandlers() {
       const lbl = row.dataset.label || sym;
       state.tvSymbol = sym;
       state.tvLabel = lbl;
-      const url = `/chart?symbol=${encodeURIComponent(sym)}&label=${encodeURIComponent(lbl)}&slot=${state.wlSlot}`;
-      window.open(url, "_blank", "noopener");
+      openSymbolChart(sym, lbl);
     }
   });
 
@@ -2319,8 +2346,7 @@ function setupEventHandlers() {
   function openStandaloneChart(sym, lbl) {
     const s = sym || state.wlData?.items?.[0]?.symbol || state.tvSymbol || "NSE:RELIANCE-EQ";
     const l = lbl || state.wlData?.items?.[0]?.label || state.tvLabel || s;
-    const url = `/chart?symbol=${encodeURIComponent(s)}&label=${encodeURIComponent(l)}&slot=${state.wlSlot}`;
-    window.open(url, "_blank", "noopener");
+    openSymbolChart(s, l);
   }
 
   function setTvChartOpen(open) {
@@ -2884,8 +2910,8 @@ async function loadToolsAnalytics() {
 
 function switchToolsSubTab(tab) {
   if (tab === "charts") {
-    const lbl = state.toolsSymbol;
-    window.open(`/chart?symbol=${encodeURIComponent(lbl)}&label=${encodeURIComponent(lbl)}`, "_blank", "noopener");
+    const lbl = state.toolsSymbol || "NIFTY";
+    openSymbolChart(lbl, lbl);
     return;
   }
   state.toolsSubTab = tab;
@@ -3731,15 +3757,13 @@ function setupMoversEventHandlers() {
   document.getElementById("movDriversList")?.addEventListener("click", (e) => {
     const row = e.target.closest(".mov-drv-row");
     if (!row || !row.dataset.symbol) return;
-    const url = `/chart?symbol=${encodeURIComponent(row.dataset.symbol)}&label=${encodeURIComponent(row.dataset.label)}&slot=${state.wlSlot}`;
-    window.open(url, "_blank", "noopener");
+    openSymbolChart(row.dataset.symbol, row.dataset.label);
   });
 
   document.getElementById("movDonutSvg")?.addEventListener("click", (e) => {
     const p = e.target.closest(".mov-slice");
     if (!p || !p.dataset.symbol) return;
-    const url = `/chart?symbol=${encodeURIComponent(p.dataset.symbol)}&label=${encodeURIComponent(p.dataset.label)}&slot=${state.wlSlot}`;
-    window.open(url, "_blank", "noopener");
+    openSymbolChart(p.dataset.symbol, p.dataset.label);
   });
 }
 
@@ -4119,7 +4143,7 @@ async function openOrderBlockDetailModal(symbol) {
   document.getElementById("obDetLevels").textContent = `${fmtNum(d.support_1, 0)} / ${fmtNum(d.resistance_1, 0)} / ${fmtNum(d.resistance_2, 0)}`;
   document.getElementById("obDetRR").textContent = `${d.risk_pct}% · ${d.rr_str}`;
   document.getElementById("obDetChartBtn").onclick = () => {
-    window.open(`/chart?symbol=${encodeURIComponent(d.symbol)}&label=${encodeURIComponent(d.label)}&interval=5m&slot=${state.wlSlot}`, "_blank", "noopener");
+    openSymbolChart(d.symbol, d.label, "5m");
   };
   requestAnimationFrame(() => drawObDetailCanvas(d));
 }

@@ -1,6 +1,8 @@
 /* Quantlabs Standalone TradingView Charting Platform + Custom Watchlist Breadth */
 
 const qs = new URLSearchParams(window.location.search);
+const hasExplicitSlot = qs.has("slot");
+const hasExplicitSymbol = qs.has("symbol");
 const WL_COLORS = ["#2962ff", "#089981", "#f59e0b", "#7c3aed", "#e11d48", "#0284c7", "#059669", "#db2777"];
 
 function avatarColor(name) {
@@ -570,9 +572,12 @@ function updateSpreadAndStats() {
 }
 
 async function loadWatchlistSidebar() {
-  const res = await fetch(`/api/watchlists?slot=${ct.slot}`);
+  const url = ct._slotSynced || hasExplicitSlot ? `/api/watchlists?slot=${ct.slot}` : "/api/watchlists";
+  const res = await fetch(url);
   if (!res.ok) return;
   const wl = await res.json();
+  ct._slotSynced = true;
+  ct.slot = Number(wl.active_slot || ct.slot || 1);
   ct.wlData = wl;
   ct.catalog = wl.catalog || [];
   renderWatchlistSidebar(wl);
@@ -588,6 +593,26 @@ async function loadWatchlistSidebar() {
     lc.low = Math.min(lc.low, match.ltp);
     updateSpreadAndStats();
     drawChart();
+  }
+}
+
+async function ensureSymbolInWatchlist(symbol, label = null) {
+  const sym = String(symbol || "").trim();
+  if (!sym) return;
+  const already = (ct.wlData?.items || []).some(
+    (it) => String(it.symbol || "").toUpperCase() === sym.toUpperCase()
+  );
+  if (already) return;
+  const res = await fetch(`/api/watchlists/${ct.slot}/items`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol: sym, label: label || null }),
+  });
+  if (res.ok) {
+    const wl = await res.json();
+    ct.wlData = wl;
+    ct.catalog = wl.catalog || ct.catalog || [];
+    renderWatchlistSidebar(wl);
   }
 }
 
@@ -1536,7 +1561,7 @@ function renderSymbolSearch(q) {
     .join("");
 }
 
-function switchSymbol(sym, lbl) {
+function switchSymbol(sym, lbl, opts = {}) {
   ct.symbol = sym;
   ct.label = lbl || sym;
   ct.pendingPt = null;
@@ -1550,6 +1575,9 @@ function switchSymbol(sym, lbl) {
   window.history.replaceState({}, "", nextUrl.toString());
   loadChartData();
   if (ct.wlData) renderWatchlistSidebar(ct.wlData);
+  if (opts.addToWatchlist !== false) {
+    ensureSymbolInWatchlist(ct.symbol, ct.label);
+  }
 }
 
 function init() {
@@ -1823,8 +1851,17 @@ function init() {
     if (e.key === "Enter") submitQuickAdd();
   });
 
-  document.getElementById("ctWlSlotSelect")?.addEventListener("change", (e) => {
+  document.getElementById("ctWlSlotSelect")?.addEventListener("change", async (e) => {
     ct.slot = Number(e.target.value);
+    ct._slotSynced = true;
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set("slot", String(ct.slot));
+    window.history.replaceState({}, "", nextUrl.toString());
+    await fetch(`/api/watchlists/${ct.slot}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ activate: true }),
+    });
     loadWatchlistSidebar();
   });
 
@@ -1840,7 +1877,7 @@ function init() {
     }
     const row = e.target.closest(".ct-wl-row");
     if (!row) return;
-    switchSymbol(row.dataset.symbol, row.dataset.label);
+    switchSymbol(row.dataset.symbol, row.dataset.label, { addToWatchlist: false });
   });
 
   // Drag & Drop Up/Down Reordering inside Chart Watchlist
@@ -2003,7 +2040,9 @@ function init() {
   setInterval(tickClock, 1000);
 
   loadChartData();
-  loadWatchlistSidebar();
+  loadWatchlistSidebar().then(() => {
+    if (hasExplicitSymbol) ensureSymbolInWatchlist(ct.symbol, ct.label);
+  });
   setInterval(loadWatchlistSidebar, 2500);
 }
 
