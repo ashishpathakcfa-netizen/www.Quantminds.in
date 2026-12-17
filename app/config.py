@@ -185,6 +185,8 @@ class RuntimeConfig:
     smtp_user: str = ""
     smtp_pass: str = ""
     smtp_from: str = ""
+    remote_sync_url: str = ""
+    remote_admin_key: str = ""
 
     @classmethod
     def load(cls) -> "RuntimeConfig":
@@ -211,6 +213,8 @@ class RuntimeConfig:
             smtp_user=os.getenv("SMTP_USER", "").strip(),
             smtp_pass=os.getenv("SMTP_PASS", "").strip(),
             smtp_from=os.getenv("SMTP_FROM", "").strip(),
+            remote_sync_url=os.getenv("REMOTE_SITE_URL", "").strip(),
+            remote_admin_key=os.getenv("REMOTE_ADMIN_KEY", "").strip(),
         )
         if SETTINGS_PATH.exists():
             try:

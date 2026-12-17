@@ -122,3 +122,23 @@ def test_public_view_mode_protects_admin_routes(monkeypatch):
         json={"data_source": "simulator"},
     )
     assert r_auth.status_code == 200
+
+
+def test_expired_fyers_jwt_detected_cleanly():
+    import base64
+    import json
+
+    header = base64.urlsafe_b64encode(b'{"alg":"HS256"}').rstrip(b"=").decode("ascii")
+    past_payload = base64.urlsafe_b64encode(json.dumps({"exp": 1700000000}).encode()).rstrip(b"=").decode("ascii")
+    expired_jwt = f"{header}.{past_payload}.sig"
+    cfg = RuntimeConfig(
+        fyers_app_id="MWTNB9IQ2Q-200",
+        fyers_secret_id="secret",
+        fyers_access_token=expired_jwt,
+        data_source="fyers",
+    )
+    fp = FyersProvider(cfg)
+    msg = fp.token_expiry_error()
+    assert msg is not None and "expired" in msg.lower()
+    with pytest.raises(RuntimeError, match="expired"):
+        fp.fetch_chain("NIFTY")

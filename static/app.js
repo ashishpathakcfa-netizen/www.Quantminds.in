@@ -544,7 +544,28 @@ function renderPayload(data) {
 
   const alertBanner = document.getElementById("alertBanner");
   if (data.error) {
-    alertBanner.textContent = data.error;
+    alertBanner.textContent = "";
+    const msgSpan = document.createElement("span");
+    msgSpan.textContent = data.error;
+    alertBanner.appendChild(msgSpan);
+    const errLower = String(data.error).toLowerCase();
+    if (errLower.includes("token") || errLower.includes("expired") || errLower.includes("fyers")) {
+      if (isAdmin) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "alert-action-btn";
+        btn.textContent = "Reconnect Fyers";
+        btn.addEventListener("click", () => openFyersModal());
+        alertBanner.appendChild(btn);
+      } else if (state.authSession?.authenticated) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "alert-action-btn";
+        btn.textContent = "Connect My Broker";
+        btn.addEventListener("click", () => document.getElementById("userBrokerBtn")?.click());
+        alertBanner.appendChild(btn);
+      }
+    }
     alertBanner.classList.remove("hidden");
   } else {
     alertBanner.classList.add("hidden");
@@ -2424,7 +2445,8 @@ function setupEventHandlers() {
       fb.textContent = out.detail || "Auth code exchange failed.";
       return;
     }
-    fb.textContent = `Connected to Fyers as ${out.profile?.name || out.profile?.fy_id || "Trader"}! Live feed active.`;
+    const syncNote = out.remote_synced ? " (Synced to www.Quantminds.in)" : "";
+    fb.textContent = `Connected to Fyers as ${out.profile?.name || out.profile?.fy_id || "Trader"}! Live feed active${syncNote}.`;
     sendWsUpdate();
   });
 
@@ -4713,6 +4735,13 @@ function setupOrderBlockEventHandlers() {
 
   const urlParams = new URLSearchParams(location.search);
   if (urlParams.get("fyers_connected") === "1") {
+    history.replaceState({}, "", "/");
+  } else if (urlParams.get("fyers_error")) {
+    const ab = document.getElementById("alertBanner");
+    if (ab) {
+      ab.textContent = `Fyers login error: ${urlParams.get("fyers_error")}`;
+      ab.classList.remove("hidden");
+    }
     history.replaceState({}, "", "/");
   }
 })();

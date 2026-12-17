@@ -883,11 +883,12 @@ async def health() -> dict[str, Any]:
         "site": "www.Quantminds.in",
         "source": config.data_source,
         "fyers_ready": hub.fyers.is_configured,
+        "fyers_token_expired": bool(hub.fyers.token_expiry_error()),
         "fyers_ws_connected": hub.fyers.ws_connected,
         "fyers_ws_ticks": hub.fyers.ws_tick_count,
         "fyers_rest_cooldown_sec": hub.fyers.rest_cooldown_seconds,
         "public_view_mode": config.public_view_mode,
-        "last_error": hub.last_error,
+        "last_error": hub.fyers.token_expiry_error() or hub.last_error,
     }
 
 
@@ -1123,6 +1124,33 @@ async def get_config(request: Request) -> dict[str, Any]:
     return config.masked_dict(include_secrets_meta=_is_admin_authorized(request))
 
 
+def _sync_token_to_remote(token: str) -> tuple[bool, str]:
+    """Push fresh Fyers access token to remote Quantminds site when REMOTE_SITE_URL + REMOTE_ADMIN_KEY are set."""
+    url = (config.remote_sync_url or "").strip().rstrip("/")
+    key = (config.remote_admin_key or "").strip()
+    if not url or not key or not token or "localhost" in url or "127.0.0.1" in url:
+        return False, ""
+    try:
+        import httpx
+
+        res = httpx.post(
+            f"{url}/api/config/fyers",
+            headers={"X-Admin-Key": key},
+            json={
+                "fyers_app_id": config.fyers_app_id,
+                "fyers_secret_id": config.fyers_secret_id,
+                "fyers_access_token": token,
+                "data_source": "fyers",
+            },
+            timeout=12.0,
+        )
+        if res.status_code == 200:
+            return True, f"Synced live token to {url}"
+        return False, f"Remote sync returned HTTP {res.status_code}"
+    except Exception as exc:
+        return False, f"Remote sync skipped: {exc}"
+
+
 @app.post("/api/config/fyers")
 async def save_fyers_config(body: FyersConfigRequest, request: Request) -> dict[str, Any]:
     _require_admin(request)
@@ -1141,6 +1169,8 @@ async def save_fyers_config(body: FyersConfigRequest, request: Request) -> dict[
 
     config.save()
     hub.update_config(config)
+    if body.fyers_access_token.strip():
+        await asyncio.to_thread(_sync_token_to_remote, config.fyers_access_token)
 
     profile: dict[str, Any] | None = None
     profile_error: str | None = None
@@ -1206,12 +1236,15 @@ async def fyers_exchange_code(body: AuthCodeRequest, request: Request) -> dict[s
             # Handle fragment or raw query string
             auth_code = raw.split("auth_code=", 1)[1].split("&", 1)[0]
     try:
-        await asyncio.to_thread(hub.fyers.exchange_auth_code, auth_code)
+        tok = await asyncio.to_thread(hub.fyers.exchange_auth_code, auth_code)
         profile = await asyncio.to_thread(hub.fyers.test_profile)
+        remote_synced, remote_msg = await asyncio.to_thread(_sync_token_to_remote, tok)
         return {
             "connected": True,
             "data_source": config.data_source,
             "profile": profile,
+            "remote_synced": remote_synced,
+            "remote_message": remote_msg,
         }
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1226,10 +1259,14 @@ async def fyers_callback(
     if not auth_code:
         return RedirectResponse(url="/?fyers_error=missing_auth_code")
     try:
-        await asyncio.to_thread(hub.fyers.exchange_auth_code, auth_code)
-        return RedirectResponse(url="/?fyers_connected=1")
+        tok = await asyncio.to_thread(hub.fyers.exchange_auth_code, auth_code)
+        remote_synced, _ = await asyncio.to_thread(_sync_token_to_remote, tok)
+        suffix = "&remote_synced=1" if remote_synced else ""
+        return RedirectResponse(url=f"/?fyers_connected=1{suffix}")
     except Exception as exc:
-        return RedirectResponse(url=f"/?fyers_error={str(exc)}")
+        from urllib.parse import quote
+
+        return RedirectResponse(url=f"/?fyers_error={quote(str(exc))}")
 
 
 @app.get("/api/fii-dii")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import csv
 import gc
@@ -31,6 +32,21 @@ INDIA_VIX_SYM = "NSE:INDIAVIX-INDEX"
 CORE_INDEX_SYMS = {INDICES[k].fyers_symbol for k in INDEX_ORDER} | {INDIA_VIX_SYM}
 MAX_WS_SYMBOLS = 180
 REST_MIN_INTERVAL_SECS = 0.52
+
+
+def _jwt_exp_epoch(token: str) -> float | None:
+    """Extract `exp` epoch seconds from a Fyers JWT without verifying signature."""
+    raw = (token or "").strip()
+    parts = raw.split(".")
+    if len(parts) != 3 or not parts[1]:
+        return None
+    try:
+        pad = "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + pad).decode("utf-8"))
+        exp = payload.get("exp")
+        return float(exp) if exp is not None else None
+    except Exception:
+        return None
 
 
 def _is_market_hours(now_ist: datetime | None = None) -> bool:
@@ -193,7 +209,9 @@ class FyersProvider:
 
     def _apply_rest_cooldown(self, code: Any, msg: str | None, now_ist: datetime) -> None:
         text = str(msg or "").lower()
-        if "requests/day" in text or "daily" in text or "per day" in text:
+        if "valid token" in text or ("token" in text and ("expire" in text or "invalid" in text)):
+            self._rest_blocked_until = now_ist + timedelta(seconds=30)
+        elif "requests/day" in text or "daily" in text or "per day" in text:
             self._rest_blocked_until = now_ist + timedelta(minutes=10)
         elif "minute" in text:
             self._rest_blocked_until = now_ist + timedelta(seconds=12)
@@ -225,6 +243,16 @@ class FyersProvider:
     @property
     def is_configured(self) -> bool:
         return bool(self.config.fyers_app_id and self.config.fyers_access_token)
+
+    def token_expiry_error(self) -> str | None:
+        tok = (self.config.fyers_access_token or "").strip()
+        if not tok:
+            return None
+        exp = _jwt_exp_epoch(tok)
+        if exp is None or time.time() < exp:
+            return None
+        exp_str = datetime.fromtimestamp(exp, IST).strftime("%d %b %I:%M %p IST")
+        return f"Fyers daily access token expired ({exp_str}). Click Reconnect Fyers to sign in for today."
 
     @property
     def ws_connected(self) -> bool:
@@ -392,6 +420,10 @@ class FyersProvider:
         if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
             return
         if not self.is_configured:
+            return
+        expiry_msg = self.token_expiry_error()
+        if expiry_msg:
+            self._last_error = expiry_msg
             return
         self._ensure_symbol_master_async()
         with self._lock:
@@ -708,6 +740,11 @@ class FyersProvider:
                 else:
                     missing.append(s)
 
+        expiry_msg = self.token_expiry_error()
+        if expiry_msg:
+            self._last_error = expiry_msg
+            return out
+
         if missing and self._client and (self._rest_blocked_until is None or now >= self._rest_blocked_until):
             for i in range(0, len(missing), 50):
                 chunk = missing[i : i + 50]
@@ -911,6 +948,11 @@ class FyersProvider:
     ) -> OptionChainSnapshot:
         if not self._client:
             raise RuntimeError("Fyers credentials not configured.")
+
+        expiry_msg = self.token_expiry_error()
+        if expiry_msg:
+            self._last_error = expiry_msg
+            raise RuntimeError(expiry_msg)
 
         self.start_stream()
         u_key = index_key.upper()
