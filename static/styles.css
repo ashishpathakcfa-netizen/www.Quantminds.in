@@ -3204,6 +3204,12 @@ html[data-theme="dark"] .matrix-table td.ltp-cell {
   gap: 8px;
   margin-bottom: 12px;
 }
+.payoff-kpis.payoff-kpis-6 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 720px) {
+  .payoff-kpis.payoff-kpis-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 .kpi-box {
   background: var(--bg-app);
@@ -3211,8 +3217,108 @@ html[data-theme="dark"] .matrix-table td.ltp-cell {
   border-radius: 8px;
   padding: 8px 10px;
 }
-.kpi-box .kpi-lbl { font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
+.kpi-box .kpi-lbl { font-size: 10px; color: var(--text-muted); text-transform: uppercase; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .kpi-box .kpi-val { font-family: "JetBrains Mono", monospace; font-size: 14px; font-weight: 700; margin-top: 2px; }
+.kpi-box .kpi-sub { font-size: 10px; color: var(--text-muted); margin-top: 2px; font-family: "JetBrains Mono", monospace; }
+.kpi-tag {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+.kpi-tag.est {
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+}
+
+.payoff-trade-bar {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.payoff-trade-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+.pt-lots-wrap {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-app);
+  overflow: hidden;
+}
+.pt-lots-wrap input {
+  width: 48px;
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  text-align: center;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 5px 2px;
+}
+.pt-step-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  padding: 5px 10px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pt-step-btn:hover { background: rgba(148, 163, 184, 0.16); }
+.pt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.btn-trade-live {
+  background: #0f766e;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-trade-live:hover:not(:disabled) { background: #115e59; }
+.btn-trade-live:disabled { opacity: 0.55; cursor: not-allowed; }
+.payoff-confirm-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(15, 118, 110, 0.1);
+  border: 1px solid rgba(15, 118, 110, 0.35);
+  font-size: 12px;
+  font-weight: 600;
+}
+.pt-confirm-btns { display: flex; gap: 8px; }
 
 .payoff-chart-wrap {
   background: var(--bg-app);

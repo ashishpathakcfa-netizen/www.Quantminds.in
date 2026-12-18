@@ -1431,74 +1431,168 @@ function connectWebSocket() {
   };
 }
 
-async function openPayoffInspector(strategy, side, strike, width, ratio, nearExpiryOverride = null) {
-  const qs = new URLSearchParams({
+let _activeTradeSetup = null;
+
+async function openPayoffInspector(
+  strategy,
+  side,
+  strike,
+  width,
+  ratio,
+  nearExpiryOverride = null,
+  keepControls = false
+) {
+  if (!keepControls) {
+    const lotsEl = document.getElementById("ptLotsInput");
+    if (lotsEl) lotsEl.value = "1";
+    document.getElementById("payoffConfirmBox")?.classList.add("hidden");
+    const stEl = document.getElementById("payoffTradeStatus");
+    if (stEl) {
+      stEl.classList.add("hidden");
+      stEl.classList.remove("error");
+      stEl.textContent = "";
+    }
+  }
+
+  const lots = Math.max(1, Math.min(100, parseInt(document.getElementById("ptLotsInput")?.value || "1", 10) || 1));
+  const productType = document.getElementById("ptProductType")?.value || "MARGIN";
+
+  _activeTradeSetup = {
     index: state.activeIndex,
+    strategy,
+    side,
+    strike,
+    width,
+    ratio,
+    near_expiry: nearExpiryOverride || state.params.cal_near_expiry || null,
+    far_expiry: state.params.cal_far_expiry || null,
+    third_leg_offset: Number(state.params.bwb_3rd_offset || 0),
+  };
+
+  const qs = new URLSearchParams({
+    index: _activeTradeSetup.index,
     strategy,
     side,
     strike: String(strike),
     width: String(width),
     ratio,
-    third_leg_offset: String(state.params.bwb_3rd_offset || 0),
+    third_leg_offset: String(_activeTradeSetup.third_leg_offset),
+    lots: String(lots),
+    product_type: productType,
   });
-  if (nearExpiryOverride) {
-    qs.set("near_expiry", nearExpiryOverride);
-  } else if (state.params.cal_near_expiry) {
-    qs.set("near_expiry", state.params.cal_near_expiry);
-  }
-  if (state.params.cal_far_expiry) qs.set("far_expiry", state.params.cal_far_expiry);
-  const res = await fetch(`/api/payoff?${qs.toString()}`);
+  if (_activeTradeSetup.near_expiry) qs.set("near_expiry", _activeTradeSetup.near_expiry);
+  if (_activeTradeSetup.far_expiry) qs.set("far_expiry", _activeTradeSetup.far_expiry);
+
+  const res = await fetch(`/api/payoff?${qs.toString()}`, { headers: adminHeaders() });
   if (!res.ok) return;
   const p = await res.json();
+  _activeTradeSetup.lastPayoff = p;
 
   document.getElementById("payoffTitle").textContent =
-    `${p.index_key} ${side} ${strategy.replace("_", " ").toUpperCase()} (${p.ratio})`;
+    `${p.index_key} ${side} ${strategy.replace(/_/g, " ").toUpperCase()} (${p.ratio})`;
   document.getElementById("payoffSubtitle").textContent =
-    `Anchor Strike: ${p.strike} | Wing Width: ${p.width} | Spot: ${fmtNum(p.spot)} | Lot Size: ${p.lot_size}`;
+    `Anchor Strike: ${p.strike} | Wing Width: ${p.width} | Spot: ${fmtNum(p.spot)} | ${lots} Lot(s) = ${p.lot_size * lots} Qty`;
+
+  const marginLive = p.margin_source === "fyers_live";
+  const marginTag = `<span class="kpi-tag ${marginLive ? "" : "est"}">${marginLive ? "FYERS LIVE" : "EST. HEDGE"}</span>`;
+  const savedTxt = p.margin_benefit > 0 ? `Hedge saved ₹${fmtInt(p.margin_benefit)}` : "Direct premium / naked";
+
+  const riskVal =
+    p.max_loss_lot === "Unlimited"
+      ? "Unlimited"
+      : p.max_loss_lot >= 0
+      ? "₹0 (Credit)"
+      : "₹" + fmtInt(Math.abs(p.max_loss_lot));
+  const rewardVal = p.max_profit_lot === "Unlimited" ? "Unlimited" : "₹" + fmtInt(p.max_profit_lot);
+  const availTxt =
+    p.available_margin !== null && p.available_margin !== undefined
+      ? "₹" + fmtInt(p.available_margin)
+      : "Connect FYERS";
+  const availCls =
+    p.available_margin !== null && p.available_margin !== undefined
+      ? p.available_margin >= p.required_margin
+        ? "pos-txt"
+        : "neg-txt"
+      : "";
 
   const kpis = [
     {
-      lbl: "Net Cash (Per Unit)",
-      val: (p.net_credit_unit >= 0 ? "+" : "") + fmtNum(p.net_credit_unit, 2),
-      cls: p.net_credit_unit >= 0 ? "pos-txt" : "neg-txt",
+      lbl: `Required Margin ${marginTag}`,
+      val: "₹" + fmtInt(p.required_margin || 0),
+      sub: savedTxt,
+      cls: "",
     },
     {
-      lbl: "Net Cash (1 Lot)",
-      val: (p.net_credit_lot >= 0 ? "+" : "") + "₹" + fmtInt(p.net_credit_lot),
-      cls: p.net_credit_lot >= 0 ? "pos-txt" : "neg-txt",
+      lbl: "Risk : Reward Ratio",
+      val: p.risk_reward_text || "—",
+      sub: `Risk ${riskVal} / Reward ${rewardVal}`,
+      cls: typeof p.risk_reward_ratio === "number" && p.risk_reward_ratio >= 1 ? "pos-txt" : "",
     },
     {
-      lbl: "Max Profit (1 Lot)",
-      val: p.max_profit_lot === "Unlimited" ? "Unlimited" : "₹" + fmtInt(p.max_profit_lot),
+      lbl: `Max Reward (${lots} Lot)`,
+      val: rewardVal,
+      sub: `BE: ${(p.breakevens || []).join(", ") || "—"}`,
       cls: "pos-txt",
     },
     {
-      lbl: "Max Loss (1 Lot)",
-      val: p.max_loss_lot === "Unlimited" ? "Unlimited" : "₹" + fmtInt(p.max_loss_lot),
-      cls: "neg-txt",
+      lbl: `Max Risk (${lots} Lot)`,
+      val: riskVal,
+      sub: p.max_loss_lot === "Unlimited" ? "Tail risk uncapped" : "Capped downside",
+      cls: p.max_loss_lot >= 0 ? "pos-txt" : "neg-txt",
+    },
+    {
+      lbl: `Net Cash (${lots} Lot)`,
+      val: (p.net_credit_lot >= 0 ? "+" : "-") + "₹" + fmtInt(Math.abs(p.net_credit_lot)),
+      sub: `${p.net_credit_lot >= 0 ? "Credit" : "Debit"} (${p.net_credit_unit >= 0 ? "+" : ""}${fmtNum(p.net_credit_unit, 2)}/unit)`,
+      cls: p.net_credit_lot >= 0 ? "pos-txt" : "neg-txt",
+    },
+    {
+      lbl: "Available Margin",
+      val: availTxt,
+      sub: p.can_trade_live ? "Ready for 1-click FYERS basket" : "Connect FYERS API to trade live",
+      cls: availCls,
     },
   ];
   document.getElementById("payoffKpis").innerHTML = kpis
-    .map((k) => `<div class="kpi-box"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
+    .map(
+      (k) => `
+      <div class="kpi-box">
+        <div class="kpi-lbl">${k.lbl}</div>
+        <div class="kpi-val ${k.cls}">${k.val}</div>
+        ${k.sub ? `<div class="kpi-sub">${k.sub}</div>` : ""}
+      </div>
+    `
+    )
     .join("");
 
   drawPayoffSvg(p.curve, p.spot, p.breakevens);
 
-  document.getElementById("payoffLegsBody").innerHTML = p.legs
+  // Display BUY legs first so user sees exact hedge execution order
+  const orderedLegs = [...(p.legs || [])].sort((a, b) => (a.action === "BUY" ? 0 : 1) - (b.action === "BUY" ? 0 : 1));
+  document.getElementById("payoffLegsBody").innerHTML = orderedLegs
     .map((l) => {
       const cls = l.action === "BUY" ? "pos-txt" : "neg-txt";
+      const totalQ = l.total_qty || l.qty * p.lot_size * lots;
       return `
         <tr>
-          <td class="${cls}">${l.action}</td>
+          <td class="${cls}"><strong>${l.action}</strong></td>
           <td>${l.qty}x</td>
+          <td><strong>${totalQ}</strong></td>
           <td>${l.option_type}</td>
           <td><strong>${l.strike}</strong></td>
-          <td>${l.ltp.toFixed(2)}</td>
+          <td>${Number(l.ltp || 0).toFixed(2)}</td>
           <td class="mono">${l.symbol}</td>
         </tr>
       `;
     })
     .join("");
+
+  const liveBtn = document.getElementById("ptLiveTradeBtn");
+  if (liveBtn) {
+    liveBtn.title = p.can_trade_live
+      ? "Place multi-leg combination order on FYERS (BUY legs first)"
+      : "Connect FYERS API (Fyers button or 🔗 My Broker) to execute live orders";
+  }
 
   document.getElementById("payoffModal").classList.remove("hidden");
 }
@@ -2561,6 +2655,123 @@ function setupEventHandlers() {
       sendWsUpdate();
     }
   });
+
+  // Live Combination Trade controls inside Payoff Window
+  function _refreshActivePayoff() {
+    if (!_activeTradeSetup) return;
+    openPayoffInspector(
+      _activeTradeSetup.strategy,
+      _activeTradeSetup.side,
+      _activeTradeSetup.strike,
+      _activeTradeSetup.width,
+      _activeTradeSetup.ratio,
+      _activeTradeSetup.near_expiry,
+      true
+    );
+  }
+  document.getElementById("ptLotsMinus")?.addEventListener("click", () => {
+    const inp = document.getElementById("ptLotsInput");
+    if (!inp) return;
+    inp.value = String(Math.max(1, (parseInt(inp.value || "1", 10) || 1) - 1));
+    _refreshActivePayoff();
+  });
+  document.getElementById("ptLotsPlus")?.addEventListener("click", () => {
+    const inp = document.getElementById("ptLotsInput");
+    if (!inp) return;
+    inp.value = String(Math.min(100, (parseInt(inp.value || "1", 10) || 1) + 1));
+    _refreshActivePayoff();
+  });
+  document.getElementById("ptLotsInput")?.addEventListener("change", _refreshActivePayoff);
+  document.getElementById("ptProductType")?.addEventListener("change", _refreshActivePayoff);
+
+  async function _dispatchCombinationTrade(mode) {
+    if (!_activeTradeSetup) return;
+    const stEl = document.getElementById("payoffTradeStatus");
+    const confirmBox = document.getElementById("payoffConfirmBox");
+    confirmBox?.classList.add("hidden");
+    if (stEl) {
+      stEl.classList.remove("hidden", "error");
+      stEl.textContent = mode === "live" ? "Sending multi-leg basket order to FYERS (BUY legs first)..." : "Saving combination paper trade...";
+    }
+    const lots = Math.max(1, Math.min(100, parseInt(document.getElementById("ptLotsInput")?.value || "1", 10) || 1));
+    const product_type = document.getElementById("ptProductType")?.value || "MARGIN";
+    const order_type = document.getElementById("ptOrderType")?.value || "MARKET";
+    try {
+      const res = await fetch("/api/trade/execute", {
+        method: "POST",
+        headers: adminHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          index: _activeTradeSetup.index,
+          strategy: _activeTradeSetup.strategy,
+          side: _activeTradeSetup.side,
+          strike: _activeTradeSetup.strike,
+          width: _activeTradeSetup.width,
+          ratio: _activeTradeSetup.ratio,
+          third_leg_offset: _activeTradeSetup.third_leg_offset,
+          near_expiry: _activeTradeSetup.near_expiry,
+          far_expiry: _activeTradeSetup.far_expiry,
+          lots,
+          product_type,
+          order_type,
+          mode,
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        if (stEl) {
+          stEl.classList.add("error");
+          stEl.textContent = out.detail || "Trade execution failed.";
+        }
+        return;
+      }
+      if (mode === "paper") {
+        if (stEl) stEl.textContent = out.message || "Paper trade saved to Journal.";
+      } else {
+        const legSummary = (out.results || [])
+          .map((r) => `${r.action} ${r.symbol} (${r.qty}) -> ${r.status}${r.order_id ? " #" + r.order_id : ""}${r.message ? ": " + r.message : ""}`)
+          .join(" | ");
+        if (stEl) {
+          if (!out.ok) stEl.classList.add("error");
+          stEl.textContent = `FYERS Executed ${out.placed}/${out.total} legs: ${legSummary}`;
+        }
+      }
+      if (out.journal_id) await loadJournal();
+    } catch (err) {
+      if (stEl) {
+        stEl.classList.add("error");
+        stEl.textContent = `Network error: ${err}`;
+      }
+    }
+  }
+
+  document.getElementById("ptPaperTradeBtn")?.addEventListener("click", () => _dispatchCombinationTrade("paper"));
+  document.getElementById("ptLiveTradeBtn")?.addEventListener("click", () => {
+    const p = _activeTradeSetup?.lastPayoff;
+    if (!p) return;
+    if (!p.can_trade_live) {
+      const stEl = document.getElementById("payoffTradeStatus");
+      if (stEl) {
+        stEl.classList.remove("hidden");
+        stEl.classList.add("error");
+        stEl.textContent = state.authSession?.is_admin
+          ? "Connect your FYERS API first (click the Fyers button in top bar)."
+          : "Connect your own FYERS account in 🔗 My Broker to execute live trades.";
+      }
+      return;
+    }
+    const lots = Math.max(1, parseInt(document.getElementById("ptLotsInput")?.value || "1", 10) || 1);
+    const prod = document.getElementById("ptProductType")?.value || "MARGIN";
+    const otype = document.getElementById("ptOrderType")?.value || "MARKET";
+    const cMsg = document.getElementById("payoffConfirmMsg");
+    if (cMsg) {
+      cMsg.textContent = `Confirm ${(p.legs || []).length}-leg ${prod} ${otype} basket (${lots} Lot(s)) • Margin ₹${fmtInt(p.required_margin || 0)} • R:R ${p.risk_reward_text || "—"}?`;
+    }
+    document.getElementById("payoffConfirmBox")?.classList.remove("hidden");
+  });
+  document.getElementById("ptConfirmCancel")?.addEventListener("click", () => {
+    document.getElementById("payoffConfirmBox")?.classList.add("hidden");
+  });
+  document.getElementById("ptConfirmSend")?.addEventListener("click", () => _dispatchCombinationTrade("live"));
 
   document.getElementById("jApplyBtn").addEventListener("click", () => {
     state.jFrom = document.getElementById("jFromDate").value;

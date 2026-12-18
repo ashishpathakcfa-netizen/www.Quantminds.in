@@ -292,3 +292,113 @@ def test_straddle_and_strangle_bid_ask():
     p_strangle = compute_payoff(chain, "strangle", "BUY", 25900, 50, "1:1")
     assert len(p_strangle["legs"]) == 2
     assert p_strangle["net_credit_unit"] == -19.0
+
+
+def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    import app.main as main_mod
+    from app.config import RuntimeConfig
+    from app.data_hub import DataHub
+    from app.journal import TradingJournalStore
+
+    chain = make_test_chain()
+    p1 = compute_payoff(chain, "custom_butterfly", "CE", 25850, 50, "1:2:1", lots=1)
+    p2 = compute_payoff(chain, "custom_butterfly", "CE", 25850, 50, "1:2:1", lots=2)
+    assert p1["required_margin"] > 0
+    assert p1["margin_benefit"] > 0  # hedged wings save margin vs unhedged shorts
+    assert abs(p2["required_margin"] - p1["required_margin"] * 2) < 5.0
+    assert p1["legs"][0]["total_qty"] == 75
+    assert p2["legs"][0]["total_qty"] == 150
+    assert p1["risk_reward_text"]
+
+    # Endpoint security + BUY-first multi-leg execution + paper logging
+    monkeypatch.setenv("STRATDESK_DISABLE_FYERS_NETWORK", "1")
+    cfg = RuntimeConfig(
+        fyers_app_id="MWTNB9IQ2Q-200",
+        fyers_secret_id="secret",
+        fyers_access_token="tok_live_valid",
+        data_source="simulator",
+        public_view_mode=True,
+        admin_key="adm-secret",
+    )
+    t_hub = DataHub(cfg)
+    t_journal = TradingJournalStore(path=tmp_path / "journal.json")
+    monkeypatch.setattr(main_mod, "config", cfg)
+    monkeypatch.setattr(main_mod, "hub", t_hub)
+    monkeypatch.setattr(main_mod, "journal", t_journal)
+
+    placed_orders = []
+
+    class _FakeFyersClient:
+        def place_basket_orders(self, data):
+            placed_orders.extend(data)
+            return {
+                "s": "ok",
+                "data": [{"statusCode": 200, "body": {"s": "ok", "id": f"ORD{i+1}", "message": "Placed"}} for i in range(len(data))],
+            }
+
+    t_hub.fyers._client = _FakeFyersClient()
+
+    client = TestClient(main_mod.app)
+    snap = client.get("/api/state?index=NIFTY").json()
+    atm = snap["atm_strike"]
+
+    # Non-admin visitor in public_view_mode cannot execute live order on admin broker
+    r_denied = client.post(
+        "/api/trade/execute",
+        json={
+            "index": "NIFTY",
+            "strategy": "custom_butterfly",
+            "side": "CE",
+            "strike": atm,
+            "width": 50,
+            "ratio": "1:2:1",
+            "lots": 1,
+            "mode": "live",
+        },
+    )
+    assert r_denied.status_code == 403
+
+    # Authorized admin executes 3-leg butterfly basket order (BUY legs ordered first)
+    r_live = client.post(
+        "/api/trade/execute",
+        headers={"X-Admin-Key": "adm-secret"},
+        json={
+            "index": "NIFTY",
+            "strategy": "custom_butterfly",
+            "side": "CE",
+            "strike": atm,
+            "width": 50,
+            "ratio": "1:2:1",
+            "lots": 2,
+            "product_type": "MARGIN",
+            "order_type": "MARKET",
+            "mode": "live",
+        },
+    )
+    assert r_live.status_code == 200
+    body = r_live.json()
+    assert body["ok"] is True
+    assert body["placed"] == 3
+    assert body["journal_id"]
+    # Verify BUY legs (side == 1) placed before SELL legs (side == -1)
+    assert [o["side"] for o in placed_orders] == [1, 1, -1]
+    assert [o["qty"] for o in placed_orders] == [150, 150, 300]
+
+    # Paper mode logs cleanly
+    r_paper = client.post(
+        "/api/trade/execute",
+        headers={"X-Admin-Key": "adm-secret"},
+        json={
+            "index": "NIFTY",
+            "strategy": "iron_fly",
+            "side": "CE",
+            "strike": atm,
+            "width": 100,
+            "ratio": "risk",
+            "lots": 1,
+            "mode": "paper",
+        },
+    )
+    assert r_paper.status_code == 200
+    assert r_paper.json()["mode"] == "paper"

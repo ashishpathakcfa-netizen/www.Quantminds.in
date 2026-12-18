@@ -189,6 +189,8 @@ class FyersProvider:
         self._rest_call_lock = threading.Lock()
         self._last_rest_ts: float = 0.0
         self._last_disk_save: datetime | None = None
+        self._funds_cache: tuple[datetime, float] | None = None
+        self._margin_cache: dict[str, tuple[datetime, dict[str, float]]] = {}
 
         # Daily symbol master (zero REST quota)
         self._master_by_under: dict[str, dict[str, Any]] = {}
@@ -694,6 +696,205 @@ class FyersProvider:
         if res.get("s") != "ok":
             raise RuntimeError(res.get("message") or str(res))
         return res.get("data", {})
+
+    def fetch_available_margin(self) -> float | None:
+        """Fetch Available Balance from Fyers Funds API (cached briefly for UI speed)."""
+        if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1" or not self._client or self.token_expiry_error():
+            return None
+        now = datetime.now(IST)
+        if self._funds_cache and (now - self._funds_cache[0]).total_seconds() < 10.0:
+            return self._funds_cache[1]
+        try:
+            self._throttle_rest()
+            res = self._client.funds()
+            if isinstance(res, dict) and res.get("s") == "ok":
+                for row in res.get("fund_limit", []):
+                    title = str(row.get("title") or "").lower()
+                    if "available" in title or row.get("id") == 10:
+                        amt = round(float(row.get("equityAmount") or 0.0), 2)
+                        self._funds_cache = (now, amt)
+                        return amt
+                # Fallback to id 1 (Total Balance) if Available row absent
+                for row in res.get("fund_limit", []):
+                    if row.get("id") == 1:
+                        amt = round(float(row.get("equityAmount") or 0.0), 2)
+                        self._funds_cache = (now, amt)
+                        return amt
+        except Exception:
+            pass
+        return None
+
+    def fetch_basket_margin(
+        self,
+        legs: list[dict[str, Any]],
+        *,
+        product_type: str = "MARGIN",
+    ) -> dict[str, float] | None:
+        """Query Fyers multi-order margin calculator for real Exchange SPAN + Exposure margin."""
+        if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1" or not self.is_configured or self.token_expiry_error():
+            return None
+        if not legs:
+            return None
+        p_type = "INTRADAY" if str(product_type).upper() == "INTRADAY" else "MARGIN"
+        sorted_legs = sorted(legs, key=lambda l: 0 if l.get("action") == "BUY" else 1)
+        payload_rows: list[dict[str, Any]] = []
+        sig_parts: list[str] = [p_type]
+        for l in sorted_legs:
+            sym = str(l.get("symbol") or "").strip()
+            qty = int(l.get("total_qty") or 0)
+            if not sym or ":" not in sym or qty <= 0:
+                return None
+            side_int = 1 if l.get("action") == "BUY" else -1
+            payload_rows.append(
+                {
+                    "symbol": sym,
+                    "qty": qty,
+                    "side": side_int,
+                    "type": 2,
+                    "productType": p_type,
+                    "limitPrice": 0,
+                    "stopFlag": False,
+                    "stopPrice": 0,
+                }
+            )
+            sig_parts.append(f"{sym}:{side_int}:{qty}")
+
+        cache_key = "|".join(sig_parts)
+        now = datetime.now(IST)
+        if cache_key in self._margin_cache and (now - self._margin_cache[cache_key][0]).total_seconds() < 6.0:
+            return self._margin_cache[cache_key][1]
+
+        try:
+            self._throttle_rest()
+            res = httpx.post(
+                "https://api-t1.fyers.in/api/v3/multiorder/margin",
+                headers={
+                    "Authorization": f"{self.config.fyers_app_id}:{self.config.fyers_access_token}",
+                    "Content-Type": "application/json",
+                },
+                json={"data": payload_rows},
+                timeout=8.0,
+            )
+            if res.status_code == 200:
+                body = res.json()
+                if isinstance(body, dict) and body.get("s") == "ok":
+                    d = body.get("data") or {}
+                    total_m = float(d.get("margin_total") or d.get("margin_new_order") or 0.0)
+                    avail_m = float(d.get("margin_avail") or 0.0)
+                    if total_m > 0:
+                        out = {
+                            "required_margin": round(total_m, 2),
+                            "available_margin": round(avail_m, 2) if avail_m > 0 else 0.0,
+                        }
+                        self._margin_cache[cache_key] = (now, out)
+                        return out
+        except Exception:
+            pass
+        return None
+
+    def place_combination_orders(
+        self,
+        legs: list[dict[str, Any]],
+        *,
+        product_type: str = "MARGIN",
+        order_type: str = "MARKET",
+        price_buffer_pct: float = 0.0,
+    ) -> dict[str, Any]:
+        """Execute a multi-leg option combination via Fyers (BUY legs placed first for hedge margin)."""
+        if not self._client or not self.is_configured:
+            raise RuntimeError("Fyers API is not connected. Connect your FYERS account first.")
+        exp_err = self.token_expiry_error()
+        if exp_err:
+            raise RuntimeError(exp_err)
+        if not legs:
+            raise ValueError("No option legs provided for order execution.")
+
+        p_type = "INTRADAY" if str(product_type).upper() == "INTRADAY" else "MARGIN"
+        is_limit = str(order_type).upper() == "LIMIT"
+        sorted_legs = sorted(legs, key=lambda l: 0 if l.get("action") == "BUY" else 1)
+
+        orders_payload: list[dict[str, Any]] = []
+        for l in sorted_legs:
+            sym = str(l.get("symbol") or "").strip()
+            qty = int(l.get("total_qty") or 0)
+            ltp = float(l.get("ltp") or 0.0)
+            if not sym or ":" not in sym:
+                raise ValueError(f"Invalid Fyers option contract symbol: {sym}")
+            if qty <= 0:
+                raise ValueError(f"Invalid quantity for {sym}: {qty}")
+            side_int = 1 if l.get("action") == "BUY" else -1
+            limit_p = 0.0
+            if is_limit:
+                adj = 1.0 + (price_buffer_pct / 100.0) * (1 if side_int == 1 else -1)
+                raw_p = max(0.05, ltp * adj)
+                limit_p = round(round(raw_p / 0.05) * 0.05, 2)
+            orders_payload.append(
+                {
+                    "symbol": sym,
+                    "qty": qty,
+                    "type": 1 if is_limit else 2,
+                    "side": side_int,
+                    "productType": p_type,
+                    "limitPrice": limit_p,
+                    "stopPrice": 0,
+                    "validity": "DAY",
+                    "disclosedQty": 0,
+                    "offlineOrder": False,
+                }
+            )
+
+        self._throttle_rest()
+        self._funds_cache = None
+        if len(orders_payload) == 1:
+            raw_res = self._client.place_order(data=orders_payload[0])
+            leg_results = [
+                {
+                    "symbol": orders_payload[0]["symbol"],
+                    "action": "BUY" if orders_payload[0]["side"] == 1 else "SELL",
+                    "qty": orders_payload[0]["qty"],
+                    "status": "OK" if raw_res.get("s") == "ok" else "REJECTED",
+                    "order_id": str(raw_res.get("id") or ""),
+                    "message": str(raw_res.get("message") or ""),
+                }
+            ]
+            ok_count = 1 if raw_res.get("s") == "ok" else 0
+            return {
+                "ok": ok_count == 1,
+                "placed": ok_count,
+                "total": 1,
+                "results": leg_results,
+            }
+
+        raw_res = self._client.place_basket_orders(data=orders_payload)
+        items = raw_res.get("data") if isinstance(raw_res, dict) and isinstance(raw_res.get("data"), list) else []
+        leg_results: list[dict[str, Any]] = []
+        ok_count = 0
+        for idx, order_req in enumerate(orders_payload):
+            body = (items[idx].get("body") if idx < len(items) and isinstance(items[idx], dict) else None) or {}
+            status_code = items[idx].get("statusCode") if idx < len(items) and isinstance(items[idx], dict) else None
+            is_ok = (body.get("s") == "ok") or (status_code == 200 and body.get("id"))
+            if is_ok:
+                ok_count += 1
+            leg_results.append(
+                {
+                    "symbol": order_req["symbol"],
+                    "action": "BUY" if order_req["side"] == 1 else "SELL",
+                    "qty": order_req["qty"],
+                    "status": "OK" if is_ok else "REJECTED",
+                    "order_id": str(body.get("id") or ""),
+                    "message": str(body.get("message") or raw_res.get("message") or ""),
+                }
+            )
+        if not items and isinstance(raw_res, dict):
+            msg = str(raw_res.get("message") or raw_res)
+            if raw_res.get("s") != "ok":
+                raise RuntimeError(f"Fyers basket order failed: {msg}")
+        return {
+            "ok": ok_count == len(orders_payload),
+            "placed": ok_count,
+            "total": len(orders_payload),
+            "results": leg_results,
+        }
 
     # ------------------------------------------------------------------
     # Quotes (Fyers WebSocket ticks + cached REST fallback)

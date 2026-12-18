@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261217a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261218a" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -1348,17 +1348,17 @@
     </main>
   </div>
 
-  <!-- PAYOFF INSPECTOR MODAL -->
+  <!-- PAYOFF & LIVE COMBINATION TRADE MODAL -->
   <div id="payoffModal" class="modal-backdrop hidden">
     <div class="modal-card modal-wide">
       <div class="modal-head">
         <div>
-          <h3 id="payoffTitle">Strategy Payoff Inspector</h3>
+          <h3 id="payoffTitle">Strategy Payoff &amp; Live Trade</h3>
           <p id="payoffSubtitle" class="muted-lbl"></p>
         </div>
         <button class="modal-close" data-close="payoffModal">✕</button>
       </div>
-      <div class="payoff-kpis" id="payoffKpis"></div>
+      <div class="payoff-kpis payoff-kpis-6" id="payoffKpis"></div>
       <div class="payoff-chart-wrap">
         <svg id="payoffSvg" viewBox="0 0 720 260" preserveAspectRatio="none"></svg>
       </div>
@@ -1367,7 +1367,8 @@
           <thead>
             <tr>
               <th>Action</th>
-              <th>Lots/Ratio</th>
+              <th>Ratio</th>
+              <th>Total Qty</th>
               <th>Type</th>
               <th>Strike</th>
               <th>LTP</th>
@@ -1376,6 +1377,44 @@
           </thead>
           <tbody id="payoffLegsBody"></tbody>
         </table>
+      </div>
+      <div class="payoff-trade-bar" id="payoffTradeBar">
+        <div class="payoff-trade-controls">
+          <label class="pt-field">
+            <span>Lots</span>
+            <div class="pt-lots-wrap">
+              <button type="button" id="ptLotsMinus" class="pt-step-btn" title="Decrease Lots">-</button>
+              <input type="number" id="ptLotsInput" min="1" max="100" value="1" />
+              <button type="button" id="ptLotsPlus" class="pt-step-btn" title="Increase Lots">+</button>
+            </div>
+          </label>
+          <label class="pt-field">
+            <span>Product</span>
+            <select id="ptProductType" class="source-select">
+              <option value="MARGIN" selected>MARGIN (NRML)</option>
+              <option value="INTRADAY">INTRADAY (MIS)</option>
+            </select>
+          </label>
+          <label class="pt-field">
+            <span>Order Type</span>
+            <select id="ptOrderType" class="source-select">
+              <option value="MARKET" selected>MARKET</option>
+              <option value="LIMIT">LIMIT @ LTP</option>
+            </select>
+          </label>
+          <div class="pt-actions">
+            <button type="button" id="ptPaperTradeBtn" class="btn btn-outline">Log Paper Trade</button>
+            <button type="button" id="ptLiveTradeBtn" class="btn btn-trade-live">⚡ Place Live Trade</button>
+          </div>
+        </div>
+        <div id="payoffConfirmBox" class="payoff-confirm-box hidden">
+          <span id="payoffConfirmMsg"></span>
+          <div class="pt-confirm-btns">
+            <button type="button" id="ptConfirmCancel" class="btn btn-outline">Cancel</button>
+            <button type="button" id="ptConfirmSend" class="btn btn-trade-live">Confirm &amp; Send Basket Order</button>
+          </div>
+        </div>
+        <div id="payoffTradeStatus" class="fyers-feedback hidden"></div>
       </div>
     </div>
   </div>
@@ -1635,6 +1674,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261217a"></script>
+  <script src="/static/app.js?v=20261218a"></script>
 </body>
 </html>

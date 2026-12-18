@@ -228,6 +228,22 @@ class TradeCreateRequest(BaseModel):
     notes: str = ""
 
 
+class CombinationTradeRequest(BaseModel):
+    index: str = "NIFTY"
+    strategy: str
+    side: str
+    strike: int
+    width: int
+    ratio: str = "1:2:1"
+    third_leg_offset: int = 0
+    near_expiry: str | None = None
+    far_expiry: str | None = None
+    lots: int = 1
+    product_type: str = "MARGIN"
+    order_type: str = "MARKET"
+    mode: str = "live"  # "live" | "paper"
+
+
 class AuthCodeEmailRequest(BaseModel):
     email: str
 
@@ -921,11 +937,14 @@ async def get_payoff(
     third_leg_offset: int = Query(0),
     near_expiry: str | None = Query(None),
     far_expiry: str | None = Query(None),
+    lots: int = Query(1, ge=1, le=100),
+    product_type: str = Query("MARGIN"),
 ) -> dict[str, Any]:
     idx = index.upper()
     if idx not in INDICES:
         raise HTTPException(status_code=400, detail=f"Unsupported index: {index}")
-    use_hub = _hub_for_request(request)
+    user = _current_session_user(request)
+    use_hub = _hub_for_user(user)
     snap = use_hub.get_snapshot(idx)
     near_chain = await use_hub.get_expiry_chain(idx, near_expiry) if near_expiry else snap
     far_chain = await use_hub.get_expiry_chain(idx, far_expiry) if far_expiry else (
@@ -934,7 +953,7 @@ async def get_payoff(
         else snap
     )
     try:
-        return compute_payoff(
+        payoff = compute_payoff(
             near_chain,
             strategy,
             side.upper(),
@@ -943,9 +962,165 @@ async def get_payoff(
             ratio,
             third_leg_offset=third_leg_offset,
             far_chain=far_chain,
+            lots=lots,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # Query live Fyers Margin + Available Funds only for caller's own broker or authorized admin
+    broker_hub: DataHub | None = None
+    if user and user.has_live_broker():
+        broker_hub = use_hub
+    elif _is_admin_authorized(request):
+        broker_hub = hub
+
+    avail_margin: float | None = None
+    broker_ready = bool(broker_hub and broker_hub.fyers.is_configured and not broker_hub.fyers.token_expiry_error())
+    if broker_hub and broker_ready:
+        live_m, funds_m = await asyncio.gather(
+            asyncio.to_thread(broker_hub.fyers.fetch_basket_margin, payoff["legs"], product_type=product_type),
+            asyncio.to_thread(broker_hub.fyers.fetch_available_margin),
+        )
+        if live_m and live_m.get("required_margin", 0) > 0:
+            req_m = float(live_m["required_margin"])
+            payoff["required_margin"] = round(req_m, 2)
+            payoff["margin_benefit"] = round(max(0.0, float(payoff.get("unhedged_margin") or 0.0) - req_m), 2)
+            payoff["margin_source"] = "fyers_live"
+            if live_m.get("available_margin"):
+                avail_margin = float(live_m["available_margin"])
+        if funds_m is not None:
+            avail_margin = float(funds_m)
+
+    payoff["available_margin"] = round(avail_margin, 2) if avail_margin is not None else None
+    payoff["broker_connected"] = broker_ready
+    payoff["can_trade_live"] = broker_ready
+    payoff["product_type"] = "INTRADAY" if str(product_type).upper() == "INTRADAY" else "MARGIN"
+    return payoff
+
+
+@app.post("/api/trade/execute")
+async def execute_combination_trade(body: CombinationTradeRequest, request: Request) -> dict[str, Any]:
+    idx = body.index.upper()
+    if idx not in INDICES:
+        raise HTTPException(status_code=400, detail=f"Unsupported index: {body.index}")
+
+    user = _current_session_user(request)
+    is_admin = _is_admin_authorized(request)
+    mode = (body.mode or "live").strip().lower()
+    if mode not in ("live", "paper"):
+        raise HTTPException(status_code=400, detail="mode must be 'live' or 'paper'")
+
+    if mode == "paper" and not (is_admin or user):
+        raise HTTPException(status_code=403, detail="Sign in to log combination trades.")
+
+    trade_hub: DataHub | None = None
+    if user and user.has_live_broker():
+        trade_hub = _hub_for_user(user)
+    elif is_admin:
+        trade_hub = hub
+
+    if mode == "live" and not trade_hub:
+        raise HTTPException(
+            status_code=403,
+            detail="Connect your own FYERS broker account in 🔗 My Broker to execute live trades.",
+        )
+
+    data_hub = trade_hub or _hub_for_user(user)
+    snap = data_hub.get_snapshot(idx)
+    near_chain = await data_hub.get_expiry_chain(idx, body.near_expiry) if body.near_expiry else snap
+    far_chain = await data_hub.get_expiry_chain(idx, body.far_expiry) if body.far_expiry else (
+        await data_hub.get_expiry_chain(idx, snap.expiries[1].token)
+        if len(snap.expiries) > 1
+        else snap
+    )
+    try:
+        payoff = compute_payoff(
+            near_chain,
+            body.strategy,
+            body.side.upper(),
+            body.strike,
+            body.width,
+            body.ratio,
+            third_leg_offset=body.third_leg_offset,
+            far_chain=far_chain,
+            lots=body.lots,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    prod = "INTRADAY" if str(body.product_type).upper() == "INTRADAY" else "MARGIN"
+    otype = "LIMIT" if str(body.order_type).upper() == "LIMIT" else "MARKET"
+
+    from datetime import datetime
+    from app.journal import IST
+
+    leg_desc = ", ".join(
+        f"{l['action']} {l['qty']}x {l['strike']}{l['option_type']}@{l['ltp']}" for l in payoff["legs"]
+    )
+    setup_note = (
+        f"{payoff['lots']}x lot(s) {prod} | Margin ₹{int(round(payoff['required_margin'])):,} "
+        f"| R:R {payoff['risk_reward_text']} | {leg_desc}"
+    )
+
+    if mode == "paper":
+        entry = journal.add_trade(
+            {
+                "date": datetime.now(IST).strftime("%Y-%m-%d"),
+                "symbol": f"{idx} {body.strike}",
+                "strategy": body.strategy.replace("_", " ").title(),
+                "side": "SELL" if payoff["net_credit_lot"] >= 0 else "BUY",
+                "qty": payoff["lot_size"] * payoff["lots"],
+                "entry_price": abs(payoff["net_credit_unit"]),
+                "exit_price": abs(payoff["net_credit_unit"]),
+                "pnl": 0.0,
+                "notes": f"[PAPER] {setup_note}",
+            }
+        )
+        return {
+            "ok": True,
+            "mode": "paper",
+            "message": "Combination logged to Trading Journal as Paper Trade.",
+            "payoff": payoff,
+            "journal_id": entry.id,
+        }
+
+    assert trade_hub is not None
+    try:
+        exec_res = await asyncio.to_thread(
+            trade_hub.fyers.place_combination_orders,
+            payoff["legs"],
+            product_type=prod,
+            order_type=otype,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    journal_id = None
+    if exec_res.get("placed", 0) > 0:
+        entry = journal.add_trade(
+            {
+                "date": datetime.now(IST).strftime("%Y-%m-%d"),
+                "symbol": f"{idx} {body.strike}",
+                "strategy": body.strategy.replace("_", " ").title(),
+                "side": "SELL" if payoff["net_credit_lot"] >= 0 else "BUY",
+                "qty": payoff["lot_size"] * payoff["lots"],
+                "entry_price": abs(payoff["net_credit_unit"]),
+                "exit_price": abs(payoff["net_credit_unit"]),
+                "pnl": 0.0,
+                "notes": f"[FYERS LIVE {exec_res['placed']}/{exec_res['total']}] {setup_note}",
+            }
+        )
+        journal_id = entry.id
+
+    return {
+        "ok": bool(exec_res.get("ok")),
+        "mode": "live",
+        "placed": exec_res.get("placed", 0),
+        "total": exec_res.get("total", len(payoff["legs"])),
+        "results": exec_res.get("results", []),
+        "payoff": payoff,
+        "journal_id": journal_id,
+    }
 
 
 @app.get("/api/optionchain")

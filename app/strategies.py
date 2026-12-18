@@ -706,6 +706,72 @@ def compute_all_matrices(
     }
 
 
+def estimate_combination_margin(
+    chain: OptionChainSnapshot,
+    legs: list[dict[str, Any]],
+    max_loss_lot: float | str,
+    lots: int = 1,
+) -> dict[str, float]:
+    """Estimate NSE F&O SPAN + Exposure margin with hedged spread benefit."""
+    qty_units = max(1, int(chain.lot_size or 1)) * max(1, int(lots or 1))
+    spot = float(chain.spot or 0.0)
+    notional_per_lot = spot * max(1, int(chain.lot_size or 1))
+
+    long_prem = 0.0
+    short_cred = 0.0
+    long_lots = 0
+    short_lots = 0
+    has_ce_short = False
+    has_pe_short = False
+
+    for leg in legs:
+        q = int(round(float(leg.get("qty") or 1)))
+        ltp = float(leg.get("ltp") or 0.0)
+        if leg.get("action") == "BUY":
+            long_prem += ltp * q * qty_units
+            long_lots += q * lots
+        else:
+            short_cred += ltp * q * qty_units
+            short_lots += q * lots
+            if leg.get("option_type") == "CE":
+                has_ce_short = True
+            else:
+                has_pe_short = True
+
+    if short_lots == 0:
+        req = round(long_prem, 2)
+        return {
+            "required_margin": req,
+            "unhedged_margin": req,
+            "margin_benefit": 0.0,
+            "long_premium": round(long_prem, 2),
+            "short_credit": 0.0,
+        }
+
+    naked_per_lot = max(notional_per_lot * 0.115, 45000.0)
+    unhedged_total = short_lots * naked_per_lot + long_prem
+
+    hedged_shorts = min(short_lots, long_lots)
+    unhedged_shorts = max(0, short_lots - hedged_shorts)
+    # Pairing short CE + PE (straddle/strangle) shares one-sided tail risk
+    straddle_discount = 0.84 if (has_ce_short and has_pe_short and unhedged_shorts >= 2) else 1.0
+
+    hedged_floor_per_lot = max(notional_per_lot * 0.016, 22000.0)
+    defined_loss = abs(min(0.0, float(max_loss_lot))) if isinstance(max_loss_lot, (int, float)) else 0.0
+
+    hedged_margin = max(defined_loss, hedged_shorts * hedged_floor_per_lot) if hedged_shorts > 0 else 0.0
+    naked_margin = unhedged_shorts * naked_per_lot * straddle_discount
+    req_margin = max(long_prem, hedged_margin + naked_margin + max(0.0, long_prem - short_cred) * 0.2)
+
+    return {
+        "required_margin": round(req_margin, 2),
+        "unhedged_margin": round(unhedged_total, 2),
+        "margin_benefit": round(max(0.0, unhedged_total - req_margin), 2),
+        "long_premium": round(long_prem, 2),
+        "short_credit": round(short_cred, 2),
+    }
+
+
 def compute_payoff(
     chain: OptionChainSnapshot,
     strategy: str,
@@ -715,7 +781,9 @@ def compute_payoff(
     ratio_str: str = "1:2:1",
     third_leg_offset: int = 0,
     far_chain: OptionChainSnapshot | None = None,
+    lots: int = 1,
 ) -> dict[str, Any]:
+    lots_n = max(1, min(100, int(lots or 1)))
     legs = build_legs(
         strategy,
         side,
@@ -731,7 +799,11 @@ def compute_payoff(
 
     net_unit = net_cashflow(legs)
     lot = chain.lot_size
-    net_lot = round(net_unit * lot, 2)
+    qty_scale = lot * lots_n
+    net_lot = round(net_unit * qty_scale, 2)
+
+    for leg in legs:
+        leg["total_qty"] = int(round(float(leg["qty"]) * qty_scale))
 
     all_leg_strikes = [leg["strike"] for leg in legs]
     lo_s = min(all_leg_strikes) - 4 * chain.step
@@ -754,7 +826,7 @@ def compute_payoff(
             {
                 "spot": s_val,
                 "pnl_unit": pnl_unit,
-                "pnl_lot": round(pnl_unit * lot, 2),
+                "pnl_lot": round(pnl_unit * qty_scale, 2),
             }
         )
 
@@ -783,10 +855,39 @@ def compute_payoff(
         or (side == "PE" and net_delta_qty > 0)
     )
 
+    max_profit_lot: float | str = "Unlimited" if unlimited_profit else round(max_pnl_unit * qty_scale, 2)
+    max_loss_lot: float | str = "Unlimited" if unlimited_loss else round(min_pnl_unit * qty_scale, 2)
+
+    if isinstance(max_loss_lot, (int, float)):
+        risk_amount: float | str = 0.0 if max_loss_lot >= 0 else round(abs(max_loss_lot), 2)
+    else:
+        risk_amount = "Unlimited"
+    reward_amount: float | str = round(max_profit_lot, 2) if isinstance(max_profit_lot, (int, float)) else "Unlimited"
+
+    rr_ratio: float | None = None
+    if isinstance(reward_amount, (int, float)) and isinstance(risk_amount, (int, float)):
+        if risk_amount > 0:
+            rr_ratio = round(reward_amount / risk_amount, 2)
+            rr_text = f"1 : {rr_ratio:.2f}"
+        elif reward_amount > 0:
+            rr_ratio = 99.0
+            rr_text = "Risk-Free Credit"
+        else:
+            rr_text = "0 : 0"
+    elif risk_amount == "Unlimited" and isinstance(reward_amount, (int, float)):
+        rr_text = f"Unl Risk : ₹{int(round(reward_amount)):,}"
+    elif reward_amount == "Unlimited" and isinstance(risk_amount, (int, float)):
+        rr_text = f"₹{int(round(risk_amount)):,} : Unl Reward"
+    else:
+        rr_text = "Unlimited : Unlimited"
+
+    margin_info = estimate_combination_margin(chain, legs, max_loss_lot, lots=lots_n)
+
     return {
         "index_key": chain.index_key,
         "spot": round(chain.spot, 2),
         "lot_size": lot,
+        "lots": lots_n,
         "strategy": strategy,
         "side": side,
         "strike": strike,
@@ -796,9 +897,20 @@ def compute_payoff(
         "net_credit_unit": net_unit,
         "net_credit_lot": net_lot,
         "max_profit_unit": "Unlimited" if unlimited_profit else round(max_pnl_unit, 2),
-        "max_profit_lot": "Unlimited" if unlimited_profit else round(max_pnl_unit * lot, 2),
+        "max_profit_lot": max_profit_lot,
         "max_loss_unit": "Unlimited" if unlimited_loss else round(min_pnl_unit, 2),
-        "max_loss_lot": "Unlimited" if unlimited_loss else round(min_pnl_unit * lot, 2),
+        "max_loss_lot": max_loss_lot,
+        "risk_amount": risk_amount,
+        "reward_amount": reward_amount,
+        "risk_reward_ratio": rr_ratio,
+        "risk_reward_text": rr_text,
+        "required_margin": margin_info["required_margin"],
+        "estimated_margin": margin_info["required_margin"],
+        "unhedged_margin": margin_info["unhedged_margin"],
+        "margin_benefit": margin_info["margin_benefit"],
+        "long_premium": margin_info["long_premium"],
+        "short_credit": margin_info["short_credit"],
+        "margin_source": "estimated",
         "breakevens": sorted(set(breakevens)),
         "curve": curve,
     }
