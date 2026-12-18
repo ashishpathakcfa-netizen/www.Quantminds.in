@@ -47,6 +47,7 @@ const state = {
   activeView: "sheets",
   positionsMode: "paper",
   positionsData: null,
+  expandedPaperIds: {},
   activeWeek: 0,
   ocSymbol: "NIFTY",
   ocExpiry: null,
@@ -5069,21 +5070,31 @@ function renderPositionsView() {
     }
   }
 
-  // Render Paper Trade Cards
+  // Render Paper Trade Cards (Click-and-Drop Total Strategy Summary -> Leg Details)
   const pEmpty = document.getElementById("posPaperEmpty");
   const pList = document.getElementById("posPaperList");
   const pRows = paper.positions || [];
   if (pEmpty && pList) {
     pEmpty.classList.toggle("hidden", pRows.length > 0);
+    const fmtPts = (v) => {
+      const n = Number(v || 0);
+      return `${n >= 0 ? "+" : ""}${n.toFixed(2)}`;
+    };
     pList.innerHTML = pRows
       .map((p) => {
         const isOpen = p.status === "OPEN";
+        const isExp = Boolean(state.expandedPaperIds[p.id]);
+        const tradedQty = Number(p.traded_qty || (p.lots || 1) * (p.lot_size || 1));
+        const execP = Number(p.executed_price ?? 0);
+        const currP = Number(p.current_price ?? execP);
+        const ptsPnl = Number(p.points_pnl ?? (currP - execP));
         const legsRows = (p.legs || [])
           .map(
             (l) => `
             <tr>
               <td class="${l.action === "BUY" ? "pos-txt" : "neg-txt"}"><strong>${l.action}</strong></td>
               <td class="mono">${l.symbol}</td>
+              <td>${l.qty}x</td>
               <td>${l.total_qty}</td>
               <td>${Number(l.entry_ltp || 0).toFixed(2)}</td>
               <td>${Number(l.current_ltp || 0).toFixed(2)}</td>
@@ -5093,27 +5104,57 @@ function renderPositionsView() {
           )
           .join("");
         return `
-          <div class="pos-combo-card">
-            <div class="pos-combo-head">
-              <div class="pos-combo-title">
-                <span>${p.index_key} ${p.side} ${String(p.strategy || "").replace(/_/g, " ").toUpperCase()} (${p.ratio}) @ ${p.strike}</span>
-                <span class="pos-pill ${isOpen ? "open" : "closed"}">${p.status}</span>
-                <span class="muted-lbl">${p.lots} Lot(s) · ${p.product_type}</span>
+          <div class="pos-combo-card ${isExp ? "expanded" : ""}" data-pos-card="${p.id}">
+            <div class="pos-combo-head" data-toggle-pos="${p.id}" title="Click to expand / collapse individual option legs">
+              <div class="pos-combo-top">
+                <div class="pos-combo-title">
+                  <span class="pos-drop-chev">▶</span>
+                  <span>${p.index_key} ${p.side} ${String(p.strategy || "").replace(/_/g, " ").toUpperCase()} (${p.ratio}) @ ${p.strike}</span>
+                  <span class="pos-pill ${isOpen ? "open" : "closed"}">${p.status}</span>
+                  <span class="muted-lbl">${p.lots} Lot(s) · ${p.product_type}</span>
+                </div>
+                <div class="pos-combo-actions">
+                  <span>Margin: <strong>₹${fmtInt(p.required_margin)}</strong></span>
+                  <span>R:R <strong>${p.risk_reward_text || "—"}</strong></span>
+                  ${isOpen ? `<button type="button" class="u-mini-btn" data-paper-close="${p.id}">Square Off</button>` : ""}
+                  <button type="button" class="u-mini-btn danger" data-paper-del="${p.id}">Delete</button>
+                </div>
               </div>
-              <div class="pos-combo-meta">
-                <span>Margin: <strong>₹${fmtInt(p.required_margin)}</strong></span>
-                <span>R:R <strong>${p.risk_reward_text || "—"}</strong></span>
-                <span class="${pnlCls(p.pnl)}">MTM: <strong>${fmtPnl(p.pnl)}</strong></span>
-                ${isOpen ? `<button type="button" class="u-mini-btn" data-paper-close="${p.id}">Square Off</button>` : ""}
-                <button type="button" class="u-mini-btn danger" data-paper-del="${p.id}">Delete</button>
+              <div class="pos-combo-metrics">
+                <div class="pcm-cell">
+                  <span class="pcm-lbl">Traded Qty</span>
+                  <span class="pcm-val">${fmtInt(tradedQty)}</span>
+                </div>
+                <div class="pcm-cell">
+                  <span class="pcm-lbl">Executed Price</span>
+                  <span class="pcm-val">${execP.toFixed(2)}</span>
+                </div>
+                <div class="pcm-cell">
+                  <span class="pcm-lbl">Current Price</span>
+                  <span class="pcm-val">${currP.toFixed(2)}</span>
+                </div>
+                <div class="pcm-cell">
+                  <span class="pcm-lbl">Gain / Loss (Pts)</span>
+                  <span class="pcm-val ${pnlCls(ptsPnl)}">${fmtPts(ptsPnl)} pts</span>
+                </div>
+                <div class="pcm-cell">
+                  <span class="pcm-lbl">Total MTM</span>
+                  <span class="pcm-val ${pnlCls(p.pnl)}">${fmtPnl(p.pnl)}</span>
+                </div>
+                <div class="pcm-cell">
+                  <span class="pcm-lbl">Strategy Details</span>
+                  <span class="pcm-val muted-lbl" style="font-size:11px;">${(p.legs || []).length} Legs · ${isExp ? "Hide ▴" : "Click & Drop ▾"}</span>
+                </div>
               </div>
             </div>
-            <table class="data-table compact">
-              <thead>
-                <tr><th>Side</th><th>Contract</th><th>Qty</th><th>Entry LTP</th><th>Live LTP</th><th>Leg P&amp;L</th></tr>
-              </thead>
-              <tbody>${legsRows}</tbody>
-            </table>
+            <div class="pos-legs-drawer">
+              <table class="data-table compact">
+                <thead>
+                  <tr><th>Side</th><th>Contract</th><th>Ratio</th><th>Qty</th><th>Entry LTP</th><th>Live LTP</th><th>Leg P&amp;L</th></tr>
+                </thead>
+                <tbody>${legsRows}</tbody>
+              </table>
+            </div>
           </div>
         `;
       })
@@ -5201,7 +5242,16 @@ function setupPositionsEventHandlers() {
         method: "DELETE",
         headers: adminHeaders(),
       });
+      delete state.expandedPaperIds[delId];
       await loadPositions();
+      return;
+    }
+    const toggleId = e.target.closest("[data-toggle-pos]")?.dataset.togglePos;
+    if (toggleId) {
+      state.expandedPaperIds[toggleId] = !state.expandedPaperIds[toggleId];
+      const card = document.querySelector(`.pos-combo-card[data-pos-card="${toggleId}"]`);
+      if (card) card.classList.toggle("expanded", Boolean(state.expandedPaperIds[toggleId]));
+      renderPositionsView();
     }
   });
 

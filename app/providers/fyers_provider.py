@@ -1286,7 +1286,9 @@ class FyersProvider:
         if req_tok.startswith("sim_"):
             req_tok = ""
         now_ist = datetime.now(IST)
-        ttl = max_age_seconds if max_age_seconds is not None else (20.0 if _is_market_hours(now_ist) else 60.0)
+        ws_healthy = self._ws_connected and self.ws_tick_count > 10
+        default_ttl = 35.0 if ws_healthy else (20.0 if _is_market_hours(now_ist) else 60.0)
+        ttl = max_age_seconds if max_age_seconds is not None else default_ttl
 
         # 1. Serve fresh cached Fyers chain + live WebSocket tick overlay (0 REST calls)
         with self._lock:
@@ -1299,7 +1301,9 @@ class FyersProvider:
             if (age < ttl or in_cooldown) and (enough_strikes or in_cooldown):
                 snap_copy = copy.deepcopy(cached_snap)
                 if in_cooldown and self._last_error:
-                    snap_copy.error = f"{self._last_error} (Fyers WebSocket active)"
+                    err_l = self._last_error.lower()
+                    if not ws_healthy or "token" in err_l or "expired" in err_l:
+                        snap_copy.error = f"{self._last_error} (Fyers WebSocket active)"
                 return self.apply_ws_ticks(snap_copy)
 
         # 2. If REST is cooling down due to -360 daily limit, return last real Fyers cache or master+WS

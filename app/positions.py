@@ -152,6 +152,8 @@ class PaperPositionStore:
         for p in self._positions:
             legs_out: list[dict[str, Any]] = []
             pos_mtm = 0.0
+            exec_price = 0.0
+            curr_price = 0.0
             for lg in p.legs:
                 if p.status == "OPEN":
                     q = live_quotes.get(lg.symbol) or {}
@@ -162,6 +164,8 @@ class PaperPositionStore:
                     cur_ltp = lg.exit_ltp if lg.exit_ltp > 0 else lg.entry_ltp
 
                 mult = 1.0 if lg.action == "BUY" else -1.0
+                exec_price += mult * lg.qty * lg.entry_ltp
+                curr_price += mult * lg.qty * cur_ltp
                 leg_pnl = round((cur_ltp - lg.entry_ltp) * lg.total_qty * mult, 2)
                 pos_mtm += leg_pnl
                 legs_out.append(
@@ -178,6 +182,10 @@ class PaperPositionStore:
                     }
                 )
 
+            traded_qty = max(1, int(p.lots * p.lot_size))
+            exec_price = round(exec_price, 2)
+            curr_price = round(curr_price, 2)
+            points_pnl = round(curr_price - exec_price, 2)
             pos_mtm = round(pos_mtm, 2)
             if p.status == "OPEN":
                 open_count += 1
@@ -185,6 +193,7 @@ class PaperPositionStore:
                 margin_deployed += p.required_margin
             else:
                 pos_mtm = round(p.realized_pnl, 2)
+                points_pnl = round(pos_mtm / traded_qty, 2)
                 realized_total += p.realized_pnl
 
             rows.append(
@@ -198,6 +207,10 @@ class PaperPositionStore:
                     "ratio": p.ratio,
                     "lots": p.lots,
                     "lot_size": p.lot_size,
+                    "traded_qty": traded_qty,
+                    "executed_price": exec_price,
+                    "current_price": curr_price,
+                    "points_pnl": points_pnl,
                     "product_type": p.product_type,
                     "required_margin": round(p.required_margin, 2),
                     "risk_reward_text": p.risk_reward_text,

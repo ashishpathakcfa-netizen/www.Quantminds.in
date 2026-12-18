@@ -414,7 +414,10 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     assert r_pos_anon["live"]["connected"] is False
 
     r_pos_adm = client.get("/api/positions", headers={"X-Admin-Key": "adm-secret"}).json()
-    assert r_pos_adm["paper"]["positions"][0]["id"] == pos_id
+    p0 = r_pos_adm["paper"]["positions"][0]
+    assert p0["id"] == pos_id
+    assert p0["traded_qty"] == 75
+    assert "executed_price" in p0 and "current_price" in p0 and "points_pnl" in p0
     assert r_pos_adm["live"]["connected"] is True
 
     # Square off & delete paper position
