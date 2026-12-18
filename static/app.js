@@ -47,6 +47,7 @@ const state = {
   activeView: "sheets",
   positionsMode: "paper",
   positionsData: null,
+  activeHighlights: [],
   expandedPaperIds: {},
   activeWeek: 0,
   ocSymbol: "NIFTY",
@@ -618,6 +619,7 @@ function renderPayload(data) {
   const stg = m.straddle_strangle || {};
   renderStraddleTable("matrix-straddle", stg.straddle);
   renderStrangleTable("matrix-strangle", stg.strangle);
+  applyOpenPositionHighlights();
 
   populateCalendarExpiries(data.expiries || []);
   populateStrikeSelects(data.option_chain || [], data.atm_strike, m);
@@ -4992,11 +4994,55 @@ function switchPositionsMode(mode) {
   renderPositionsView();
 }
 
+function applyOpenPositionHighlights() {
+  const normStrat = (s) => {
+    const v = String(s || "").toLowerCase();
+    return v === "butterfly" ? "custom_butterfly" : v;
+  };
+  const active = (state.activeHighlights || []).filter(
+    (h) => String(h.index_key || "").toUpperCase() === String(state.activeIndex || "").toUpperCase()
+  );
+  document.querySelectorAll("#view-sheets .val-cell:not(.empty)").forEach((cell) => {
+    const cStrat = normStrat(cell.dataset.strategy);
+    const cSide = String(cell.dataset.side || "").toUpperCase();
+    const cStrike = Number(cell.dataset.strike);
+    const cWidth = Number(cell.dataset.width);
+    const cRatio = String(cell.dataset.ratio || "");
+
+    const match = active.find((h) => {
+      const hStrat = normStrat(h.strategy);
+      if (hStrat !== cStrat) return false;
+      if (Number(h.strike) !== cStrike) return false;
+      if (hStrat !== "calendar" && Number(h.width) !== cWidth) return false;
+      if (hStrat !== "iron_fly" && String(h.side || "").toUpperCase() !== cSide) return false;
+      if (["ratio", "custom_butterfly", "broken_wing_butterfly"].includes(hStrat)) {
+        return String(h.ratio || "") === cRatio;
+      }
+      return true;
+    });
+
+    if (match) {
+      cell.classList.add("pos-open-cell");
+      cell.classList.toggle("pos-open-live", match.mode === "live");
+      const tag = match.mode === "live" ? "OPEN LIVE POSITION" : "OPEN PAPER POSITION";
+      const mtmStr =
+        typeof match.pnl === "number"
+          ? ` | MTM ${match.pnl >= 0 ? "+" : "-"}₹${fmtInt(Math.abs(match.pnl))}`
+          : "";
+      cell.title = `${tag} (${match.lots || 1} Lot)${mtmStr}`;
+    } else {
+      cell.classList.remove("pos-open-cell", "pos-open-live");
+      if (cell.title && cell.title.startsWith("OPEN ")) cell.removeAttribute("title");
+    }
+  });
+}
+
 async function loadPositions() {
   try {
     const res = await fetch("/api/positions", { headers: adminHeaders() });
     if (!res.ok) return;
     state.positionsData = await res.json();
+    state.activeHighlights = state.positionsData?.active_highlights || [];
     const paperOpen = state.positionsData?.paper?.open_count ?? 0;
     const liveOpen = state.positionsData?.live?.overall?.open_count ?? 0;
     const pb = document.getElementById("rposPaperBadge");
@@ -5005,6 +5051,7 @@ async function loadPositions() {
     if (pb) pb.textContent = String(paperOpen);
     if (lb) lb.textContent = String(liveOpen);
     if (tb) tb.textContent = `${paperOpen + liveOpen} OPEN`;
+    applyOpenPositionHighlights();
     if (state.activeView === "positions") {
       renderPositionsView();
     }
@@ -5286,6 +5333,9 @@ function setupPositionsEventHandlers() {
   setInterval(() => {
     if (state.activeView === "positions") loadPositions();
   }, 5000);
+  setInterval(() => {
+    if (state.activeView === "sheets" && (state.activeHighlights || []).length > 0) loadPositions();
+  }, 12000);
 }
 
 // Init

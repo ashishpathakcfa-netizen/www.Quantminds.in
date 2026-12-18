@@ -26,7 +26,7 @@ from app.order_block import (
     compute_order_block_flow,
     compute_stock_ob_detail,
 )
-from app.positions import PaperPositionStore
+from app.positions import LiveComboStore, PaperPositionStore
 from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
 from app.tools import compute_tools_payload
@@ -47,6 +47,7 @@ watchlists = WatchlistStore()
 fii_dii = FiiDiiProvider()
 journal = TradingJournalStore()
 paper_positions = PaperPositionStore()
+live_combos = LiveComboStore()
 users = UserAccessStore(secret_override=config.auth_secret or config.admin_key)
 if config.admin_email:
     users.ensure_admin_email(config.admin_email, password=config.admin_password)
@@ -1101,6 +1102,7 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
 
     journal_id = None
     if exec_res.get("placed", 0) > 0:
+        live_combos.add_combo(payoff, owner=user.email if user else "admin")
         entry = journal.add_trade(
             {
                 "date": datetime.now(IST).strftime("%Y-%m-%d"),
@@ -1162,10 +1164,47 @@ async def get_positions(request: Request) -> dict[str, Any]:
         }
         avail_m = None
 
+    active_highlights: list[dict[str, Any]] = [
+        {
+            "mode": "paper",
+            "id": p["id"],
+            "index_key": p["index_key"],
+            "strategy": p["strategy"],
+            "side": p["side"],
+            "strike": p["strike"],
+            "width": p["width"],
+            "ratio": p["ratio"],
+            "lots": p["lots"],
+            "pnl": p["pnl"],
+            "points_pnl": p.get("points_pnl", 0.0),
+        }
+        for p in paper_data.get("positions", [])
+        if p.get("status") == "OPEN"
+    ]
+    if broker_hub and live_data.get("connected"):
+        import os
+
+        prune = os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") != "1" and live_data.get("error") is None
+        for lc in live_combos.sync_with_live_positions(live_data.get("positions", []), prune_closed=prune):
+            active_highlights.append(
+                {
+                    "mode": "live",
+                    "id": lc["id"],
+                    "index_key": lc["index_key"],
+                    "strategy": lc["strategy"],
+                    "side": lc["side"],
+                    "strike": lc["strike"],
+                    "width": lc["width"],
+                    "ratio": lc["ratio"],
+                    "lots": lc["lots"],
+                }
+            )
+
     return {
         "paper": paper_data,
         "live": live_data,
         "available_margin": round(avail_m, 2) if avail_m is not None else None,
+        "active_highlights": active_highlights,
     }
 
 
@@ -1234,7 +1273,9 @@ async def exit_live_position(body: LiveExitRequest, request: Request) -> dict[st
             detail="Connect your own FYERS broker account to square off live positions.",
         )
     try:
-        return await asyncio.to_thread(broker_hub.fyers.exit_live_position, body.position_id)
+        out = await asyncio.to_thread(broker_hub.fyers.exit_live_position, body.position_id)
+        live_combos.clear_by_position_id(body.position_id)
+        return out
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

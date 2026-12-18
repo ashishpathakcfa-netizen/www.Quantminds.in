@@ -323,13 +323,15 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     )
     t_hub = DataHub(cfg)
     t_journal = TradingJournalStore(path=tmp_path / "journal.json")
-    from app.positions import PaperPositionStore
+    from app.positions import LiveComboStore, PaperPositionStore
 
     t_paper = PaperPositionStore(path=tmp_path / "paper_positions.json")
+    t_live = LiveComboStore(path=tmp_path / "live_combos.json")
     monkeypatch.setattr(main_mod, "config", cfg)
     monkeypatch.setattr(main_mod, "hub", t_hub)
     monkeypatch.setattr(main_mod, "journal", t_journal)
     monkeypatch.setattr(main_mod, "paper_positions", t_paper)
+    monkeypatch.setattr(main_mod, "live_combos", t_live)
 
     placed_orders = []
 
@@ -419,13 +421,16 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     assert p0["traded_qty"] == 75
     assert "executed_price" in p0 and "current_price" in p0 and "points_pnl" in p0
     assert r_pos_adm["live"]["connected"] is True
+    hl_modes = {h["mode"] for h in r_pos_adm["active_highlights"]}
+    assert hl_modes == {"paper", "live"}
 
-    # Square off & delete paper position
+    # Square off & delete paper position -> removed from active_highlights immediately
     r_close = client.post(f"/api/positions/paper/{pos_id}/close", headers={"X-Admin-Key": "adm-secret"})
     assert r_close.status_code == 200
     r_pos_after = client.get("/api/positions").json()
     assert r_pos_after["paper"]["open_count"] == 0
     assert r_pos_after["paper"]["positions"][0]["status"] == "CLOSED"
+    assert not any(h["mode"] == "paper" for h in r_pos_after["active_highlights"])
 
     r_del = client.delete(f"/api/positions/paper/{pos_id}", headers={"X-Admin-Key": "adm-secret"})
     assert r_del.status_code == 200

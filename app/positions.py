@@ -13,6 +13,7 @@ from app.config import BASE_DIR
 
 IST = timezone(timedelta(hours=5, minutes=30))
 PAPER_POSITIONS_PATH = BASE_DIR / "paper_positions.json"
+LIVE_COMBOS_PATH = BASE_DIR / "live_combos.json"
 
 
 @dataclass
@@ -261,3 +262,63 @@ class PaperPositionStore:
             self._save()
             return True
         return False
+
+
+class LiveComboStore:
+    """Tracks recently placed live FYERS option combinations for sheet highlighting until squared off."""
+
+    def __init__(self, path: Path = LIVE_COMBOS_PATH) -> None:
+        self._path = path
+        self._combos: list[dict[str, Any]] = []
+        self._load()
+
+    def _load(self) -> None:
+        if self._path.exists():
+            try:
+                raw = json.loads(self._path.read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    self._combos = raw
+                    return
+            except Exception:
+                pass
+        self._combos = []
+
+    def _save(self) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(json.dumps(self._combos, indent=2), encoding="utf-8")
+
+    def add_combo(self, payoff: dict[str, Any], *, owner: str = "") -> dict[str, Any]:
+        entry = {
+            "id": uuid.uuid4().hex[:10],
+            "owner": owner,
+            "index_key": str(payoff.get("index_key") or "NIFTY"),
+            "strategy": str(payoff.get("strategy") or "custom"),
+            "side": str(payoff.get("side") or "CE"),
+            "strike": int(payoff.get("strike") or 0),
+            "width": int(payoff.get("width") or 0),
+            "ratio": str(payoff.get("ratio") or "1:1"),
+            "lots": int(payoff.get("lots") or 1),
+            "symbols": [str(l.get("symbol") or "") for l in payoff.get("legs", []) if l.get("symbol")],
+            "opened_at": datetime.now(IST).isoformat(),
+        }
+        self._combos.insert(0, entry)
+        self._save()
+        return entry
+
+    def sync_with_live_positions(self, live_positions: list[dict[str, Any]], *, prune_closed: bool = True) -> list[dict[str, Any]]:
+        if prune_closed:
+            open_syms = {str(p.get("symbol") or "") for p in live_positions if int(p.get("net_qty") or 0) != 0}
+            kept = [c for c in self._combos if any(s in open_syms for s in c.get("symbols", []))]
+            if len(kept) != len(self._combos):
+                self._combos = kept
+                self._save()
+        return list(self._combos)
+
+    def clear_by_position_id(self, position_id: str | None) -> None:
+        if not position_id:
+            self._combos = []
+            self._save()
+            return
+        sym = position_id.rsplit("-", 1)[0]
+        self._combos = [c for c in self._combos if sym not in c.get("symbols", [])]
+        self._save()
