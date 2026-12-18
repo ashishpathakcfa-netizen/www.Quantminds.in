@@ -313,20 +313,8 @@ def net_cashflow(legs: list[dict[str, Any]]) -> float:
 
 
 def _cell_highlight(strategy: str, net_val: float, legs: list[dict[str, Any]]) -> bool:
-    if strategy == "ratio":
-        return net_val >= -280 and legs[1]["ltp"] >= 1.2
-    if strategy in ("custom_butterfly", "butterfly"):
-        return -180 <= net_val <= 180 and any(l["ltp"] >= 0.5 for l in legs)
-    if strategy == "broken_wing_butterfly":
-        # Highlight net-credit or very low-debit broken wing butterflies
-        return net_val <= 0 and any(l["ltp"] >= 0.5 for l in legs)
-    if strategy == "iron_fly":
-        # In risk mode (net_credit - width), highlight negative/contained risk cells (<= 0)
-        return net_val <= 0
-    if strategy in ("calendar", "diagonal", "double_diagonal"):
-        # Highlight negative debit (= net credit received) or ultra-low debit
-        return net_val <= 0
-    return False
+    """Highlight minus/zero rates (<= 0) in green and leave positive rates (> 0) white across all sheets."""
+    return net_val <= 0
 
 
 def compute_matrix(
@@ -411,11 +399,7 @@ def compute_matrix(
 
                 rounded = int(round(val))
                 display = f"{rounded}" if rounded != 0 else ("-0" if val < -0.05 else "0")
-                highlight = (
-                    (val > 0 and cash >= w * 0.35)
-                    if (strategy == "iron_fly" and ratio_str == "credit")
-                    else _cell_highlight(strategy, val, legs)
-                )
+                highlight = _cell_highlight(strategy, val, legs)
                 cells.append(
                     {
                         "width": w,

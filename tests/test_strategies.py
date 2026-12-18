@@ -248,6 +248,14 @@ def test_ratio_presets_and_strike_offset():
     m_up = compute_matrix(chain, "ratio", "CE", 50, 300, "1:4", rows_each_side=4, strike_offset=-2)
     assert m_up["rows"][0]["strike"] < m_base["rows"][0]["strike"]
 
+    # Minus/zero rates (<= 0) highlight green and positive rates (> 0) remain unhighlighted across sheets
+    for strat_key, ratio_v in [("ratio", "1:4"), ("custom_butterfly", "1:4:3"), ("broken_wing_butterfly", "1:2:1")]:
+        mat = compute_matrix(chain, strat_key, "CE", 50, 300, ratio_v)
+        for r in mat["rows"]:
+            for c in r["cells"]:
+                if c["value"] is not None:
+                    assert c["highlight"] is (c["value"] <= 0)
+
 
 def test_straddle_and_strangle_bid_ask():
     chain = make_test_chain()

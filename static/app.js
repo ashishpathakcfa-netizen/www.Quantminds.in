@@ -346,8 +346,10 @@ function renderStraddleTable(containerId, matrix) {
     const atmTag = row.is_atm ? `<span class="atm-badge">ATM</span>` : "";
     html += `<tr class="${row.is_atm ? "atm-row" : ""}">`;
     html += `<td class="strike-cell">${row.strike}${atmTag}</td>`;
-    html += `<td class="val-cell hl" data-strategy="straddle" data-side="BUY" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.buy}</td>`;
-    html += `<td class="val-cell" data-strategy="straddle" data-side="SELL" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.sell}</td>`;
+    const buyHl = Number(row.buy) <= 0 ? " hl" : "";
+    const sellHl = Number(row.sell) <= 0 ? " hl" : "";
+    html += `<td class="val-cell${buyHl}" data-strategy="straddle" data-side="BUY" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.buy}</td>`;
+    html += `<td class="val-cell${sellHl}" data-strategy="straddle" data-side="SELL" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.sell}</td>`;
     html += `<td class="ltp-cell ce">${row.call_bid}</td>`;
     html += `<td class="ltp-cell ce">${row.call_ask}</td>`;
     html += `<td class="ltp-cell pe">${row.put_bid}</td>`;
@@ -377,8 +379,10 @@ function renderStrangleTable(containerId, matrix) {
       if (c.buy === null || c.buy === undefined) {
         html += `<td class="val-cell empty">-</td><td class="val-cell empty">-</td>`;
       } else {
-        html += `<td class="val-cell hl" data-strategy="strangle" data-side="BUY" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.buy}</td>`;
-        html += `<td class="val-cell" data-strategy="strangle" data-side="SELL" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.sell}</td>`;
+        const bHl = Number(c.buy) <= 0 ? " hl" : "";
+        const sHl = Number(c.sell) <= 0 ? " hl" : "";
+        html += `<td class="val-cell${bHl}" data-strategy="strangle" data-side="BUY" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.buy}</td>`;
+        html += `<td class="val-cell${sHl}" data-strategy="strangle" data-side="SELL" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.sell}</td>`;
       }
     }
     html += `</tr>`;
