@@ -1398,7 +1398,7 @@ async function fetchStateRest() {
     params: JSON.stringify(state.params),
   });
   if (state.selectedExpiry) qs.set("expiry", state.selectedExpiry);
-  const res = await fetch(`/api/state?${qs.toString()}`);
+  const res = await fetch(`/api/state?${qs.toString()}`, { headers: adminHeaders() });
   if (res.ok) {
     renderPayload(await res.json());
   }
@@ -1412,13 +1412,16 @@ function connectWebSocket() {
     : `${proto}://${location.host}/ws`;
   const ws = new WebSocket(wsUrl);
   state.ws = ws;
+  state.lastWsMessageAt = Date.now();
 
   ws.onopen = () => {
+    state.lastWsMessageAt = Date.now();
     document.getElementById("wsDot").classList.add("connected");
     sendWsUpdate();
   };
 
   ws.onmessage = (evt) => {
+    state.lastWsMessageAt = Date.now();
     try {
       const payload = JSON.parse(evt.data);
       renderPayload(payload);
@@ -1436,6 +1439,17 @@ function connectWebSocket() {
     setTimeout(connectWebSocket, 2000);
   };
 }
+
+// REST watchdog ensures live data never stalls even if proxy/browser sleeps WebSocket
+setInterval(() => {
+  const age = Date.now() - (state.lastWsMessageAt || 0);
+  if (age > 6000) {
+    fetchStateRest();
+  }
+  if (age > 18000 && (!state.ws || state.ws.readyState !== WebSocket.OPEN)) {
+    connectWebSocket();
+  }
+}, 4000);
 
 let _activeTradeSetup = null;
 

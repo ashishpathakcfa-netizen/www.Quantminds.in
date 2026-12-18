@@ -1436,10 +1436,68 @@ def _sync_token_to_remote(token: str) -> tuple[bool, str]:
             timeout=12.0,
         )
         if res.status_code == 200:
+            try:
+                httpx.get(f"{url}/api/state?index=NIFTY", headers={"X-Admin-Key": key}, timeout=12.0)
+            except Exception:
+                pass
             return True, f"Synced live token to {url}"
         return False, f"Remote sync returned HTTP {res.status_code}"
     except Exception as exc:
         return False, f"Remote sync skipped: {exc}"
+
+
+def _check_and_heal_remote_once() -> bool:
+    """Inspect remote /api/health and auto-push valid local Fyers token whenever remote is expired/reset."""
+    import os
+
+    if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
+        return False
+    url = (config.remote_sync_url or "").strip().rstrip("/")
+    key = (config.remote_admin_key or "").strip()
+    tok = (config.fyers_access_token or "").strip()
+    if not url or not key or not tok or "localhost" in url or "127.0.0.1" in url:
+        return False
+    if hub.fyers.token_expiry_error():
+        return False
+    try:
+        import httpx
+
+        r = httpx.get(f"{url}/api/health", timeout=8.0)
+        if r.status_code != 200:
+            return False
+        h = r.json()
+        err_l = str(h.get("last_error") or "").lower()
+        needs_sync = (
+            bool(h.get("fyers_token_expired"))
+            or not bool(h.get("fyers_ready"))
+            or "valid token" in err_l
+            or "expired" in err_l
+            or "missing" in err_l
+        )
+        if needs_sync:
+            ok, _ = _sync_token_to_remote(tok)
+            return ok
+    except Exception:
+        pass
+    return False
+
+
+@app.on_event("startup")
+async def _start_remote_sync_watchdog() -> None:
+    import os
+
+    if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
+        return
+    if not (config.remote_sync_url and config.remote_admin_key):
+        return
+
+    async def _loop() -> None:
+        await asyncio.sleep(2.0)
+        while True:
+            await asyncio.to_thread(_check_and_heal_remote_once)
+            await asyncio.sleep(20.0)
+
+    asyncio.create_task(_loop())
 
 
 @app.post("/api/config/fyers")

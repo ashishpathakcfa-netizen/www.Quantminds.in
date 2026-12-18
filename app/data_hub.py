@@ -73,9 +73,14 @@ class DataHub:
         self.fyers.update_config(config)
         self._expiry_cache.clear()
         self._sectors_cache = None
+        self._last_error = None
+        self._last_watchlist_refresh = None
         if self.config.data_source == "fyers":
             for idx in INDEX_ORDER:
-                if self._chains.get(idx) and self._chains[idx].source != "fyers":
+                cur = self._chains.get(idx)
+                if cur and cur.source == "fyers":
+                    cur.error = None
+                elif cur and cur.source != "fyers":
                     cached = self.fyers._chain_cache.get((idx, ""))
                     self._chains[idx] = cached[1] if cached else _empty_fyers_snapshot(idx)
 
