@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261218k" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261218l" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -1479,6 +1479,58 @@
     </main>
   </div>
 
+  <!-- COMPACT CELL ORDER POPOVER (STRATEGY SHEET QUICK ACTION) -->
+  <div id="cellOrderPopover" class="cell-order-popover hidden" role="dialog" aria-label="Strategy Order Quick Window">
+    <div class="cop-header">
+      <div class="cop-title-row">
+        <span id="copTitle" class="cop-title">CALL BUTTERFLY (1:4:3)</span>
+        <button type="button" id="copCloseBtn" class="cop-close" title="Close">✕</button>
+      </div>
+      <div id="copSubtitle" class="cop-sub">Symbol: NIFTY | Strike: 25800</div>
+    </div>
+    <div id="copLegsList" class="cop-legs"></div>
+    <div class="cop-net">
+      <div class="cop-net-lbl">NET STRATEGY<br />PRICE:</div>
+      <div class="cop-net-vals">
+        <div id="copNetExact" class="cop-net-exact">-58.80</div>
+        <div id="copNetRounded" class="cop-net-round">(-59)</div>
+      </div>
+    </div>
+    <div class="cop-actions">
+      <button type="button" id="copTradeBasketBtn" class="cop-btn-basket" title="Open full Trade Basket, Payoff, Margin &amp; Paper/Live Execution">
+        <span class="cop-bolt">⚡</span>
+        <span>Trade<br />Basket</span>
+      </button>
+      <button type="button" id="copCopyBtn" class="cop-btn-sub" title="Copy strategy legs and price">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+        <span id="copCopyLbl">Copy</span>
+      </button>
+      <button type="button" id="copAlertBtn" class="cop-btn-sub" title="Set live price alert for this combination">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </svg>
+        <span>Alert</span>
+      </button>
+    </div>
+    <div id="copAlertPanel" class="cop-alert-panel hidden">
+      <div class="cop-alert-form">
+        <select id="copAlertCond" class="cop-alert-cond" title="Alert condition">
+          <option value="lte">&lt;= Target</option>
+          <option value="gte">&gt;= Target</option>
+        </select>
+        <input type="number" step="0.05" id="copAlertPrice" class="cop-alert-input" placeholder="Price" />
+        <button type="button" id="copAlertSaveBtn" class="cop-alert-save">Set</button>
+      </div>
+      <div id="copAlertActiveList" class="cop-alert-active"></div>
+    </div>
+  </div>
+
+  <div id="strategyAlertToast" class="strategy-alert-toast hidden"></div>
+
   <!-- PAYOFF & LIVE COMBINATION TRADE MODAL -->
   <div id="payoffModal" class="modal-backdrop hidden">
     <div class="modal-card modal-wide">
@@ -1805,6 +1857,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261218h"></script>
+  <script src="/static/app.js?v=20261218i"></script>
 </body>
 </html>

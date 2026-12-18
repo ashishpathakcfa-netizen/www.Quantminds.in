@@ -314,7 +314,7 @@ function renderMatrixTable(containerId, matrix, strategyKey, ratioStr, ltpMode =
       } else {
         const hl = c.highlight ? "hl" : "";
         const expAttr = nearExpiryToken ? ` data-near-expiry="${nearExpiryToken}"` : "";
-        html += `<td class="val-cell ${hl}" data-strategy="${strategyKey}" data-side="${matrix.side}" data-strike="${row.strike}" data-width="${c.width}" data-ratio="${ratioStr}"${expAttr}>${c.display}</td>`;
+        html += `<td class="val-cell ${hl}" data-strategy="${strategyKey}" data-side="${matrix.side}" data-strike="${row.strike}" data-width="${c.width}" data-ratio="${ratioStr}" data-raw-val="${c.value}"${expAttr}>${c.display}</td>`;
       }
     }
     html += `</tr>`;
@@ -348,8 +348,8 @@ function renderStraddleTable(containerId, matrix) {
     html += `<td class="strike-cell">${row.strike}${atmTag}</td>`;
     const buyHl = Number(row.buy) <= 0 ? " hl" : "";
     const sellHl = Number(row.sell) <= 0 ? " hl" : "";
-    html += `<td class="val-cell${buyHl}" data-strategy="straddle" data-side="BUY" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.buy}</td>`;
-    html += `<td class="val-cell${sellHl}" data-strategy="straddle" data-side="SELL" data-strike="${row.strike}" data-width="0" data-ratio="1:1">${row.sell}</td>`;
+    html += `<td class="val-cell${buyHl}" data-strategy="straddle" data-side="BUY" data-strike="${row.strike}" data-width="0" data-ratio="1:1" data-raw-val="${row.buy}">${row.buy}</td>`;
+    html += `<td class="val-cell${sellHl}" data-strategy="straddle" data-side="SELL" data-strike="${row.strike}" data-width="0" data-ratio="1:1" data-raw-val="${row.sell}">${row.sell}</td>`;
     html += `<td class="ltp-cell ce">${row.call_bid}</td>`;
     html += `<td class="ltp-cell ce">${row.call_ask}</td>`;
     html += `<td class="ltp-cell pe">${row.put_bid}</td>`;
@@ -381,8 +381,8 @@ function renderStrangleTable(containerId, matrix) {
       } else {
         const bHl = Number(c.buy) <= 0 ? " hl" : "";
         const sHl = Number(c.sell) <= 0 ? " hl" : "";
-        html += `<td class="val-cell${bHl}" data-strategy="strangle" data-side="BUY" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.buy}</td>`;
-        html += `<td class="val-cell${sHl}" data-strategy="strangle" data-side="SELL" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1">${c.sell}</td>`;
+        html += `<td class="val-cell${bHl}" data-strategy="strangle" data-side="BUY" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1" data-raw-val="${c.buy}">${c.buy}</td>`;
+        html += `<td class="val-cell${sHl}" data-strategy="strangle" data-side="SELL" data-strike="${row.strike}" data-width="${c.width}" data-ratio="1:1" data-raw-val="${c.sell}">${c.sell}</td>`;
       }
     }
     html += `</tr>`;
@@ -626,6 +626,8 @@ function renderPayload(data) {
   renderStraddleTable("matrix-straddle", stg.straddle);
   renderStrangleTable("matrix-strangle", stg.strangle);
   applyOpenPositionHighlights();
+  syncCellOrderPopoverLive(data);
+  evaluateStrategyAlerts(data);
 
   populateCalendarExpiries(data.expiries || []);
   populateStrikeSelects(data.option_chain || [], data.atm_strike, m);
@@ -1461,6 +1463,351 @@ setInterval(() => {
 }, 4000);
 
 let _activeTradeSetup = null;
+let _activeCellPopover = null;
+const STRAT_ALERTS_KEY = "qm_strategy_alerts_v1";
+
+function _loadStrategyAlerts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STRAT_ALERTS_KEY) || "[]");
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+function _saveStrategyAlerts(list) {
+  try {
+    localStorage.setItem(STRAT_ALERTS_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+function _formatCellPopoverTitle(strategy, side, width, ratio) {
+  const s = String(strategy || "").toLowerCase();
+  const sd = String(side || "").toUpperCase();
+  const sideWord = sd === "CE" ? "CALL" : sd === "PE" ? "PUT" : sd;
+  if (s === "custom_butterfly" || s === "butterfly") return `${sideWord} BUTTERFLY (${ratio || "1:2:1"})`;
+  if (s === "broken_wing_butterfly") return `${sideWord} BWB (${ratio || "1:2:1"})`;
+  if (s === "ratio") return `${sideWord} RATIO (${ratio || "1:4"})`;
+  if (s === "calendar") return `${sideWord} CALENDAR`;
+  if (s === "diagonal") return `${sideWord} DIAGONAL`;
+  if (s === "double_diagonal") return "DOUBLE DIAGONAL";
+  if (s === "iron_fly") return "IRON FLY";
+  if (s === "straddle") return `${sd} STRADDLE`;
+  if (s === "strangle") return `${sd} STRANGLE (${width})`;
+  return `${sideWord} ${s.replace(/_/g, " ").toUpperCase()}`;
+}
+
+function _cellSetupKey(setup) {
+  if (!setup) return "";
+  return [
+    setup.index,
+    setup.strategy,
+    setup.side,
+    setup.strike,
+    setup.width,
+    setup.ratio,
+    setup.near_expiry || "",
+  ].join("|");
+}
+
+function _computeSheetNetPrice(strategy, netUnit, width, ratio) {
+  const s = String(strategy || "").toLowerCase();
+  if (s === "calendar" || s === "diagonal" || s === "double_diagonal" || s === "broken_wing_butterfly") {
+    return -Number(netUnit || 0);
+  }
+  if (s === "iron_fly" && String(ratio || "").toLowerCase() === "risk") {
+    return Number(netUnit || 0) - Number(width || 0);
+  }
+  if (s === "straddle" || s === "strangle") {
+    return Math.abs(Number(netUnit || 0));
+  }
+  return Number(netUnit || 0);
+}
+
+function _positionCellPopover(pop, anchorRect) {
+  const pad = 12;
+  const popW = pop.offsetWidth || 282;
+  const popH = pop.offsetHeight || 280;
+  let left = anchorRect.right + 8;
+  if (left + popW > window.innerWidth - pad) {
+    left = anchorRect.left - popW - 8;
+  }
+  if (left < pad) {
+    left = Math.max(pad, Math.min(anchorRect.left, window.innerWidth - popW - pad));
+  }
+  let top = anchorRect.top - 12;
+  if (top + popH > window.innerHeight - pad) {
+    top = window.innerHeight - popH - pad;
+  }
+  if (top < pad) top = pad;
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function _highlightSelectedCell(setup) {
+  document.querySelectorAll("#view-sheets td.val-cell.cop-cell-active").forEach((el) => {
+    el.classList.remove("cop-cell-active");
+  });
+  if (!setup) return null;
+  const cells = document.querySelectorAll("#view-sheets td.val-cell:not(.empty)");
+  for (const c of cells) {
+    if (
+      c.dataset.strategy === setup.strategy &&
+      c.dataset.side === setup.side &&
+      Number(c.dataset.strike) === Number(setup.strike) &&
+      Number(c.dataset.width) === Number(setup.width) &&
+      String(c.dataset.ratio || "") === String(setup.ratio || "") &&
+      String(c.dataset.nearExpiry || "") === String(setup.near_expiry || "")
+    ) {
+      c.classList.add("cop-cell-active");
+      return c;
+    }
+  }
+  return null;
+}
+
+function _renderPopoverAlertList() {
+  const listEl = document.getElementById("copAlertActiveList");
+  const btnEl = document.getElementById("copAlertBtn");
+  if (!listEl || !_activeCellPopover) return;
+  const key = _cellSetupKey(_activeCellPopover);
+  const matching = _loadStrategyAlerts().filter((a) => a.key === key);
+  if (btnEl) btnEl.classList.toggle("active", matching.length > 0);
+  if (!matching.length) {
+    listEl.innerHTML = "";
+    return;
+  }
+  listEl.innerHTML = matching
+    .map(
+      (a) => `
+      <div class="cop-alert-chip">
+        <span>🔔 ${a.cond === "gte" ? ">=" : "<="} ${Number(a.target).toFixed(2)}</span>
+        <button type="button" class="cop-alert-del" data-alert-id="${a.id}" title="Remove alert">✕</button>
+      </div>`
+    )
+    .join("");
+}
+
+function closeCellOrderPopover() {
+  const pop = document.getElementById("cellOrderPopover");
+  if (pop) pop.classList.add("hidden");
+  document.getElementById("copAlertPanel")?.classList.add("hidden");
+  _activeCellPopover = null;
+  _highlightSelectedCell(null);
+}
+
+function syncCellOrderPopoverLive(data) {
+  const pop = document.getElementById("cellOrderPopover");
+  if (!pop || pop.classList.contains("hidden") || !_activeCellPopover) return;
+  if (String(data?.active_index || "").toUpperCase() !== String(_activeCellPopover.index || "").toUpperCase()) {
+    closeCellOrderPopover();
+    return;
+  }
+  const activeCell = _highlightSelectedCell(_activeCellPopover);
+  if (activeCell) {
+    const rawVal = Number(activeCell.dataset.rawVal);
+    if (Number.isFinite(rawVal)) {
+      _activeCellPopover.netExact = rawVal;
+      _activeCellPopover.netDisplay = activeCell.textContent.trim();
+      const exactEl = document.getElementById("copNetExact");
+      const roundEl = document.getElementById("copNetRounded");
+      if (exactEl) exactEl.textContent = rawVal.toFixed(2);
+      if (roundEl) roundEl.textContent = `(${activeCell.textContent.trim()})`;
+    }
+  }
+}
+
+function _playAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.11);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {}
+}
+
+function _showStrategyAlertToast(alertObj, liveVal) {
+  const toast = document.getElementById("strategyAlertToast");
+  if (!toast) return;
+  const condTxt = alertObj.cond === "gte" ? ">=" : "<=";
+  toast.innerHTML = `
+    <div class="sat-row">
+      <strong>🔔 ${alertObj.index} ${alertObj.title} @ ${alertObj.strike}</strong>
+    </div>
+    <div class="sat-row">
+      <span>Live Price: <b>${Number(liveVal).toFixed(2)}</b> (Target ${condTxt} ${Number(alertObj.target).toFixed(2)})</span>
+      <div class="sat-actions">
+        <button type="button" class="sat-btn primary" id="satTradeBtn">Trade Basket</button>
+        <button type="button" class="sat-btn" id="satDismissBtn">Dismiss</button>
+      </div>
+    </div>`;
+  toast.classList.remove("hidden");
+  _playAlertChime();
+  document.getElementById("satDismissBtn")?.addEventListener("click", () => {
+    toast.classList.add("hidden");
+  });
+  document.getElementById("satTradeBtn")?.addEventListener("click", () => {
+    toast.classList.add("hidden");
+    openPayoffInspector(
+      alertObj.strategy,
+      alertObj.side,
+      alertObj.strike,
+      alertObj.width,
+      alertObj.ratio,
+      alertObj.near_expiry || null
+    );
+  });
+}
+
+function evaluateStrategyAlerts(data) {
+  const alerts = _loadStrategyAlerts();
+  if (!alerts.length) return;
+  const idx = String(data?.active_index || "").toUpperCase();
+  const cells = document.querySelectorAll("#view-sheets td.val-cell:not(.empty)");
+  const valMap = new Map();
+  cells.forEach((c) => {
+    const v = Number(c.dataset.rawVal);
+    if (!Number.isFinite(v)) return;
+    const k = [
+      idx,
+      c.dataset.strategy,
+      c.dataset.side,
+      Number(c.dataset.strike),
+      Number(c.dataset.width),
+      String(c.dataset.ratio || ""),
+      String(c.dataset.nearExpiry || ""),
+    ].join("|");
+    valMap.set(k, v);
+  });
+
+  let changed = false;
+  const remaining = [];
+  for (const a of alerts) {
+    if (!valMap.has(a.key)) {
+      remaining.push(a);
+      continue;
+    }
+    const liveVal = valMap.get(a.key);
+    const hit = a.cond === "gte" ? liveVal >= Number(a.target) : liveVal <= Number(a.target);
+    if (hit) {
+      changed = true;
+      _showStrategyAlertToast(a, liveVal);
+    } else {
+      remaining.push(a);
+    }
+  }
+  if (changed) {
+    _saveStrategyAlerts(remaining);
+    _renderPopoverAlertList();
+  }
+}
+
+async function openCellOrderPopover(cellEl) {
+  const pop = document.getElementById("cellOrderPopover");
+  if (!pop || !cellEl) return;
+
+  const strategy = cellEl.dataset.strategy;
+  const side = cellEl.dataset.side;
+  const strike = Number(cellEl.dataset.strike);
+  const width = Number(cellEl.dataset.width);
+  const ratio = cellEl.dataset.ratio || "1:1";
+  const nearExpiry = cellEl.dataset.nearExpiry || null;
+  const rawCellAttr = cellEl.dataset.rawVal;
+  const cellTextDisplay = cellEl.textContent.trim();
+  const rect = cellEl.getBoundingClientRect();
+
+  const setup = {
+    index: state.activeIndex,
+    strategy,
+    side,
+    strike,
+    width,
+    ratio,
+    near_expiry: nearExpiry || state.params.cal_near_expiry || null,
+    far_expiry: state.params.cal_far_expiry || null,
+    third_leg_offset: Number(state.params.bwb_3rd_offset || 0),
+    title: _formatCellPopoverTitle(strategy, side, width, ratio),
+  };
+  _activeCellPopover = setup;
+  _highlightSelectedCell(setup);
+
+  document.getElementById("copTitle").textContent = setup.title;
+  document.getElementById("copSubtitle").textContent = `Symbol: ${setup.index} | Strike: ${strike}`;
+  document.getElementById("copAlertPanel")?.classList.add("hidden");
+
+  const initRaw = rawCellAttr !== undefined && rawCellAttr !== "" ? Number(rawCellAttr) : Number(cellTextDisplay);
+  if (Number.isFinite(initRaw)) {
+    setup.netExact = initRaw;
+    setup.netDisplay = cellTextDisplay;
+    document.getElementById("copNetExact").textContent = initRaw.toFixed(2);
+    document.getElementById("copNetRounded").textContent = `(${cellTextDisplay})`;
+  }
+  document.getElementById("copLegsList").innerHTML =
+    `<div class="cop-leg-row"><span class="muted-lbl">Loading legs...</span></div>`;
+  _renderPopoverAlertList();
+
+  pop.classList.remove("hidden");
+  _positionCellPopover(pop, rect);
+
+  const qs = new URLSearchParams({
+    index: setup.index,
+    strategy,
+    side,
+    strike: String(strike),
+    width: String(width),
+    ratio,
+    third_leg_offset: String(setup.third_leg_offset),
+    lots: "1",
+    include_margin: "false",
+  });
+  if (setup.near_expiry) qs.set("near_expiry", setup.near_expiry);
+  if (setup.far_expiry) qs.set("far_expiry", setup.far_expiry);
+
+  try {
+    const res = await fetch(`/api/payoff?${qs.toString()}`, { headers: adminHeaders() });
+    if (!res.ok) return;
+    const p = await res.json();
+    if (!_activeCellPopover || _cellSetupKey(_activeCellPopover) !== _cellSetupKey(setup)) return;
+    setup.legs = p.legs || [];
+
+    const expTags = new Set(setup.legs.map((l) => l.expiry_tag).filter(Boolean));
+    const hasMixedExp = expTags.size > 1;
+    document.getElementById("copLegsList").innerHTML = setup.legs
+      .map((l) => {
+        const actCls = l.action === "BUY" ? "buy" : "sell";
+        const expTagHtml = hasMixedExp && l.expiry_tag ? `<span class="cop-leg-exp">${l.expiry_tag}</span>` : "";
+        return `
+          <div class="cop-leg-row">
+            <span class="cop-leg-label ${actCls}">${l.action} ${l.qty}x ${l.strike} ${l.option_type}${expTagHtml}</span>
+            <span class="cop-leg-price">₹${Number(l.ltp || 0).toFixed(2)}</span>
+          </div>`;
+      })
+      .join("");
+
+    const netVal =
+      Number.isFinite(initRaw)
+        ? initRaw
+        : _computeSheetNetPrice(strategy, p.net_credit_unit, width, ratio);
+    const roundedStr = cellTextDisplay && cellTextDisplay !== "-" ? cellTextDisplay : String(Math.round(netVal));
+    setup.netExact = netVal;
+    setup.netDisplay = roundedStr;
+    document.getElementById("copNetExact").textContent = netVal.toFixed(2);
+    document.getElementById("copNetRounded").textContent = `(${roundedStr})`;
+    _positionCellPopover(pop, rect);
+  } catch (err) {
+    console.warn("Compact popover fetch failed", err);
+  }
+}
 
 async function openPayoffInspector(
   strategy,
@@ -2199,18 +2546,126 @@ function setupEventHandlers() {
 
     const cell = e.target.closest(".val-cell:not(.empty)");
     if (!cell) return;
+    openCellOrderPopover(cell);
+  });
+
+  // Compact Cell Order Popover controls
+  document.getElementById("copCloseBtn")?.addEventListener("click", closeCellOrderPopover);
+
+  document.getElementById("copTradeBasketBtn")?.addEventListener("click", () => {
+    const setup = _activeCellPopover;
+    if (!setup) return;
+    closeCellOrderPopover();
     openPayoffInspector(
-      cell.dataset.strategy,
-      cell.dataset.side,
-      Number(cell.dataset.strike),
-      Number(cell.dataset.width),
-      cell.dataset.ratio,
-      cell.dataset.nearExpiry || null
+      setup.strategy,
+      setup.side,
+      setup.strike,
+      setup.width,
+      setup.ratio,
+      setup.near_expiry || null
     );
   });
 
+  document.getElementById("copCopyBtn")?.addEventListener("click", async () => {
+    const setup = _activeCellPopover;
+    if (!setup) return;
+    const legLines = (setup.legs || []).map(
+      (l) => `${l.action} ${l.qty}x ${l.strike} ${l.option_type}  ₹${Number(l.ltp || 0).toFixed(2)}`
+    );
+    const exact = Number.isFinite(setup.netExact) ? setup.netExact.toFixed(2) : "—";
+    const rnd = setup.netDisplay || "—";
+    const text = [
+      `${setup.title} (${setup.index} | Strike: ${setup.strike})`,
+      ...legLines,
+      `NET STRATEGY PRICE: ${exact} (${rnd})`,
+    ].join("\n");
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      const lbl = document.getElementById("copCopyLbl");
+      if (lbl) {
+        lbl.textContent = "Copied!";
+        setTimeout(() => {
+          lbl.textContent = "Copy";
+        }, 1500);
+      }
+    } catch {}
+  });
+
+  document.getElementById("copAlertBtn")?.addEventListener("click", () => {
+    const panel = document.getElementById("copAlertPanel");
+    if (!panel || !_activeCellPopover) return;
+    const willOpen = panel.classList.contains("hidden");
+    panel.classList.toggle("hidden", !willOpen);
+    if (willOpen) {
+      const inp = document.getElementById("copAlertPrice");
+      if (inp && Number.isFinite(_activeCellPopover.netExact)) {
+        inp.value = _activeCellPopover.netExact.toFixed(2);
+      }
+      _renderPopoverAlertList();
+      inp?.focus();
+    }
+    const pop = document.getElementById("cellOrderPopover");
+    const activeCell = _highlightSelectedCell(_activeCellPopover);
+    if (pop && activeCell) {
+      _positionCellPopover(pop, activeCell.getBoundingClientRect());
+    }
+  });
+
+  document.getElementById("copAlertSaveBtn")?.addEventListener("click", () => {
+    if (!_activeCellPopover) return;
+    const cond = document.getElementById("copAlertCond")?.value || "lte";
+    const targetVal = Number(document.getElementById("copAlertPrice")?.value);
+    if (!Number.isFinite(targetVal)) return;
+    const alerts = _loadStrategyAlerts();
+    alerts.push({
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      key: _cellSetupKey(_activeCellPopover),
+      index: _activeCellPopover.index,
+      title: _activeCellPopover.title,
+      strategy: _activeCellPopover.strategy,
+      side: _activeCellPopover.side,
+      strike: _activeCellPopover.strike,
+      width: _activeCellPopover.width,
+      ratio: _activeCellPopover.ratio,
+      near_expiry: _activeCellPopover.near_expiry || null,
+      cond,
+      target: targetVal,
+    });
+    _saveStrategyAlerts(alerts);
+    _renderPopoverAlertList();
+  });
+
+  document.getElementById("copAlertActiveList")?.addEventListener("click", (e) => {
+    const delBtn = e.target.closest(".cop-alert-del");
+    if (!delBtn) return;
+    const id = delBtn.dataset.alertId;
+    _saveStrategyAlerts(_loadStrategyAlerts().filter((a) => a.id !== id));
+    _renderPopoverAlertList();
+  });
+
+  document.addEventListener("click", (e) => {
+    const pop = document.getElementById("cellOrderPopover");
+    if (!pop || pop.classList.contains("hidden")) return;
+    if (pop.contains(e.target)) return;
+    if (e.target.closest("#view-sheets .val-cell:not(.empty)")) return;
+    closeCellOrderPopover();
+  });
+
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.fullscreenCard) {
+    if (e.key === "Escape" && _activeCellPopover) {
+      closeCellOrderPopover();
+    } else if (e.key === "Escape" && state.fullscreenCard) {
       state.fullscreenCard = null;
       syncCardPanelsUI();
     } else if (e.key === "Escape" && state.sheetFullscreen) {

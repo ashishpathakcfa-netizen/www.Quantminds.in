@@ -72,6 +72,12 @@ def test_state_payoff_and_screener():
     assert len(payoff["legs"]) == 3
     assert len(payoff["curve"]) == 61
 
+    quick_res = client.get(
+        f"/api/payoff?index=NIFTY&strategy=custom_butterfly&side=CE&strike={atm}&width=50&ratio=1:4:3&include_margin=false"
+    )
+    assert quick_res.status_code == 200
+    assert len(quick_res.json()["legs"]) == 3
+
     scr_res = client.get("/api/screener")
     assert scr_res.status_code == 200
     assert "opportunities" in scr_res.json()

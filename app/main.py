@@ -942,6 +942,7 @@ async def get_payoff(
     far_expiry: str | None = Query(None),
     lots: int = Query(1, ge=1, le=100),
     product_type: str = Query("MARGIN"),
+    include_margin: bool = Query(True),
 ) -> dict[str, Any]:
     idx = index.upper()
     if idx not in INDICES:
@@ -979,7 +980,7 @@ async def get_payoff(
 
     avail_margin: float | None = None
     broker_ready = bool(broker_hub and broker_hub.fyers.is_configured and not broker_hub.fyers.token_expiry_error())
-    if broker_hub and broker_ready:
+    if include_margin and broker_hub and broker_ready:
         live_m, funds_m = await asyncio.gather(
             asyncio.to_thread(broker_hub.fyers.fetch_basket_margin, payoff["legs"], product_type=product_type),
             asyncio.to_thread(broker_hub.fyers.fetch_available_margin),
