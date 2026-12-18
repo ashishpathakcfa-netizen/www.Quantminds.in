@@ -544,8 +544,10 @@ function renderPayload(data) {
   const isPublicMode = !isAdmin;
   const fyersBtnEl = document.getElementById("fyersBtn");
   const usersBtnEl = document.getElementById("usersAccessBtn");
+  const srcRowEl = document.getElementById("pmSourceRow");
   if (fyersBtnEl) fyersBtnEl.classList.toggle("hidden", isPublicMode);
   if (usersBtnEl) usersBtnEl.classList.toggle("hidden", isPublicMode);
+  if (srcRowEl) srcRowEl.classList.toggle("hidden", isPublicMode);
   srcSelect.classList.toggle("hidden", isPublicMode);
 
   document.getElementById("fyersStatusDot").classList.toggle("ready", Boolean(data.fyers_ready));
@@ -1770,14 +1772,36 @@ async function loadAuthSession() {
     state.authSession = s;
     const chip = document.getElementById("authUserChip");
     const emailEl = document.getElementById("authUserEmail");
+    const dispNameEl = document.getElementById("profileDisplayName");
+    const shortNameEl = document.getElementById("profileShortName");
+    const avatarEl = document.getElementById("profileAvatar");
     const pwBtn = document.getElementById("changePwBtn");
-    if (chip && emailEl) {
-      chip.classList.toggle("hidden", !s.authenticated);
-      if (s.user) emailEl.textContent = s.user.email;
+
+    if (chip) chip.classList.toggle("hidden", !s.authenticated);
+    if (s.authenticated && s.user) {
+      const displayName = s.user.name || s.user.email.split("@")[0] || "Trader";
+      const parts = displayName.trim().split(/\s+/);
+      const initials =
+        parts.length >= 2
+          ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+          : displayName.slice(0, 2).toUpperCase();
+      if (dispNameEl) dispNameEl.textContent = displayName;
+      if (shortNameEl) shortNameEl.textContent = s.user.email.split("@")[0] || displayName;
+      if (emailEl) emailEl.textContent = s.user.email;
+      if (avatarEl) avatarEl.textContent = initials || "QM";
+    } else {
+      if (dispNameEl) dispNameEl.textContent = "Quantminds Desk";
+      if (shortNameEl) shortNameEl.textContent = "Local Host";
+      if (emailEl) emailEl.textContent = `${location.host} (Host Server)`;
+      if (avatarEl) avatarEl.textContent = "QM";
     }
+
     if (pwBtn) {
       pwBtn.classList.toggle("hidden", !s.authenticated);
-      if (s.user) pwBtn.textContent = s.user.has_password ? "🔑 Change Password" : "🔑 Set Password";
+      const pwTxt = pwBtn.querySelector(".pm-txt");
+      if (s.user && pwTxt) {
+        pwTxt.textContent = s.user.has_password ? "Change Password" : "Set Password";
+      }
     }
     if (
       s.authenticated &&
@@ -1793,6 +1817,7 @@ async function loadAuthSession() {
     const isAdmin = Boolean(s.is_admin);
     document.getElementById("fyersBtn")?.classList.toggle("hidden", !isAdmin);
     document.getElementById("usersAccessBtn")?.classList.toggle("hidden", !isAdmin);
+    document.getElementById("pmSourceRow")?.classList.toggle("hidden", !isAdmin);
     document.getElementById("sourceSelect")?.classList.toggle("hidden", !isAdmin);
     const ubBtn = document.getElementById("userBrokerBtn");
     const ubDot = document.getElementById("userBrokerDot");
@@ -2261,7 +2286,40 @@ function setupEventHandlers() {
     });
   });
 
-  // Fyers Modal & User Email Access Modal
+  // Fyers Modal & User Email Access Modal & Profile Dropdown
+  const profBtn = document.getElementById("profileMenuBtn");
+  const profMenu = document.getElementById("profileDropdown");
+  const setProfOpen = (open) => {
+    if (!profMenu || !profBtn) return;
+    profMenu.classList.toggle("hidden", !open);
+    profBtn.setAttribute("aria-expanded", String(Boolean(open)));
+  };
+  profBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const isHidden = profMenu?.classList.contains("hidden");
+    setProfOpen(Boolean(isHidden));
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#profileMenuWrap")) {
+      setProfOpen(false);
+    }
+  });
+  profMenu?.addEventListener("click", (e) => {
+    if (e.target.closest("button.pm-item")) setProfOpen(false);
+  });
+
+  document.getElementById("topFundsBtn")?.addEventListener("click", () => {
+    state.positionsMode = "live";
+    switchMainView("positions");
+  });
+  document.getElementById("pmFundsBtn")?.addEventListener("click", () => {
+    state.positionsMode = "live";
+    switchMainView("positions");
+  });
+  document.getElementById("pmReportsBtn")?.addEventListener("click", () => {
+    switchMainView("journal");
+  });
+
   document.getElementById("fyersBtn").addEventListener("click", openFyersModal);
   document.getElementById("usersAccessBtn")?.addEventListener("click", openUsersModal);
 

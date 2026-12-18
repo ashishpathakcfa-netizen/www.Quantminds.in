@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261218e" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261218h" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -219,37 +219,77 @@
           <span id="topFeedPill" class="top-feed-pill sim"><span class="pill-dot"></span> <span id="topFeedText">SIM</span></span>
           <div class="clock-pill mono" id="clockDisplay">07:41:26 PM</div>
 
-          <button id="changePwBtn" class="btn btn-outline hidden" type="button" title="Set / Change Your Login Password">
-            🔑 Change Password
-          </button>
-
-          <button id="userBrokerBtn" class="btn btn-outline hidden" type="button" title="Run Live Data from Your Own Broker API">
-            <span id="userBrokerDot" class="fyers-dot"></span> 🔗 My Broker
-          </button>
-
-          <button id="usersAccessBtn" class="btn btn-outline" type="button" title="Manage Authorized User Emails for www.Quantminds.in">
-            👥 Access
-          </button>
-
-          <button id="fyersBtn" class="btn btn-fyers" title="Configure Fyers API v3">
-            <span class="fyers-dot" id="fyersStatusDot"></span>
-            Fyers
-          </button>
-
-          <div id="authUserChip" class="auth-user-chip hidden">
-            <span id="authUserEmail" class="auth-user-email"></span>
-            <button id="authLogoutBtn" class="auth-logout-btn" type="button" title="Sign Out">Sign Out</button>
-          </div>
-
-          <select id="sourceSelect" class="source-select" title="Active Data Source">
-            <option value="fyers" selected>Fyers Live</option>
-            <option value="nse">NSE Public</option>
-            <option value="simulator">Live Sim</option>
-          </select>
-
-          <button id="resetBtn" class="btn btn-icon" title="Reset Matrix Ranges">↻</button>
-          <button id="themeBtn" class="btn btn-icon" title="Toggle Dark / Light Theme">◐</button>
+          <button id="topFundsBtn" class="top-nav-link" type="button" title="View Available Margin &amp; Live Positions">Funds</button>
           <button id="fullSheetBtn" class="btn btn-icon" title="Full Screen Complete Sheet">⛶</button>
+
+          <div class="profile-menu-wrap" id="profileMenuWrap">
+            <button id="profileMenuBtn" class="profile-trigger-btn" type="button" aria-expanded="false" title="Account, Broker &amp; Settings">
+              <span id="profileAvatar" class="profile-avatar-circle">QM</span>
+              <span id="profileShortName" class="profile-short-name">Quantminds</span>
+              <span class="profile-caret">▾</span>
+            </button>
+
+            <div id="profileDropdown" class="profile-dropdown hidden" role="menu">
+              <div class="pm-header">
+                <div class="pm-user-meta">
+                  <div id="profileDisplayName" class="pm-user-name">Quantminds Desk</div>
+                  <div id="authUserEmail" class="pm-user-email">Local Host Server</div>
+                </div>
+                <div class="pm-quick-icons">
+                  <button id="resetBtn" class="pm-icon-btn" type="button" title="Reset Matrix Ranges">↻</button>
+                  <button id="themeBtn" class="pm-icon-btn" type="button" title="Toggle Dark / Light Theme">◐</button>
+                </div>
+              </div>
+
+              <div class="pm-section">
+                <button id="pmFundsBtn" class="pm-item" type="button">
+                  <span class="pm-ico">💰</span>
+                  <span class="pm-txt">Funds &amp; Live Positions</span>
+                </button>
+                <button id="userBrokerBtn" class="pm-item hidden" type="button" title="Run Live Data from Your Own Broker API">
+                  <span class="pm-ico">🔗</span>
+                  <span class="pm-txt">My Broker API</span>
+                  <span id="userBrokerDot" class="fyers-dot"></span>
+                </button>
+                <button id="fyersBtn" class="pm-item" type="button" title="Configure Fyers API v3">
+                  <span class="pm-ico">⚡</span>
+                  <span class="pm-txt">Fyers Feed Setup</span>
+                  <span class="fyers-dot" id="fyersStatusDot"></span>
+                </button>
+                <div id="pmSourceRow" class="pm-source-row">
+                  <span class="pm-ico">📡</span>
+                  <span class="pm-txt">Feed Source</span>
+                  <select id="sourceSelect" class="source-select pm-source-sel" title="Active Data Source">
+                    <option value="fyers" selected>Fyers Live</option>
+                    <option value="nse">NSE Public</option>
+                    <option value="simulator">Live Sim</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="pm-section">
+                <button id="changePwBtn" class="pm-item hidden" type="button" title="Set / Change Your Login Password">
+                  <span class="pm-ico">🔑</span>
+                  <span class="pm-txt">Set / Change Password</span>
+                </button>
+                <button id="usersAccessBtn" class="pm-item" type="button" title="Manage Authorized User Emails for www.Quantminds.in">
+                  <span class="pm-ico">👥</span>
+                  <span class="pm-txt">Access &amp; User Invites</span>
+                </button>
+                <button id="pmReportsBtn" class="pm-item" type="button">
+                  <span class="pm-ico">📊</span>
+                  <span class="pm-txt">Reports &amp; Journal</span>
+                </button>
+              </div>
+
+              <div id="authUserChip" class="pm-section hidden">
+                <button id="authLogoutBtn" class="pm-item pm-logout-item" type="button" title="Sign Out">
+                  <span class="pm-ico">↪</span>
+                  <span class="pm-txt">Logout</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -1765,6 +1805,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261218g"></script>
+  <script src="/static/app.js?v=20261218h"></script>
 </body>
 </html>
