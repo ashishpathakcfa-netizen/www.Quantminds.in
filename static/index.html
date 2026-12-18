@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261218a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261218b" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -103,6 +103,29 @@
           <span class="rm-label">Order-Block</span>
           <span id="robRailBadge" class="rm-badge">FLOW</span>
         </button>
+
+        <!-- Position Dropdown Menu (Paper Trade & Live Trade) -->
+        <div class="rail-tools-group rail-pos-group" id="railPositionsGroup">
+          <button id="railPositionsBtn" class="rail-menu-item rail-opt-toggle open" type="button" aria-expanded="true" title="Drop down / Hide Position Modes">
+            <span class="rm-icon" style="background:rgba(245,158,11,0.18);color:#f59e0b;">💼</span>
+            <span class="rm-label">Position</span>
+            <span id="rposTotalBadge" class="rm-badge">0 OPEN</span>
+            <span class="ropt-chev">▾</span>
+          </button>
+          <div id="railPositionsBody" class="rail-tools-sublist rail-pos-sublist">
+            <button id="railPaperTradeBtn" class="rail-menu-item rail-tool-subitem rail-pos-subitem" data-pos-mode="paper" type="button">
+              <span class="rm-icon" style="background:rgba(59,130,246,0.16);color:#60a5fa;">📝</span>
+              <span class="rm-label">Paper Trade</span>
+              <span id="rposPaperBadge" class="rm-badge">0</span>
+            </button>
+            <button id="railLiveTradeBtn" class="rail-menu-item rail-tool-subitem rail-pos-subitem" data-pos-mode="live" type="button">
+              <span class="rm-icon" style="background:rgba(16,185,129,0.18);color:#10b981;">⚡</span>
+              <span class="rm-label">Live Trade</span>
+              <span id="rposLiveBadge" class="rm-badge">0</span>
+            </button>
+          </div>
+        </div>
+
         <button id="railSectorsCard" class="rail-menu-item" data-view="sectors" type="button">
           <span class="rm-icon" style="background:rgba(16,185,129,0.18);color:#34d399;">🟩</span>
           <span class="rm-label">Sector Scope</span>
@@ -1345,6 +1368,74 @@
           </div>
         </div>
       </section>
+
+      <!-- VIEW: POSITION (PAPER TRADE & LIVE TRADE) -->
+      <section id="view-positions" class="view-panel">
+        <div class="oc-header">
+          <div>
+            <h2 id="posViewHeading">Positions — Paper Trade</h2>
+            <p class="muted-lbl" id="posViewSub">Track live combination MTM, margins &amp; FYERS positions</p>
+          </div>
+          <div class="oc-controls">
+            <div class="pos-mode-tabs">
+              <button type="button" id="posTabPaperBtn" class="pos-mode-tab active" data-pos-mode="paper">📝 Paper Trade</button>
+              <button type="button" id="posTabLiveBtn" class="pos-mode-tab" data-pos-mode="live">⚡ Live Trade</button>
+            </div>
+            <button type="button" id="posExitAllBtn" class="btn btn-outline pos-exit-all hidden">Exit All Live</button>
+            <button type="button" id="posRefreshBtn" class="btn btn-outline">⟳ Refresh</button>
+          </div>
+        </div>
+
+        <div class="pos-kpis" id="posKpisRow"></div>
+
+        <!-- Paper Trade Container -->
+        <div id="posPaperPane" class="pos-pane active">
+          <div id="posPaperEmpty" class="pos-empty hidden">
+            No Paper Trades open yet. Click any strategy price cell in <strong>Data Sheets</strong> and choose <strong>Log Paper Trade</strong> to start tracking live MTM here.
+          </div>
+          <div id="posPaperList" class="pos-cards-list"></div>
+        </div>
+
+        <!-- Live FYERS Trade Container -->
+        <div id="posLivePane" class="pos-pane">
+          <div id="posLiveNotice" class="fyers-feedback hidden"></div>
+          <div class="oc-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Product</th>
+                  <th>Side</th>
+                  <th>Net Qty</th>
+                  <th>Avg Price</th>
+                  <th>Live LTP</th>
+                  <th>MTM P&amp;L</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="posLiveBody"></tbody>
+            </table>
+          </div>
+          <h3 class="pos-sec-title">Today's FYERS Orderbook</h3>
+          <div class="oc-table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Symbol</th>
+                  <th>Side</th>
+                  <th>Qty</th>
+                  <th>Product</th>
+                  <th>Price</th>
+                  <th>Status</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <tbody id="posLiveOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1674,6 +1765,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261218a"></script>
+  <script src="/static/app.js?v=20261218b"></script>
 </body>
 </html>

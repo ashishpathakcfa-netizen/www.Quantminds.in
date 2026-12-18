@@ -26,6 +26,7 @@ from app.order_block import (
     compute_order_block_flow,
     compute_stock_ob_detail,
 )
+from app.positions import PaperPositionStore
 from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
 from app.tools import compute_tools_payload
@@ -45,6 +46,7 @@ hub = DataHub(config)
 watchlists = WatchlistStore()
 fii_dii = FiiDiiProvider()
 journal = TradingJournalStore()
+paper_positions = PaperPositionStore()
 users = UserAccessStore(secret_override=config.auth_secret or config.admin_key)
 if config.admin_email:
     users.ensure_admin_email(config.admin_email, password=config.admin_password)
@@ -1063,6 +1065,7 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
     )
 
     if mode == "paper":
+        pos = paper_positions.open_combination(payoff, product_type=prod, notes=setup_note)
         entry = journal.add_trade(
             {
                 "date": datetime.now(IST).strftime("%Y-%m-%d"),
@@ -1073,14 +1076,15 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
                 "entry_price": abs(payoff["net_credit_unit"]),
                 "exit_price": abs(payoff["net_credit_unit"]),
                 "pnl": 0.0,
-                "notes": f"[PAPER] {setup_note}",
+                "notes": f"[PAPER #{pos.id}] {setup_note}",
             }
         )
         return {
             "ok": True,
             "mode": "paper",
-            "message": "Combination logged to Trading Journal as Paper Trade.",
+            "message": "Combination opened under Position → Paper Trade & logged to Journal.",
             "payoff": payoff,
+            "position_id": pos.id,
             "journal_id": entry.id,
         }
 
@@ -1121,6 +1125,118 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
         "payoff": payoff,
         "journal_id": journal_id,
     }
+
+
+@app.get("/api/positions")
+async def get_positions(request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    is_admin = _is_admin_authorized(request)
+    quote_hub = _hub_for_user(user)
+
+    open_syms = paper_positions.get_open_symbols()
+    live_quotes = await quote_hub.get_watchlist_quotes(open_syms) if open_syms else {}
+    paper_data = paper_positions.mark_snapshot(live_quotes)
+
+    broker_hub: DataHub | None = None
+    if user and user.has_live_broker():
+        broker_hub = _hub_for_user(user)
+    elif is_admin:
+        broker_hub = hub
+
+    if broker_hub:
+        live_data, avail_m = await asyncio.gather(
+            asyncio.to_thread(broker_hub.fyers.fetch_live_positions),
+            asyncio.to_thread(broker_hub.fyers.fetch_available_margin),
+        )
+    else:
+        live_data = {
+            "connected": False,
+            "error": (
+                "Connect your own FYERS broker in 🔗 My Broker to view live positions."
+                if user
+                else "Admin / Broker connection required to view live FYERS positions."
+            ),
+            "positions": [],
+            "orders": [],
+            "overall": {"total_pnl": 0.0, "realized_pnl": 0.0, "unrealized_pnl": 0.0, "open_count": 0},
+        }
+        avail_m = None
+
+    return {
+        "paper": paper_data,
+        "live": live_data,
+        "available_margin": round(avail_m, 2) if avail_m is not None else None,
+    }
+
+
+@app.post("/api/positions/paper/{pos_id}/close")
+async def close_paper_position(pos_id: str, request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    is_admin = _is_admin_authorized(request)
+    if config.public_view_mode and not (is_admin or user):
+        raise HTTPException(status_code=403, detail="Sign in to close paper positions.")
+
+    quote_hub = _hub_for_user(user)
+    open_syms = paper_positions.get_open_symbols()
+    live_quotes = await quote_hub.get_watchlist_quotes(open_syms) if open_syms else {}
+    try:
+        closed = paper_positions.close_position(pos_id, live_quotes)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    from datetime import datetime
+    from app.journal import IST
+
+    journal.add_trade(
+        {
+            "date": datetime.now(IST).strftime("%Y-%m-%d"),
+            "symbol": f"{closed.index_key} {closed.strike}",
+            "strategy": closed.strategy.replace("_", " ").title(),
+            "side": "SELL" if closed.net_credit_lot >= 0 else "BUY",
+            "qty": closed.lot_size * closed.lots,
+            "entry_price": abs(round(closed.net_credit_lot / max(1, closed.lot_size * closed.lots), 2)),
+            "exit_price": 0.0,
+            "pnl": closed.realized_pnl,
+            "notes": f"[PAPER CLOSED #{closed.id}] Realized ₹{closed.realized_pnl:,.2f}",
+        }
+    )
+    return {"ok": True, "id": closed.id, "realized_pnl": closed.realized_pnl}
+
+
+@app.delete("/api/positions/paper/{pos_id}")
+async def delete_paper_position(pos_id: str, request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    is_admin = _is_admin_authorized(request)
+    if config.public_view_mode and not (is_admin or user):
+        raise HTTPException(status_code=403, detail="Sign in to delete paper positions.")
+    removed = paper_positions.delete_position(pos_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Paper position not found")
+    return {"ok": True, "deleted": pos_id}
+
+
+class LiveExitRequest(BaseModel):
+    position_id: str | None = None
+
+
+@app.post("/api/positions/live/exit")
+async def exit_live_position(body: LiveExitRequest, request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    is_admin = _is_admin_authorized(request)
+    broker_hub: DataHub | None = None
+    if user and user.has_live_broker():
+        broker_hub = _hub_for_user(user)
+    elif is_admin:
+        broker_hub = hub
+    if not broker_hub:
+        raise HTTPException(
+            status_code=403,
+            detail="Connect your own FYERS broker account to square off live positions.",
+        )
+    try:
+        return await asyncio.to_thread(broker_hub.fyers.exit_live_position, body.position_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/optionchain")

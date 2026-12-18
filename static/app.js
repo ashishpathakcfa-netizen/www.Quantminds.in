@@ -45,6 +45,8 @@ const state = {
   lastPayload: null,
   ws: null,
   activeView: "sheets",
+  positionsMode: "paper",
+  positionsData: null,
   activeWeek: 0,
   ocSymbol: "NIFTY",
   ocExpiry: null,
@@ -719,8 +721,11 @@ function switchMainView(view) {
   });
   const ocBtn = document.getElementById("railOptionChainBtn");
   if (ocBtn) ocBtn.classList.toggle("active", view === "optionchain");
-  document.querySelectorAll(".rail-tool-subitem").forEach((b) => {
+  document.querySelectorAll(".rail-tool-subitem:not(.rail-pos-subitem)").forEach((b) => {
     b.classList.toggle("active", view === "tools" && b.dataset.subtool === state.toolsSubTab);
+  });
+  document.querySelectorAll(".rail-pos-subitem").forEach((b) => {
+    b.classList.toggle("active", view === "positions" && b.dataset.posMode === state.positionsMode);
   });
   document.querySelectorAll(".rail-menu-item[data-view]").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === view);
@@ -733,6 +738,7 @@ function switchMainView(view) {
   if (view === "tools") loadToolsAnalytics();
   if (view === "movers") loadIndexMovers();
   if (view === "orderblock") loadOrderBlockData();
+  if (view === "positions") loadPositions();
   if (view === "watchlist") {
     if (state.tvChartOpen) requestAnimationFrame(() => loadTvChart());
   }
@@ -1896,11 +1902,34 @@ function setupEventHandlers() {
     setToolsGroupOpen(Boolean(isCollapsed));
   });
 
-  document.querySelectorAll(".rail-tool-subitem").forEach((btn) => {
+  document.querySelectorAll(".rail-tool-subitem:not(.rail-pos-subitem)").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sub = btn.dataset.subtool || "oc";
       switchMainView("tools");
       switchToolsSubTab(sub);
+    });
+  });
+
+  const posGroup = document.getElementById("railPositionsGroup");
+  const posGroupBtn = document.getElementById("railPositionsBtn");
+  const setPosGroupOpen = (isOpen) => {
+    if (!posGroup || !posGroupBtn) return;
+    posGroup.classList.toggle("collapsed", !isOpen);
+    posGroupBtn.setAttribute("aria-expanded", String(Boolean(isOpen)));
+    localStorage.setItem("stratdesk_pos_group_open", isOpen ? "1" : "0");
+  };
+  const savedPosOpen = localStorage.getItem("stratdesk_pos_group_open");
+  if (savedPosOpen === "0") setPosGroupOpen(false);
+  posGroupBtn?.addEventListener("click", () => {
+    const isCollapsed = posGroup?.classList.contains("collapsed");
+    setPosGroupOpen(Boolean(isCollapsed));
+  });
+
+  document.querySelectorAll(".rail-pos-subitem").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.posMode === "live" ? "live" : "paper";
+      state.positionsMode = mode;
+      switchMainView("positions");
     });
   });
   document.querySelectorAll(".rail-menu-item[data-view]").forEach((btn) => {
@@ -2736,6 +2765,7 @@ function setupEventHandlers() {
         }
       }
       if (out.journal_id) await loadJournal();
+      loadPositions();
     } catch (err) {
       if (stEl) {
         stEl.classList.add("error");
@@ -4929,6 +4959,271 @@ function setupOrderBlockEventHandlers() {
   }, 10000);
 }
 
+/* =====================================================================
+   POSITION — PAPER TRADE & LIVE TRADE MANAGER
+   ===================================================================== */
+function switchPositionsMode(mode) {
+  state.positionsMode = mode === "live" ? "live" : "paper";
+  document.querySelectorAll(".rail-pos-subitem").forEach((b) => {
+    b.classList.toggle("active", state.activeView === "positions" && b.dataset.posMode === state.positionsMode);
+  });
+  document.querySelectorAll(".pos-mode-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.posMode === state.positionsMode);
+  });
+  document.getElementById("posPaperPane")?.classList.toggle("active", state.positionsMode === "paper");
+  document.getElementById("posLivePane")?.classList.toggle("active", state.positionsMode === "live");
+  const head = document.getElementById("posViewHeading");
+  if (head) head.textContent = state.positionsMode === "live" ? "Positions — Live Trade (FYERS)" : "Positions — Paper Trade";
+  renderPositionsView();
+}
+
+async function loadPositions() {
+  try {
+    const res = await fetch("/api/positions", { headers: adminHeaders() });
+    if (!res.ok) return;
+    state.positionsData = await res.json();
+    const paperOpen = state.positionsData?.paper?.open_count ?? 0;
+    const liveOpen = state.positionsData?.live?.overall?.open_count ?? 0;
+    const pb = document.getElementById("rposPaperBadge");
+    const lb = document.getElementById("rposLiveBadge");
+    const tb = document.getElementById("rposTotalBadge");
+    if (pb) pb.textContent = String(paperOpen);
+    if (lb) lb.textContent = String(liveOpen);
+    if (tb) tb.textContent = `${paperOpen + liveOpen} OPEN`;
+    if (state.activeView === "positions") {
+      renderPositionsView();
+    }
+  } catch (err) {
+    console.warn("Positions load error", err);
+  }
+}
+
+function renderPositionsView() {
+  const data = state.positionsData;
+  if (!data) return;
+  const mode = state.positionsMode || "paper";
+  const paper = data.paper || {};
+  const live = data.live || {};
+
+  document.getElementById("posPaperPane")?.classList.toggle("active", mode === "paper");
+  document.getElementById("posLivePane")?.classList.toggle("active", mode === "live");
+  document.querySelectorAll(".pos-mode-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.posMode === mode);
+  });
+
+  const exitAllBtn = document.getElementById("posExitAllBtn");
+  if (exitAllBtn) {
+    exitAllBtn.classList.toggle("hidden", !(mode === "live" && (live.overall?.open_count || 0) > 0));
+  }
+
+  const fmtPnl = (v) => {
+    const n = Number(v || 0);
+    return `${n >= 0 ? "+" : "-"}₹${fmtInt(Math.abs(n))}`;
+  };
+  const pnlCls = (v) => (Number(v || 0) > 0 ? "pos-txt" : Number(v || 0) < 0 ? "neg-txt" : "");
+
+  // Top 5 KPIs tailored to Paper vs Live mode
+  const kpiRow = document.getElementById("posKpisRow");
+  if (kpiRow) {
+    if (mode === "paper") {
+      const kpis = [
+        { lbl: "Total Paper P&L", val: fmtPnl(paper.total_pnl), cls: pnlCls(paper.total_pnl) },
+        { lbl: "Unrealized MTM", val: fmtPnl(paper.unrealized_pnl), cls: pnlCls(paper.unrealized_pnl) },
+        { lbl: "Realized P&L", val: fmtPnl(paper.realized_pnl), cls: pnlCls(paper.realized_pnl) },
+        { lbl: "Margin Deployed", val: `₹${fmtInt(paper.margin_deployed || 0)}`, cls: "" },
+        { lbl: "Open Combinations", val: `${paper.open_count || 0} / ${paper.total_count || 0}`, cls: "" },
+      ];
+      kpiRow.innerHTML = kpis
+        .map((k) => `<div class="kpi-box"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
+        .join("");
+    } else {
+      const ov = live.overall || {};
+      const kpis = [
+        { lbl: "Live Total P&L", val: fmtPnl(ov.total_pnl), cls: pnlCls(ov.total_pnl) },
+        { lbl: "Unrealized MTM", val: fmtPnl(ov.unrealized_pnl), cls: pnlCls(ov.unrealized_pnl) },
+        { lbl: "Realized P&L", val: fmtPnl(ov.realized_pnl), cls: pnlCls(ov.realized_pnl) },
+        {
+          lbl: "Available Margin",
+          val: data.available_margin !== null && data.available_margin !== undefined ? `₹${fmtInt(data.available_margin)}` : "Not Connected",
+          cls: "",
+        },
+        { lbl: "Open Fyers Legs", val: String(ov.open_count || 0), cls: "" },
+      ];
+      kpiRow.innerHTML = kpis
+        .map((k) => `<div class="kpi-box"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
+        .join("");
+    }
+  }
+
+  // Render Paper Trade Cards
+  const pEmpty = document.getElementById("posPaperEmpty");
+  const pList = document.getElementById("posPaperList");
+  const pRows = paper.positions || [];
+  if (pEmpty && pList) {
+    pEmpty.classList.toggle("hidden", pRows.length > 0);
+    pList.innerHTML = pRows
+      .map((p) => {
+        const isOpen = p.status === "OPEN";
+        const legsRows = (p.legs || [])
+          .map(
+            (l) => `
+            <tr>
+              <td class="${l.action === "BUY" ? "pos-txt" : "neg-txt"}"><strong>${l.action}</strong></td>
+              <td class="mono">${l.symbol}</td>
+              <td>${l.total_qty}</td>
+              <td>${Number(l.entry_ltp || 0).toFixed(2)}</td>
+              <td>${Number(l.current_ltp || 0).toFixed(2)}</td>
+              <td class="${pnlCls(l.pnl)}"><strong>${fmtPnl(l.pnl)}</strong></td>
+            </tr>
+          `
+          )
+          .join("");
+        return `
+          <div class="pos-combo-card">
+            <div class="pos-combo-head">
+              <div class="pos-combo-title">
+                <span>${p.index_key} ${p.side} ${String(p.strategy || "").replace(/_/g, " ").toUpperCase()} (${p.ratio}) @ ${p.strike}</span>
+                <span class="pos-pill ${isOpen ? "open" : "closed"}">${p.status}</span>
+                <span class="muted-lbl">${p.lots} Lot(s) · ${p.product_type}</span>
+              </div>
+              <div class="pos-combo-meta">
+                <span>Margin: <strong>₹${fmtInt(p.required_margin)}</strong></span>
+                <span>R:R <strong>${p.risk_reward_text || "—"}</strong></span>
+                <span class="${pnlCls(p.pnl)}">MTM: <strong>${fmtPnl(p.pnl)}</strong></span>
+                ${isOpen ? `<button type="button" class="u-mini-btn" data-paper-close="${p.id}">Square Off</button>` : ""}
+                <button type="button" class="u-mini-btn danger" data-paper-del="${p.id}">Delete</button>
+              </div>
+            </div>
+            <table class="data-table compact">
+              <thead>
+                <tr><th>Side</th><th>Contract</th><th>Qty</th><th>Entry LTP</th><th>Live LTP</th><th>Leg P&amp;L</th></tr>
+              </thead>
+              <tbody>${legsRows}</tbody>
+            </table>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  // Render Live FYERS Positions & Orderbook
+  const liveNotice = document.getElementById("posLiveNotice");
+  const liveBody = document.getElementById("posLiveBody");
+  const ordersBody = document.getElementById("posLiveOrdersBody");
+  if (liveNotice) {
+    if (!live.connected && live.error) {
+      liveNotice.textContent = live.error;
+      liveNotice.classList.remove("hidden");
+    } else {
+      liveNotice.classList.add("hidden");
+    }
+  }
+  if (liveBody) {
+    const lp = live.positions || [];
+    liveBody.innerHTML = lp.length
+      ? lp
+          .map(
+            (r) => `
+          <tr>
+            <td class="mono">${r.symbol}</td>
+            <td>${r.product_type}</td>
+            <td class="${r.side === "BUY" ? "pos-txt" : r.side === "SELL" ? "neg-txt" : ""}"><strong>${r.side}</strong></td>
+            <td>${r.net_qty}</td>
+            <td>${Number(r.avg_price || 0).toFixed(2)}</td>
+            <td>${Number(r.ltp || 0).toFixed(2)}</td>
+            <td class="${pnlCls(r.pl)}"><strong>${fmtPnl(r.pl)}</strong></td>
+            <td>${r.net_qty !== 0 ? `<button type="button" class="u-mini-btn danger" data-live-exit="${r.id}">Exit</button>` : "Closed"}</td>
+          </tr>
+        `
+          )
+          .join("")
+      : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:16px;">No live positions found on FYERS today.</td></tr>`;
+  }
+  if (ordersBody) {
+    const lo = live.orders || [];
+    ordersBody.innerHTML = lo.length
+      ? lo
+          .map(
+            (o) => `
+          <tr>
+            <td>${o.time || "—"}</td>
+            <td class="mono">${o.symbol}</td>
+            <td class="${o.side === "BUY" ? "pos-txt" : "neg-txt"}">${o.side}</td>
+            <td>${o.filled_qty}/${o.qty}</td>
+            <td>${o.product_type}</td>
+            <td>${Number(o.traded_price || o.limit_price || 0).toFixed(2)}</td>
+            <td>${o.status}</td>
+            <td>${o.message || "—"}</td>
+          </tr>
+        `
+          )
+          .join("")
+      : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:12px;">No FYERS orders placed today.</td></tr>`;
+  }
+}
+
+function setupPositionsEventHandlers() {
+  document.querySelectorAll(".pos-mode-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchPositionsMode(btn.dataset.posMode || "paper");
+    });
+  });
+  document.getElementById("posRefreshBtn")?.addEventListener("click", () => loadPositions());
+
+  document.getElementById("posPaperList")?.addEventListener("click", async (e) => {
+    const closeId = e.target.closest("[data-paper-close]")?.dataset.paperClose;
+    if (closeId) {
+      await fetch(`/api/positions/paper/${encodeURIComponent(closeId)}/close`, {
+        method: "POST",
+        headers: adminHeaders(),
+      });
+      await loadPositions();
+      await loadJournal();
+      return;
+    }
+    const delId = e.target.closest("[data-paper-del]")?.dataset.paperDel;
+    if (delId) {
+      await fetch(`/api/positions/paper/${encodeURIComponent(delId)}`, {
+        method: "DELETE",
+        headers: adminHeaders(),
+      });
+      await loadPositions();
+    }
+  });
+
+  document.getElementById("posLiveBody")?.addEventListener("click", async (e) => {
+    const exitId = e.target.closest("[data-live-exit]")?.dataset.liveExit;
+    if (!exitId) return;
+    if (!confirm(`Square off live FYERS position ${exitId}?`)) return;
+    const res = await fetch("/api/positions/live/exit", {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ position_id: exitId }),
+    });
+    const out = await res.json();
+    if (!res.ok) {
+      alert(out.detail || "Failed to exit position");
+    }
+    await loadPositions();
+  });
+
+  document.getElementById("posExitAllBtn")?.addEventListener("click", async () => {
+    if (!confirm("Exit ALL open live positions on FYERS?")) return;
+    const res = await fetch("/api/positions/live/exit", {
+      method: "POST",
+      headers: adminHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({}),
+    });
+    const out = await res.json();
+    if (!res.ok) alert(out.detail || "Exit all failed");
+    await loadPositions();
+  });
+
+  setInterval(() => {
+    if (state.activeView === "positions") loadPositions();
+  }, 5000);
+}
+
 // Init
 (function init() {
   loadTvDrawings();
@@ -4941,7 +5236,9 @@ function setupOrderBlockEventHandlers() {
   setupToolsEventHandlers();
   setupMoversEventHandlers();
   setupOrderBlockEventHandlers();
+  setupPositionsEventHandlers();
   loadAuthSession();
+  loadPositions();
   connectWebSocket();
 
   const urlParams = new URLSearchParams(location.search);

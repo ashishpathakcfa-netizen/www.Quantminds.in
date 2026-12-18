@@ -896,6 +896,131 @@ class FyersProvider:
             "results": leg_results,
         }
 
+    def fetch_live_positions(self) -> dict[str, Any]:
+        """Fetch open/closed Fyers netPositions + orderBook when live token is configured."""
+        if not self._client or not self.is_configured:
+            return {
+                "connected": False,
+                "error": "Connect your FYERS API to view live positions.",
+                "positions": [],
+                "orders": [],
+                "overall": {"total_pnl": 0.0, "realized_pnl": 0.0, "unrealized_pnl": 0.0, "open_count": 0},
+            }
+        exp_err = self.token_expiry_error()
+        if exp_err:
+            return {
+                "connected": False,
+                "error": exp_err,
+                "positions": [],
+                "orders": [],
+                "overall": {"total_pnl": 0.0, "realized_pnl": 0.0, "unrealized_pnl": 0.0, "open_count": 0},
+            }
+        if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
+            return {
+                "connected": True,
+                "error": None,
+                "positions": [],
+                "orders": [],
+                "overall": {"total_pnl": 0.0, "realized_pnl": 0.0, "unrealized_pnl": 0.0, "open_count": 0},
+            }
+        try:
+            self._throttle_rest()
+            pos_res = self._client.positions()
+            if not isinstance(pos_res, dict) or pos_res.get("s") != "ok":
+                msg = (pos_res.get("message") if isinstance(pos_res, dict) else str(pos_res)) or "Failed to load Fyers positions"
+                return {
+                    "connected": False,
+                    "error": msg,
+                    "positions": [],
+                    "orders": [],
+                    "overall": {"total_pnl": 0.0, "realized_pnl": 0.0, "unrealized_pnl": 0.0, "open_count": 0},
+                }
+
+            net_rows = pos_res.get("netPositions") or []
+            ov = pos_res.get("overall") or {}
+            out_pos: list[dict[str, Any]] = []
+            open_cnt = 0
+            for r in net_rows:
+                net_qty = int(r.get("netQty") or 0)
+                if net_qty != 0:
+                    open_cnt += 1
+                side_i = int(r.get("side") or (1 if net_qty > 0 else -1 if net_qty < 0 else 0))
+                out_pos.append(
+                    {
+                        "id": str(r.get("id") or f"{r.get('symbol')}-{r.get('productType', 'MARGIN')}"),
+                        "symbol": str(r.get("symbol") or ""),
+                        "product_type": str(r.get("productType") or ""),
+                        "side": "BUY" if side_i > 0 else ("SELL" if side_i < 0 else "FLAT"),
+                        "net_qty": net_qty,
+                        "qty": int(r.get("qty") or abs(net_qty)),
+                        "avg_price": round(float(r.get("avgPrice") or r.get("netAvg") or r.get("buyAvg") or r.get("sellAvg") or 0.0), 2),
+                        "ltp": round(float(r.get("ltp") or 0.0), 2),
+                        "pl": round(float(r.get("pl") or 0.0), 2),
+                        "realized": round(float(r.get("realized_profit") or 0.0), 2),
+                        "unrealized": round(float(r.get("unrealized_profit") or 0.0), 2),
+                    }
+                )
+
+            orders_out: list[dict[str, Any]] = []
+            try:
+                self._throttle_rest()
+                ob_res = self._client.orderbook()
+                if isinstance(ob_res, dict) and ob_res.get("s") == "ok":
+                    for o in (ob_res.get("orderBook") or [])[:40]:
+                        orders_out.append(
+                            {
+                                "id": str(o.get("id") or ""),
+                                "symbol": str(o.get("symbol") or ""),
+                                "side": "BUY" if int(o.get("side") or 1) == 1 else "SELL",
+                                "qty": int(o.get("qty") or 0),
+                                "filled_qty": int(o.get("filledQty") or 0),
+                                "limit_price": round(float(o.get("limitPrice") or o.get("tradedPrice") or 0.0), 2),
+                                "traded_price": round(float(o.get("tradedPrice") or 0.0), 2),
+                                "product_type": str(o.get("productType") or ""),
+                                "status": str(o.get("status") or ""),
+                                "message": str(o.get("message") or ""),
+                                "time": str(o.get("orderDateTime") or ""),
+                            }
+                        )
+            except Exception:
+                pass
+
+            return {
+                "connected": True,
+                "error": None,
+                "positions": out_pos,
+                "orders": orders_out,
+                "overall": {
+                    "total_pnl": round(float(ov.get("pl_total") or sum(x["pl"] for x in out_pos)), 2),
+                    "realized_pnl": round(float(ov.get("pl_realized") or 0.0), 2),
+                    "unrealized_pnl": round(float(ov.get("pl_unrealized") or 0.0), 2),
+                    "open_count": int(ov.get("count_open") if ov.get("count_open") is not None else open_cnt),
+                },
+            }
+        except Exception as exc:
+            return {
+                "connected": False,
+                "error": str(exc),
+                "positions": [],
+                "orders": [],
+                "overall": {"total_pnl": 0.0, "realized_pnl": 0.0, "unrealized_pnl": 0.0, "open_count": 0},
+            }
+
+    def exit_live_position(self, position_id: str | None = None) -> dict[str, Any]:
+        """Square off one Fyers position ID or all open Fyers positions."""
+        if not self._client or not self.is_configured:
+            raise RuntimeError("Fyers API is not connected.")
+        exp_err = self.token_expiry_error()
+        if exp_err:
+            raise RuntimeError(exp_err)
+        self._throttle_rest()
+        payload = {"id": position_id.strip()} if (position_id and position_id.strip()) else {"exit_all": 1}
+        res = self._client.exit_positions(data=payload)
+        if not isinstance(res, dict) or res.get("s") != "ok":
+            raise RuntimeError(str((res.get("message") if isinstance(res, dict) else res) or "Exit position failed"))
+        self._funds_cache = None
+        return {"ok": True, "message": str(res.get("message") or "Position exit submitted")}
+
     # ------------------------------------------------------------------
     # Quotes (Fyers WebSocket ticks + cached REST fallback)
     # ------------------------------------------------------------------

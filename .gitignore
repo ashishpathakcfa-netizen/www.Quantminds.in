@@ -10,3 +10,4 @@ fyers*.log
 trading_journal.json
 watchlist_store.json
 allowed_users.json
+paper_positions.json

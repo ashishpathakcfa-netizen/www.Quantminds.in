@@ -323,9 +323,13 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     )
     t_hub = DataHub(cfg)
     t_journal = TradingJournalStore(path=tmp_path / "journal.json")
+    from app.positions import PaperPositionStore
+
+    t_paper = PaperPositionStore(path=tmp_path / "paper_positions.json")
     monkeypatch.setattr(main_mod, "config", cfg)
     monkeypatch.setattr(main_mod, "hub", t_hub)
     monkeypatch.setattr(main_mod, "journal", t_journal)
+    monkeypatch.setattr(main_mod, "paper_positions", t_paper)
 
     placed_orders = []
 
@@ -402,3 +406,23 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     )
     assert r_paper.status_code == 200
     assert r_paper.json()["mode"] == "paper"
+    pos_id = r_paper.json()["position_id"]
+
+    # Positions endpoint returns live-marked Paper position & respects Live security isolation
+    r_pos_anon = client.get("/api/positions").json()
+    assert r_pos_anon["paper"]["open_count"] == 1
+    assert r_pos_anon["live"]["connected"] is False
+
+    r_pos_adm = client.get("/api/positions", headers={"X-Admin-Key": "adm-secret"}).json()
+    assert r_pos_adm["paper"]["positions"][0]["id"] == pos_id
+    assert r_pos_adm["live"]["connected"] is True
+
+    # Square off & delete paper position
+    r_close = client.post(f"/api/positions/paper/{pos_id}/close", headers={"X-Admin-Key": "adm-secret"})
+    assert r_close.status_code == 200
+    r_pos_after = client.get("/api/positions").json()
+    assert r_pos_after["paper"]["open_count"] == 0
+    assert r_pos_after["paper"]["positions"][0]["status"] == "CLOSED"
+
+    r_del = client.delete(f"/api/positions/paper/{pos_id}", headers={"X-Admin-Key": "adm-secret"})
+    assert r_del.status_code == 200
