@@ -3018,9 +3018,9 @@ html[data-theme="dark"] .tb-cell { background: #1e293b; }
 
 .matrix-table td.ltp-cell {
   font-weight: 700;
-  font-size: 10.5px;
-  padding: 3px 4px;
-  width: 1%;
+  font-size: 12px;
+  padding: 4px 7px;
+  min-width: 36px;
   text-align: center;
   vertical-align: middle;
   background: var(--bg-card);
