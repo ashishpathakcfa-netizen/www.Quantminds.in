@@ -1746,14 +1746,14 @@
         </div>
         <button class="modal-close" data-close="fyersModal">✕</button>
       </div>
-      <form id="fyersForm" class="fyers-form">
+      <form id="fyersForm" class="fyers-form" autocomplete="off">
         <label>
           <span>Fyers App ID (Client ID)</span>
-          <input type="text" id="fyersAppId" placeholder="e.g. XXXXXXXX-100" />
+          <input type="text" id="fyersAppId" autocomplete="off" placeholder="e.g. XXXXXXXX-100" />
         </label>
         <label>
           <span>Fyers Secret Key</span>
-          <input type="password" id="fyersSecretId" placeholder="Leave blank to keep existing secret" />
+          <input type="password" id="fyersSecretId" autocomplete="new-password" placeholder="Leave blank to keep existing secret" />
         </label>
         <label>
           <span>Redirect URI (must match your Fyers Dashboard setting)</span>

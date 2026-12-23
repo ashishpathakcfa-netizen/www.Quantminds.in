@@ -27,7 +27,7 @@
       color: #f8fafc;
       background:
         linear-gradient(105deg, rgba(15, 23, 42, 0.56) 0%, rgba(15, 23, 42, 0.36) 52%, rgba(15, 23, 42, 0.66) 100%),
-        url("/static/hero-desk.jpg?v=3") center / cover no-repeat fixed #1e293b;
+        url("/static/hero-desk.jpg?v=4") center / cover no-repeat fixed #1e293b;
       display: flex;
       flex-direction: column;
     }
@@ -395,7 +395,7 @@
         <form id="loginForm">
           <div class="qm-field">
             <label for="emailInput">Email</label>
-            <input id="emailInput" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="email" required />
+            <input id="emailInput" name="email" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="email" required />
           </div>
 
           <div class="qm-field">
@@ -494,6 +494,16 @@
     const emailEl = document.getElementById("emailInput");
     const secretEl = document.getElementById("secretInput");
     let selectedBroker = "";
+
+    // Guard against browser autofilling API Client ID (e.g. MWTNB9IQ2Q-200) instead of email
+    function _scrubNonEmailAutofill() {
+      if (emailEl && emailEl.value && !emailEl.value.includes("@")) {
+        emailEl.value = "";
+        if (secretEl) secretEl.value = "";
+      }
+    }
+    setTimeout(_scrubNonEmailAutofill, 150);
+    setTimeout(_scrubNonEmailAutofill, 600);
 
     function showMsg(text, ok) {
       msgEl.textContent = text;
