@@ -395,6 +395,8 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     assert body["ok"] is True
     assert body["placed"] == 3
     assert body["journal_id"]
+    live_combo_id = body["combo_id"]
+    assert live_combo_id
     # Verify BUY legs (side == 1) placed before SELL legs (side == -1)
     assert [o["side"] for o in placed_orders] == [1, 1, -1]
     assert [o["qty"] for o in placed_orders] == [130, 130, 260]
@@ -431,8 +433,30 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     assert p0["exit_time"] == ""
     assert "executed_price" in p0 and "current_price" in p0 and "points_pnl" in p0
     assert r_pos_adm["live"]["connected"] is True
+    lc0 = r_pos_adm["live"]["combos"][0]
+    assert lc0["id"] == live_combo_id
+    assert lc0["traded_qty"] == 130
+    assert lc0["entry_time"] and lc0["exit_time"] == ""
+    assert len(lc0["legs"]) == 3
     hl_modes = {h["mode"] for h in r_pos_adm["active_highlights"]}
     assert hl_modes == {"paper", "live"}
+
+    # Square off Live FYERS combination -> covers short leg FIRST (BUY before SELL), logs exit_time
+    placed_orders.clear()
+    r_live_close = client.post(
+        f"/api/positions/live/combo/{live_combo_id}/close",
+        headers={"X-Admin-Key": "adm-secret"},
+    )
+    assert r_live_close.status_code == 200
+    assert r_live_close.json()["ok"] is True
+    assert r_live_close.json()["exit_time"]
+    # Reversing [BUY, SELL, BUY] must place BUY-to-cover short FIRST [1, -1, -1]
+    assert [o["side"] for o in placed_orders] == [1, -1, -1]
+    r_live_del = client.delete(
+        f"/api/positions/live/combo/{live_combo_id}",
+        headers={"X-Admin-Key": "adm-secret"},
+    )
+    assert r_live_del.status_code == 200
 
     # Square off & delete paper position -> removed from active_highlights immediately & exit_time logged
     r_close = client.post(f"/api/positions/paper/{pos_id}/close", headers={"X-Admin-Key": "adm-secret"})

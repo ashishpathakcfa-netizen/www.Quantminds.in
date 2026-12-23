@@ -966,6 +966,34 @@ class FyersProvider:
             "results": leg_results,
         }
 
+    def exit_combination_orders(
+        self,
+        legs: list[dict[str, Any]],
+        *,
+        product_type: str = "MARGIN",
+        order_type: str = "MARKET",
+    ) -> dict[str, Any]:
+        """Square off an open option combination (BUY-to-cover original SELL legs FIRST before selling hedges)."""
+        reversed_legs: list[dict[str, Any]] = []
+        for l in legs:
+            orig_act = "BUY" if str(l.get("action") or "").upper() == "BUY" else "SELL"
+            rev_act = "SELL" if orig_act == "BUY" else "BUY"
+            reversed_legs.append(
+                {
+                    "symbol": l.get("symbol"),
+                    "action": rev_act,
+                    "qty": l.get("qty"),
+                    "total_qty": l.get("total_qty"),
+                    "ltp": l.get("current_ltp") or l.get("ltp") or l.get("entry_ltp") or 0.0,
+                }
+            )
+        # place_combination_orders places BUY legs first (covering shorts before closing long hedges)
+        return self.place_combination_orders(
+            reversed_legs,
+            product_type=product_type,
+            order_type=order_type,
+        )
+
     def fetch_live_positions(self) -> dict[str, Any]:
         """Fetch open/closed Fyers netPositions + orderBook when live token is configured."""
         if not self._client or not self.is_configured:

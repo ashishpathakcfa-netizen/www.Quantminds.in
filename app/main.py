@@ -1112,9 +1112,20 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     journal_id = None
+    combo_id = None
     live_entry_t = datetime.now(IST).strftime("%d %b %I:%M:%S %p")
     if exec_res.get("placed", 0) > 0:
-        live_combos.add_combo(payoff, owner=user.email if user else "admin")
+        combo = live_combos.add_combo(
+            payoff,
+            owner=user.email if user else "admin",
+            product_type=prod,
+            order_type=otype,
+            results=exec_res.get("results", []),
+        )
+        combo_id = combo["id"]
+        from app.positions import _fmt_ist_ts
+
+        live_entry_t = _fmt_ist_ts(combo.get("opened_at") or "") or live_entry_t
         entry = journal.add_trade(
             {
                 "date": datetime.now(IST).strftime("%Y-%m-%d"),
@@ -1125,7 +1136,7 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
                 "entry_price": abs(payoff["net_credit_unit"]),
                 "exit_price": abs(payoff["net_credit_unit"]),
                 "pnl": 0.0,
-                "notes": f"[FYERS LIVE {exec_res['placed']}/{exec_res['total']}] {setup_note}",
+                "notes": f"[FYERS LIVE #{combo_id} {exec_res['placed']}/{exec_res['total']}] {setup_note}",
                 "entry_time": live_entry_t,
                 "exit_time": "",
             }
@@ -1139,6 +1150,7 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
         "total": exec_res.get("total", len(payoff["legs"])),
         "results": exec_res.get("results", []),
         "payoff": payoff,
+        "combo_id": combo_id,
         "journal_id": journal_id,
         "entry_time": live_entry_t,
     }
@@ -1151,7 +1163,10 @@ async def get_positions(request: Request) -> dict[str, Any]:
     quote_hub = _hub_for_user(user)
 
     open_syms = paper_positions.get_open_symbols()
-    live_quotes = await quote_hub.get_watchlist_quotes(open_syms) if open_syms else {}
+    live_owner_filter = None if is_admin else (user.email if user else "__none__")
+    live_combo_syms = live_combos.get_open_symbols(owner=live_owner_filter) if (is_admin or user) else []
+    all_needed_syms = list(dict.fromkeys(open_syms + live_combo_syms))
+    live_quotes = await quote_hub.get_watchlist_quotes(all_needed_syms) if all_needed_syms else {}
     paper_data = paper_positions.mark_snapshot(live_quotes)
 
     broker_hub: DataHub | None = None
@@ -1200,20 +1215,49 @@ async def get_positions(request: Request) -> dict[str, Any]:
         import os
 
         prune = os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") != "1" and live_data.get("error") is None
-        for lc in live_combos.sync_with_live_positions(live_data.get("positions", []), prune_closed=prune):
-            active_highlights.append(
-                {
-                    "mode": "live",
-                    "id": lc["id"],
-                    "index_key": lc["index_key"],
-                    "strategy": lc["strategy"],
-                    "side": lc["side"],
-                    "strike": lc["strike"],
-                    "width": lc["width"],
-                    "ratio": lc["ratio"],
-                    "lots": lc["lots"],
-                }
-            )
+        open_combos = live_combos.sync_with_live_positions(live_data.get("positions", []), prune_closed=prune)
+        live_combos_snap = live_combos.mark_snapshot(
+            live_quotes,
+            live_data.get("positions", []),
+            owner=live_owner_filter,
+        )
+        live_data["combos"] = live_combos_snap.get("combos", [])
+        live_data["combos_summary"] = {
+            "open_count": live_combos_snap.get("open_count", 0),
+            "total_count": live_combos_snap.get("total_count", 0),
+            "unrealized_pnl": live_combos_snap.get("unrealized_pnl", 0.0),
+            "realized_pnl": live_combos_snap.get("realized_pnl", 0.0),
+            "total_pnl": live_combos_snap.get("total_pnl", 0.0),
+            "margin_deployed": live_combos_snap.get("margin_deployed", 0.0),
+        }
+        open_ids = {str(c.get("id") or "") for c in open_combos}
+        for lc in live_data["combos"]:
+            if lc["id"] in open_ids or lc["status"] == "OPEN":
+                active_highlights.append(
+                    {
+                        "mode": "live",
+                        "id": lc["id"],
+                        "index_key": lc["index_key"],
+                        "strategy": lc["strategy"],
+                        "side": lc["side"],
+                        "strike": lc["strike"],
+                        "width": lc["width"],
+                        "ratio": lc["ratio"],
+                        "lots": lc["lots"],
+                        "pnl": lc["pnl"],
+                        "points_pnl": lc.get("points_pnl", 0.0),
+                    }
+                )
+    else:
+        live_data["combos"] = []
+        live_data["combos_summary"] = {
+            "open_count": 0,
+            "total_count": 0,
+            "unrealized_pnl": 0.0,
+            "realized_pnl": 0.0,
+            "total_pnl": 0.0,
+            "margin_deployed": 0.0,
+        }
 
     return {
         "paper": paper_data,
@@ -1316,6 +1360,103 @@ async def exit_live_position(body: LiveExitRequest, request: Request) -> dict[st
         return out
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/positions/live/combo/{combo_id}/close")
+async def close_live_combo(combo_id: str, request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    is_admin = _is_admin_authorized(request)
+    broker_hub: DataHub | None = None
+    if user and user.has_live_broker():
+        broker_hub = _hub_for_user(user)
+    elif is_admin:
+        broker_hub = hub
+    if not broker_hub:
+        raise HTTPException(
+            status_code=403,
+            detail="Connect your own FYERS broker account to square off live combinations.",
+        )
+    combo = live_combos.get_combo(combo_id)
+    if not combo:
+        raise HTTPException(status_code=404, detail=f"Live combination not found: {combo_id}")
+    if not is_admin and user and combo.get("owner") != user.email:
+        raise HTTPException(status_code=403, detail="Unauthorized live combination access.")
+    if str(combo.get("status") or "OPEN") == "CLOSED":
+        return {"ok": True, "id": combo_id, "realized_pnl": combo.get("realized_pnl", 0.0)}
+
+    legs = combo.get("legs") or []
+    if not legs:
+        raise HTTPException(status_code=400, detail="No option legs stored for this combination.")
+
+    syms = [str(lg.get("symbol") or "") for lg in legs if lg.get("symbol")]
+    live_quotes = await broker_hub.get_watchlist_quotes(syms) if syms else {}
+    live_pos_snap = await asyncio.to_thread(broker_hub.fyers.fetch_live_positions)
+    try:
+        exit_res = await asyncio.to_thread(
+            broker_hub.fyers.exit_combination_orders,
+            legs,
+            product_type=str(combo.get("product_type") or "MARGIN"),
+            order_type=str(combo.get("order_type") or "MARKET"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if exit_res.get("placed", 0) == 0:
+        raise HTTPException(status_code=400, detail="FYERS rejected all square-off orders for this combination.")
+
+    closed = live_combos.close_combo(
+        combo_id,
+        live_quotes=live_quotes,
+        live_positions=live_pos_snap.get("positions", []),
+    )
+
+    from datetime import datetime
+    from app.journal import IST
+    from app.positions import _fmt_ist_ts
+
+    entry_t = _fmt_ist_ts(str(closed.get("opened_at") or ""))
+    exit_t = _fmt_ist_ts(str(closed.get("closed_at") or "")) or datetime.now(IST).strftime("%d %b %I:%M:%S %p")
+    exit_unit = round(
+        sum(
+            (1.0 if lg.get("action") == "BUY" else -1.0)
+            * float(lg.get("qty") or 1)
+            * float(lg.get("exit_ltp") or 0.0)
+            for lg in (closed.get("legs") or [])
+        ),
+        2,
+    )
+    journal.update_live_trade_exit(
+        combo_id,
+        exit_price=abs(exit_unit),
+        exit_time=exit_t,
+        pnl=float(closed.get("realized_pnl") or 0.0),
+        notes=f"[FYERS LIVE CLOSED #{combo_id}] Realized ₹{float(closed.get('realized_pnl') or 0.0):,.2f}",
+    )
+    return {
+        "ok": bool(exit_res.get("ok")),
+        "id": combo_id,
+        "placed": exit_res.get("placed", 0),
+        "total": exit_res.get("total", len(legs)),
+        "results": exit_res.get("results", []),
+        "realized_pnl": float(closed.get("realized_pnl") or 0.0),
+        "entry_time": entry_t,
+        "exit_time": exit_t,
+    }
+
+
+@app.delete("/api/positions/live/combo/{combo_id}")
+async def delete_live_combo(combo_id: str, request: Request) -> dict[str, Any]:
+    user = _current_session_user(request)
+    is_admin = _is_admin_authorized(request)
+    if config.public_view_mode and not (is_admin or user):
+        raise HTTPException(status_code=403, detail="Sign in to manage live combinations.")
+    combo = live_combos.get_combo(combo_id)
+    if not combo:
+        raise HTTPException(status_code=404, detail="Live combination not found")
+    if not is_admin and user and combo.get("owner") != user.email:
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    live_combos.delete_combo(combo_id)
+    return {"ok": True, "deleted": combo_id}
 
 
 @app.get("/api/optionchain")

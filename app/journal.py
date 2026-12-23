@@ -109,7 +109,40 @@ class TradingJournalStore:
         pnl: float,
         notes: str | None = None,
     ) -> TradeEntry | None:
-        tag = f"[PAPER #{pos_id}]"
+        return self._update_tagged_trade_exit(
+            f"[PAPER #{pos_id}]",
+            exit_price=exit_price,
+            exit_time=exit_time,
+            pnl=pnl,
+            notes=notes,
+        )
+
+    def update_live_trade_exit(
+        self,
+        combo_id: str,
+        *,
+        exit_price: float,
+        exit_time: str,
+        pnl: float,
+        notes: str | None = None,
+    ) -> TradeEntry | None:
+        return self._update_tagged_trade_exit(
+            f"[FYERS LIVE #{combo_id}]",
+            exit_price=exit_price,
+            exit_time=exit_time,
+            pnl=pnl,
+            notes=notes,
+        )
+
+    def _update_tagged_trade_exit(
+        self,
+        tag: str,
+        *,
+        exit_price: float,
+        exit_time: str,
+        pnl: float,
+        notes: str | None = None,
+    ) -> TradeEntry | None:
         for t in self._trades:
             if tag in (t.notes or ""):
                 t.exit_price = round(float(exit_price), 2)

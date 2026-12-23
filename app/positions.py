@@ -282,7 +282,7 @@ class PaperPositionStore:
 
 
 class LiveComboStore:
-    """Tracks recently placed live FYERS option combinations for sheet highlighting until squared off."""
+    """Tracks live FYERS option combinations with Paper-style MTM, legs, entry/exit times & sheet highlighting."""
 
     def __init__(self, path: Path = LIVE_COMBOS_PATH) -> None:
         self._path = path
@@ -301,10 +301,49 @@ class LiveComboStore:
         self._combos = []
 
     def _save(self) -> None:
+        self._combos.sort(key=lambda c: str(c.get("opened_at") or ""), reverse=True)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._path.write_text(json.dumps(self._combos, indent=2), encoding="utf-8")
 
-    def add_combo(self, payoff: dict[str, Any], *, owner: str = "") -> dict[str, Any]:
+    def add_combo(
+        self,
+        payoff: dict[str, Any],
+        *,
+        owner: str = "",
+        product_type: str = "MARGIN",
+        order_type: str = "MARKET",
+        results: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        lot_size = int(payoff.get("lot_size") or 1)
+        lots = int(payoff.get("lots") or 1)
+        res_by_sym: dict[str, dict[str, Any]] = {}
+        for r in results or []:
+            s = str(r.get("symbol") or "").strip()
+            if s:
+                res_by_sym[s] = r
+
+        legs_saved: list[dict[str, Any]] = []
+        for lg in payoff.get("legs", []):
+            sym = str(lg.get("symbol") or "")
+            qty_r = int(round(float(lg.get("qty") or 1)))
+            tot_q = int(lg.get("total_qty") or (qty_r * lot_size * lots))
+            ltp_val = round(float(lg.get("ltp") or 0.0), 2)
+            r_info = res_by_sym.get(sym, {})
+            legs_saved.append(
+                {
+                    "symbol": sym,
+                    "action": "BUY" if lg.get("action") == "BUY" else "SELL",
+                    "qty": qty_r,
+                    "total_qty": tot_q,
+                    "strike": int(lg.get("strike") or 0),
+                    "option_type": str(lg.get("option_type") or "CE"),
+                    "entry_ltp": ltp_val,
+                    "exit_ltp": ltp_val,
+                    "order_id": str(r_info.get("order_id") or ""),
+                    "order_status": str(r_info.get("status") or ""),
+                }
+            )
+
         entry = {
             "id": uuid.uuid4().hex[:10],
             "owner": owner,
@@ -314,28 +353,251 @@ class LiveComboStore:
             "strike": int(payoff.get("strike") or 0),
             "width": int(payoff.get("width") or 0),
             "ratio": str(payoff.get("ratio") or "1:1"),
-            "lots": int(payoff.get("lots") or 1),
+            "lots": lots,
+            "lot_size": lot_size,
+            "product_type": product_type,
+            "order_type": order_type,
+            "required_margin": round(float(payoff.get("required_margin") or 0.0), 2),
+            "risk_reward_text": str(payoff.get("risk_reward_text") or "—"),
+            "net_credit_lot": round(float(payoff.get("net_credit_lot") or 0.0), 2),
             "symbols": [str(l.get("symbol") or "") for l in payoff.get("legs", []) if l.get("symbol")],
+            "legs": legs_saved,
+            "status": "OPEN",
+            "realized_pnl": 0.0,
             "opened_at": datetime.now(IST).isoformat(),
+            "closed_at": "",
         }
         self._combos.insert(0, entry)
         self._save()
         return entry
 
+    def get_combo(self, combo_id: str) -> dict[str, Any] | None:
+        return next((c for c in self._combos if c.get("id") == combo_id), None)
+
+    def get_open_symbols(self, *, owner: str | None = None) -> list[str]:
+        syms: list[str] = []
+        for c in self._combos:
+            if str(c.get("status") or "OPEN") != "OPEN":
+                continue
+            if owner is not None and str(c.get("owner") or "") != owner:
+                continue
+            for lg in c.get("legs") or []:
+                s = str(lg.get("symbol") or "")
+                if s and ":" in s:
+                    syms.append(s)
+            for s in c.get("symbols") or []:
+                if s and ":" in s:
+                    syms.append(s)
+        return list(dict.fromkeys(syms))
+
+    def mark_snapshot(
+        self,
+        live_quotes: dict[str, dict[str, Any]],
+        live_positions: list[dict[str, Any]] | None = None,
+        *,
+        owner: str | None = None,
+    ) -> dict[str, Any]:
+        pos_by_sym: dict[str, dict[str, Any]] = {}
+        for p in live_positions or []:
+            sym = str(p.get("symbol") or "")
+            if sym:
+                pos_by_sym[sym] = p
+
+        rows: list[dict[str, Any]] = []
+        unrealized_total = 0.0
+        realized_total = 0.0
+        margin_deployed = 0.0
+        open_count = 0
+
+        for c in self._combos:
+            if owner is not None and str(c.get("owner") or "") != owner:
+                continue
+            status = str(c.get("status") or "OPEN")
+            lots = max(1, int(c.get("lots") or 1))
+            lot_size = max(1, int(c.get("lot_size") or 1))
+            traded_qty = max(1, lots * lot_size)
+            legs_out: list[dict[str, Any]] = []
+            pos_mtm = 0.0
+            exec_price = 0.0
+            curr_price = 0.0
+
+            for lg in c.get("legs") or []:
+                sym = str(lg.get("symbol") or "")
+                act = "BUY" if lg.get("action") == "BUY" else "SELL"
+                qty_r = int(lg.get("qty") or 1)
+                tot_q = int(lg.get("total_qty") or (qty_r * traded_qty))
+                entry_ltp = float(lg.get("entry_ltp") or 0.0)
+                if status == "OPEN":
+                    fp_pos = pos_by_sym.get(sym) or {}
+                    q = live_quotes.get(sym) or {}
+                    cur_ltp = float(fp_pos.get("ltp") or q.get("ltp") or 0.0)
+                    if cur_ltp <= 0:
+                        cur_ltp = entry_ltp
+                else:
+                    exit_ltp = float(lg.get("exit_ltp") or 0.0)
+                    cur_ltp = exit_ltp if exit_ltp > 0 else entry_ltp
+
+                mult = 1.0 if act == "BUY" else -1.0
+                exec_price += mult * qty_r * entry_ltp
+                curr_price += mult * qty_r * cur_ltp
+                leg_pnl = round((cur_ltp - entry_ltp) * tot_q * mult, 2)
+                pos_mtm += leg_pnl
+                legs_out.append(
+                    {
+                        "symbol": sym,
+                        "action": act,
+                        "qty": qty_r,
+                        "total_qty": tot_q,
+                        "strike": int(lg.get("strike") or 0),
+                        "option_type": str(lg.get("option_type") or "CE"),
+                        "entry_ltp": round(entry_ltp, 2),
+                        "current_ltp": round(cur_ltp, 2),
+                        "pnl": leg_pnl,
+                        "order_id": str(lg.get("order_id") or ""),
+                        "order_status": str(lg.get("order_status") or ""),
+                    }
+                )
+
+            exec_price = round(exec_price, 2)
+            curr_price = round(curr_price, 2)
+            points_pnl = round(curr_price - exec_price, 2)
+            pos_mtm = round(pos_mtm, 2)
+            req_margin = round(float(c.get("required_margin") or 0.0), 2)
+            if status == "OPEN":
+                open_count += 1
+                unrealized_total += pos_mtm
+                margin_deployed += req_margin
+            else:
+                pos_mtm = round(float(c.get("realized_pnl") or pos_mtm), 2)
+                points_pnl = round(pos_mtm / traded_qty, 2)
+                realized_total += pos_mtm
+
+            opened_at = str(c.get("opened_at") or "")
+            closed_at = str(c.get("closed_at") or "")
+            rows.append(
+                {
+                    "id": str(c.get("id") or ""),
+                    "index_key": str(c.get("index_key") or "NIFTY"),
+                    "strategy": str(c.get("strategy") or "custom"),
+                    "side": str(c.get("side") or "CE"),
+                    "strike": int(c.get("strike") or 0),
+                    "width": int(c.get("width") or 0),
+                    "ratio": str(c.get("ratio") or "1:1"),
+                    "lots": lots,
+                    "lot_size": lot_size,
+                    "traded_qty": traded_qty,
+                    "executed_price": exec_price,
+                    "current_price": curr_price,
+                    "points_pnl": points_pnl,
+                    "product_type": str(c.get("product_type") or "MARGIN"),
+                    "order_type": str(c.get("order_type") or "MARKET"),
+                    "required_margin": req_margin,
+                    "risk_reward_text": str(c.get("risk_reward_text") or "—"),
+                    "net_credit_lot": round(float(c.get("net_credit_lot") or 0.0), 2),
+                    "status": status,
+                    "pnl": pos_mtm,
+                    "opened_at": opened_at,
+                    "closed_at": closed_at,
+                    "entry_time": _fmt_ist_ts(opened_at),
+                    "exit_time": _fmt_ist_ts(closed_at),
+                    "legs": legs_out,
+                }
+            )
+
+        return {
+            "open_count": open_count,
+            "total_count": len(rows),
+            "unrealized_pnl": round(unrealized_total, 2),
+            "realized_pnl": round(realized_total, 2),
+            "total_pnl": round(unrealized_total + realized_total, 2),
+            "margin_deployed": round(margin_deployed, 2),
+            "combos": rows,
+        }
+
+    def close_combo(
+        self,
+        combo_id: str,
+        live_quotes: dict[str, dict[str, Any]] | None = None,
+        live_positions: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        target = self.get_combo(combo_id)
+        if not target:
+            raise KeyError(f"Live combination not found: {combo_id}")
+        if str(target.get("status") or "OPEN") == "CLOSED":
+            return target
+
+        pos_by_sym = {str(p.get("symbol") or ""): p for p in (live_positions or []) if p.get("symbol")}
+        total_pnl = 0.0
+        for lg in target.get("legs") or []:
+            sym = str(lg.get("symbol") or "")
+            fp_pos = pos_by_sym.get(sym) or {}
+            q = (live_quotes or {}).get(sym) or {}
+            entry_ltp = float(lg.get("entry_ltp") or 0.0)
+            cur_ltp = float(fp_pos.get("ltp") or q.get("ltp") or 0.0)
+            if cur_ltp <= 0:
+                cur_ltp = entry_ltp
+            lg["exit_ltp"] = round(cur_ltp, 2)
+            mult = 1.0 if lg.get("action") == "BUY" else -1.0
+            total_pnl += (cur_ltp - entry_ltp) * int(lg.get("total_qty") or 0) * mult
+
+        target["realized_pnl"] = round(total_pnl, 2)
+        target["status"] = "CLOSED"
+        target["closed_at"] = datetime.now(IST).isoformat()
+        self._save()
+        return target
+
+    def delete_combo(self, combo_id: str) -> bool:
+        before = len(self._combos)
+        self._combos = [c for c in self._combos if c.get("id") != combo_id]
+        if len(self._combos) != before:
+            self._save()
+            return True
+        return False
+
     def sync_with_live_positions(self, live_positions: list[dict[str, Any]], *, prune_closed: bool = True) -> list[dict[str, Any]]:
         if prune_closed:
             open_syms = {str(p.get("symbol") or "") for p in live_positions if int(p.get("net_qty") or 0) != 0}
-            kept = [c for c in self._combos if any(s in open_syms for s in c.get("symbols", []))]
-            if len(kept) != len(self._combos):
-                self._combos = kept
+            pos_by_sym = {str(p.get("symbol") or ""): p for p in live_positions if p.get("symbol")}
+            changed = False
+            for c in self._combos:
+                if str(c.get("status") or "OPEN") != "OPEN":
+                    continue
+                c_syms = c.get("symbols") or [str(lg.get("symbol") or "") for lg in (c.get("legs") or []) if lg.get("symbol")]
+                if c_syms and not any(s in open_syms for s in c_syms):
+                    total_pnl = 0.0
+                    for lg in c.get("legs") or []:
+                        sym = str(lg.get("symbol") or "")
+                        fp_pos = pos_by_sym.get(sym) or {}
+                        entry_ltp = float(lg.get("entry_ltp") or 0.0)
+                        cur_ltp = float(fp_pos.get("ltp") or 0.0) or entry_ltp
+                        lg["exit_ltp"] = round(cur_ltp, 2)
+                        mult = 1.0 if lg.get("action") == "BUY" else -1.0
+                        total_pnl += (cur_ltp - entry_ltp) * int(lg.get("total_qty") or 0) * mult
+                    c["realized_pnl"] = round(total_pnl, 2)
+                    c["status"] = "CLOSED"
+                    c["closed_at"] = datetime.now(IST).isoformat()
+                    changed = True
+            if changed:
                 self._save()
-        return list(self._combos)
+        return [c for c in self._combos if str(c.get("status") or "OPEN") == "OPEN"]
 
     def clear_by_position_id(self, position_id: str | None) -> None:
+        now_iso = datetime.now(IST).isoformat()
+        changed = False
         if not position_id:
-            self._combos = []
-            self._save()
+            for c in self._combos:
+                if str(c.get("status") or "OPEN") == "OPEN":
+                    c["status"] = "CLOSED"
+                    c["closed_at"] = now_iso
+                    changed = True
+            if changed:
+                self._save()
             return
         sym = position_id.rsplit("-", 1)[0]
-        self._combos = [c for c in self._combos if sym not in c.get("symbols", [])]
-        self._save()
+        for c in self._combos:
+            if sym in (c.get("symbols") or []) and str(c.get("status") or "OPEN") == "OPEN":
+                c["status"] = "CLOSED"
+                c["closed_at"] = now_iso
+                changed = True
+        if changed:
+            self._save()

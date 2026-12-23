@@ -49,6 +49,7 @@ const state = {
   positionsData: null,
   activeHighlights: [],
   expandedPaperIds: {},
+  expandedLiveIds: {},
   activeWeek: 0,
   ocSymbol: "NIFTY",
   ocExpiry: null,
@@ -3304,16 +3305,26 @@ function setupEventHandlers() {
         return;
       }
       if (mode === "paper") {
-        if (stEl) stEl.textContent = out.message || "Paper trade saved to Journal.";
+        if (stEl) {
+          stEl.innerHTML = `${out.message || "Paper trade saved to Journal."} <button type="button" class="sat-btn primary" id="ptGoPosBtn" style="margin-left:8px;">Open Position → Paper Trade</button>`;
+        }
       } else {
         const legSummary = (out.results || [])
           .map((r) => `${r.action} ${r.symbol} (${r.qty}) -> ${r.status}${r.order_id ? " #" + r.order_id : ""}${r.message ? ": " + r.message : ""}`)
           .join(" | ");
         if (stEl) {
           if (!out.ok) stEl.classList.add("error");
-          stEl.textContent = `FYERS Executed ${out.placed}/${out.total} legs: ${legSummary}`;
+          const jumpBtn = out.combo_id
+            ? ` <button type="button" class="sat-btn primary" id="ptGoPosBtn" style="margin-left:8px;">Open Position → Live Trade</button>`
+            : "";
+          stEl.innerHTML = `FYERS Executed ${out.placed}/${out.total} legs: ${legSummary}${jumpBtn}`;
         }
       }
+      document.getElementById("ptGoPosBtn")?.addEventListener("click", () => {
+        document.getElementById("payoffModal")?.classList.add("hidden");
+        switchView("positions");
+        switchPositionsMode(mode === "live" ? "live" : "paper");
+      });
       if (out.journal_id) await loadJournal();
       loadPositions();
     } catch (err) {
@@ -5577,7 +5588,10 @@ async function loadPositions() {
     state.positionsData = await res.json();
     state.activeHighlights = state.positionsData?.active_highlights || [];
     const paperOpen = state.positionsData?.paper?.open_count ?? 0;
-    const liveOpen = state.positionsData?.live?.overall?.open_count ?? 0;
+    const liveOpen = Math.max(
+      state.positionsData?.live?.overall?.open_count ?? 0,
+      state.positionsData?.live?.combos_summary?.open_count ?? 0
+    );
     const pb = document.getElementById("rposPaperBadge");
     const lb = document.getElementById("rposLiveBadge");
     const tb = document.getElementById("rposTotalBadge");
@@ -5650,20 +5664,20 @@ function renderPositionsView() {
     }
   }
 
-  // Render Paper Trade Cards (Click-and-Drop Total Strategy Summary -> Leg Details)
-  const pEmpty = document.getElementById("posPaperEmpty");
-  const pList = document.getElementById("posPaperList");
-  const pRows = paper.positions || [];
-  if (pEmpty && pList) {
-    pEmpty.classList.toggle("hidden", pRows.length > 0);
-    const fmtPts = (v) => {
-      const n = Number(v || 0);
-      return `${n >= 0 ? "+" : ""}${n.toFixed(2)}`;
-    };
-    pList.innerHTML = pRows
+  const fmtPts = (v) => {
+    const n = Number(v || 0);
+    return `${n >= 0 ? "+" : ""}${n.toFixed(2)}`;
+  };
+  const renderComboCardsHtml = (rows, kind, expandedMap) => {
+    const toggleAttr = kind === "live" ? "data-toggle-live-combo" : "data-toggle-pos";
+    const closeAttr = kind === "live" ? "data-live-combo-close" : "data-paper-close";
+    const delAttr = kind === "live" ? "data-live-combo-del" : "data-paper-del";
+    const cardAttr = kind === "live" ? "data-live-combo-card" : "data-pos-card";
+    const liveBadge = kind === "live" ? `<span class="pos-pill" style="background:rgba(16,185,129,0.16);color:#059669;border:1px solid rgba(16,185,129,0.35);">FYERS LIVE</span>` : "";
+    return rows
       .map((p) => {
         const isOpen = p.status === "OPEN";
-        const isExp = Boolean(state.expandedPaperIds[p.id]);
+        const isExp = Boolean(expandedMap[p.id]);
         const tradedQty = Number(p.traded_qty || (p.lots || 1) * (p.lot_size || 1));
         const execP = Number(p.executed_price ?? 0);
         const currP = Number(p.current_price ?? execP);
@@ -5673,7 +5687,7 @@ function renderPositionsView() {
             (l) => `
             <tr>
               <td class="${l.action === "BUY" ? "pos-txt" : "neg-txt"}"><strong>${l.action}</strong></td>
-              <td class="mono">${l.symbol}</td>
+              <td class="mono">${l.symbol}${l.order_id ? ` <span class="muted-lbl" style="font-size:10px;">#${l.order_id}</span>` : ""}</td>
               <td>${l.qty}x</td>
               <td>${l.total_qty}</td>
               <td>${Number(l.entry_ltp || 0).toFixed(2)}</td>
@@ -5684,20 +5698,21 @@ function renderPositionsView() {
           )
           .join("");
         return `
-          <div class="pos-combo-card ${isExp ? "expanded" : ""}" data-pos-card="${p.id}">
-            <div class="pos-combo-head" data-toggle-pos="${p.id}" title="Click to expand / collapse individual option legs">
+          <div class="pos-combo-card ${isExp ? "expanded" : ""}" ${cardAttr}="${p.id}">
+            <div class="pos-combo-head" ${toggleAttr}="${p.id}" title="Click to expand / collapse individual option legs">
               <div class="pos-combo-top">
                 <div class="pos-combo-title">
                   <span class="pos-drop-chev">▶</span>
                   <span>${p.index_key} ${p.side} ${String(p.strategy || "").replace(/_/g, " ").toUpperCase()} (${p.ratio}) @ ${p.strike}</span>
+                  ${liveBadge}
                   <span class="pos-pill ${isOpen ? "open" : "closed"}">${p.status}</span>
                   <span class="muted-lbl">${p.lots} Lot(s) · ${p.product_type}</span>
                 </div>
                 <div class="pos-combo-actions">
                   <span>Margin: <strong>₹${fmtInt(p.required_margin)}</strong></span>
                   <span>R:R <strong>${p.risk_reward_text || "—"}</strong></span>
-                  ${isOpen ? `<button type="button" class="u-mini-btn" data-paper-close="${p.id}">Square Off</button>` : ""}
-                  <button type="button" class="u-mini-btn danger" data-paper-del="${p.id}">Delete</button>
+                  ${isOpen ? `<button type="button" class="u-mini-btn" ${closeAttr}="${p.id}">Square Off</button>` : ""}
+                  <button type="button" class="u-mini-btn danger" ${delAttr}="${p.id}">Delete</button>
                 </div>
               </div>
               <div class="pos-combo-metrics">
@@ -5747,6 +5762,24 @@ function renderPositionsView() {
         `;
       })
       .join("");
+  };
+
+  // Render Paper Trade Cards (Click-and-Drop Total Strategy Summary -> Leg Details)
+  const pEmpty = document.getElementById("posPaperEmpty");
+  const pList = document.getElementById("posPaperList");
+  const pRows = paper.positions || [];
+  if (pEmpty && pList) {
+    pEmpty.classList.toggle("hidden", pRows.length > 0);
+    pList.innerHTML = renderComboCardsHtml(pRows, "paper", state.expandedPaperIds);
+  }
+
+  // Render Live FYERS Combination Cards + Raw Open Legs & Orderbook
+  const lcEmpty = document.getElementById("posLiveCombosEmpty");
+  const lcList = document.getElementById("posLiveCombosList");
+  const lcRows = live.combos || [];
+  if (lcEmpty && lcList) {
+    lcEmpty.classList.toggle("hidden", lcRows.length > 0);
+    lcList.innerHTML = renderComboCardsHtml(lcRows, "live", state.expandedLiveIds);
   }
 
   // Render Live FYERS Positions & Orderbook
@@ -5839,6 +5872,41 @@ function setupPositionsEventHandlers() {
       state.expandedPaperIds[toggleId] = !state.expandedPaperIds[toggleId];
       const card = document.querySelector(`.pos-combo-card[data-pos-card="${toggleId}"]`);
       if (card) card.classList.toggle("expanded", Boolean(state.expandedPaperIds[toggleId]));
+      renderPositionsView();
+    }
+  });
+
+  document.getElementById("posLiveCombosList")?.addEventListener("click", async (e) => {
+    const closeId = e.target.closest("[data-live-combo-close]")?.dataset.liveComboClose;
+    if (closeId) {
+      if (!confirm("Square off ALL legs of this Live FYERS combination right now? (Short legs covered first)")) return;
+      const res = await fetch(`/api/positions/live/combo/${encodeURIComponent(closeId)}/close`, {
+        method: "POST",
+        headers: adminHeaders(),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        alert(out.detail || "Failed to square off live combination");
+      }
+      await loadPositions();
+      await loadJournal();
+      return;
+    }
+    const delId = e.target.closest("[data-live-combo-del]")?.dataset.liveComboDel;
+    if (delId) {
+      await fetch(`/api/positions/live/combo/${encodeURIComponent(delId)}`, {
+        method: "DELETE",
+        headers: adminHeaders(),
+      });
+      delete state.expandedLiveIds[delId];
+      await loadPositions();
+      return;
+    }
+    const toggleId = e.target.closest("[data-toggle-live-combo]")?.dataset.toggleLiveCombo;
+    if (toggleId) {
+      state.expandedLiveIds[toggleId] = !state.expandedLiveIds[toggleId];
+      const card = document.querySelector(`.pos-combo-card[data-live-combo-card="${toggleId}"]`);
+      if (card) card.classList.toggle("expanded", Boolean(state.expandedLiveIds[toggleId]));
       renderPositionsView();
     }
   });
