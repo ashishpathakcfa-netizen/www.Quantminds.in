@@ -5020,7 +5020,7 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
 .pos-combo-card.expanded .pos-drop-chev { transform: rotate(90deg); color: #10c96f; }
 .pos-combo-metrics {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 8px;
   padding: 7px 10px;
   border-radius: 7px;
@@ -5028,8 +5028,11 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
   border: 1px solid var(--border);
   font-family: "JetBrains Mono", monospace;
 }
-@media (max-width: 900px) {
-  .pos-combo-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1120px) {
+  .pos-combo-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .pos-combo-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .pcm-cell {
   display: flex;

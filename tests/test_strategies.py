@@ -81,7 +81,7 @@ def make_test_chain() -> OptionChainSnapshot:
         atm_straddle=19.55,
         dte=0,
         step=50,
-        lot_size=75,
+        lot_size=65,
         vix=13.5,
         pcr=1.08,
         selected_expiry="15 Dec - 0d",
@@ -148,7 +148,7 @@ def test_compute_payoff_butterfly():
     chain = make_test_chain()
     payoff = compute_payoff(chain, "broken_wing_butterfly", "CE", 25850, 50, "1:2:1", third_leg_offset=50)
     assert len(payoff["legs"]) == 3
-    assert payoff["lot_size"] == 75
+    assert payoff["lot_size"] == 65
     assert isinstance(payoff["max_profit_unit"], float)
     assert isinstance(payoff["max_loss_unit"], float)
     assert len(payoff["curve"]) == 61
@@ -315,8 +315,8 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     assert p1["required_margin"] > 0
     assert p1["margin_benefit"] > 0  # hedged wings save margin vs unhedged shorts
     assert abs(p2["required_margin"] - p1["required_margin"] * 2) < 5.0
-    assert p1["legs"][0]["total_qty"] == 75
-    assert p2["legs"][0]["total_qty"] == 150
+    assert p1["legs"][0]["total_qty"] == 65
+    assert p2["legs"][0]["total_qty"] == 130
     assert p1["risk_reward_text"]
 
     # Endpoint security + BUY-first multi-leg execution + paper logging
@@ -397,7 +397,7 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     assert body["journal_id"]
     # Verify BUY legs (side == 1) placed before SELL legs (side == -1)
     assert [o["side"] for o in placed_orders] == [1, 1, -1]
-    assert [o["qty"] for o in placed_orders] == [150, 150, 300]
+    assert [o["qty"] for o in placed_orders] == [130, 130, 260]
 
     # Paper mode logs cleanly
     r_paper = client.post(
@@ -426,19 +426,27 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
     r_pos_adm = client.get("/api/positions", headers={"X-Admin-Key": "adm-secret"}).json()
     p0 = r_pos_adm["paper"]["positions"][0]
     assert p0["id"] == pos_id
-    assert p0["traded_qty"] == 75
+    assert p0["traded_qty"] == 65
+    assert p0["entry_time"]
+    assert p0["exit_time"] == ""
     assert "executed_price" in p0 and "current_price" in p0 and "points_pnl" in p0
     assert r_pos_adm["live"]["connected"] is True
     hl_modes = {h["mode"] for h in r_pos_adm["active_highlights"]}
     assert hl_modes == {"paper", "live"}
 
-    # Square off & delete paper position -> removed from active_highlights immediately
+    # Square off & delete paper position -> removed from active_highlights immediately & exit_time logged
     r_close = client.post(f"/api/positions/paper/{pos_id}/close", headers={"X-Admin-Key": "adm-secret"})
     assert r_close.status_code == 200
+    assert r_close.json()["entry_time"]
+    assert r_close.json()["exit_time"]
     r_pos_after = client.get("/api/positions").json()
     assert r_pos_after["paper"]["open_count"] == 0
     assert r_pos_after["paper"]["positions"][0]["status"] == "CLOSED"
+    assert r_pos_after["paper"]["positions"][0]["exit_time"]
     assert not any(h["mode"] == "paper" for h in r_pos_after["active_highlights"])
+    j_trades = client.get("/api/journal").json()["trades"]
+    paper_j = next(t for t in j_trades if f"#{pos_id}" in t["notes"])
+    assert paper_j["entry_time"] and paper_j["exit_time"]
 
     r_del = client.delete(f"/api/positions/paper/{pos_id}", headers={"X-Admin-Key": "adm-secret"})
     assert r_del.status_code == 200

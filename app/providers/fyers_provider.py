@@ -6,6 +6,7 @@ import base64
 import copy
 import csv
 import gc
+import hashlib
 import json
 import logging
 import os
@@ -138,7 +139,7 @@ def _snapshot_from_cache_dict(d: dict[str, Any]) -> OptionChainSnapshot:
         atm_straddle=float(d.get("atm_straddle", 0.0)),
         dte=int(d.get("dte", 0)),
         step=int(d.get("step", 50)),
-        lot_size=int(d.get("lot_size", 75)),
+        lot_size=int(d.get("lot_size") or (INDICES[str(d["index_key"]).upper()].lot_size if str(d.get("index_key", "")).upper() in INDICES else 65)),
         vix=float(d.get("vix", 0.0)),
         pcr=float(d.get("pcr", 1.0)),
         selected_expiry=str(d.get("selected_expiry", "")),
@@ -187,6 +188,8 @@ class FyersProvider:
         self._quote_cache: dict[str, tuple[datetime, dict[str, float]]] = {}
         self._rest_blocked_until: datetime | None = None
         self._rest_call_lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
+        self._refresh_backoff_until: datetime | None = None
         self._last_rest_ts: float = 0.0
         self._last_disk_save: datetime | None = None
         self._funds_cache: tuple[datetime, float] | None = None
@@ -425,8 +428,11 @@ class FyersProvider:
             return
         expiry_msg = self.token_expiry_error()
         if expiry_msg:
-            self._last_error = expiry_msg
-            return
+            if self.refresh_access_token():
+                expiry_msg = self.token_expiry_error()
+            if expiry_msg:
+                self._last_error = expiry_msg
+                return
         self._ensure_symbol_master_async()
         with self._lock:
             if self._ws_client is not None:
@@ -679,15 +685,79 @@ class FyersProvider:
             msg = response.get("message") or str(response)
             raise RuntimeError(f"Fyers token exchange failed: {msg}")
         token = response["access_token"]
+        refresh_tok = str(response.get("refresh_token") or "").strip()
         self.config.fyers_access_token = token
+        if refresh_tok:
+            self.config.fyers_refresh_token = refresh_tok
         self.config.data_source = "fyers"
         self.config.save()
         self._rest_blocked_until = None
+        self._refresh_backoff_until = None
         self._rebuild_client()
         self._last_error = None
         self.stop_stream()
         self.start_stream()
         return token
+
+    @property
+    def can_auto_refresh(self) -> bool:
+        return bool(
+            self.config.fyers_app_id
+            and self.config.fyers_secret_id
+            and self.config.fyers_refresh_token
+            and self.config.fyers_pin
+        )
+
+    def refresh_access_token(self, *, force: bool = False) -> str | None:
+        """Renew daily Fyers access_token automatically using 15-day refresh_token + PIN."""
+        if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
+            return None
+        if not self.can_auto_refresh:
+            return None
+        with self._refresh_lock:
+            now = datetime.now(IST)
+            if not force and not self.token_expiry_error():
+                return self.config.fyers_access_token
+            if not force and self._refresh_backoff_until and now < self._refresh_backoff_until:
+                return None
+            app_hash = hashlib.sha256(
+                f"{self.config.fyers_app_id}:{self.config.fyers_secret_id}".encode("utf-8")
+            ).hexdigest()
+            try:
+                res = httpx.post(
+                    "https://api-t1.fyers.in/api/v3/validate-refresh-token",
+                    json={
+                        "grant_type": "refresh_token",
+                        "appIdHash": app_hash,
+                        "refresh_token": self.config.fyers_refresh_token.strip(),
+                        "pin": self.config.fyers_pin.strip(),
+                    },
+                    timeout=12.0,
+                )
+                body = res.json() if res.status_code == 200 else {}
+                new_tok = str(body.get("access_token") or "").strip()
+                if res.status_code == 200 and body.get("s") == "ok" and new_tok:
+                    self.config.fyers_access_token = new_tok
+                    new_ref = str(body.get("refresh_token") or "").strip()
+                    if new_ref:
+                        self.config.fyers_refresh_token = new_ref
+                    self.config.data_source = "fyers"
+                    self.config.save()
+                    self._rest_blocked_until = None
+                    self._refresh_backoff_until = None
+                    self._last_error = None
+                    self._rebuild_client()
+                    self.stop_stream()
+                    self.start_stream()
+                    logger.info("Fyers daily access token auto-renewed via refresh_token.")
+                    return new_tok
+                self._refresh_backoff_until = now + timedelta(minutes=5)
+                msg = (body.get("message") if isinstance(body, dict) else None) or f"HTTP {res.status_code}"
+                logger.warning("Fyers refresh_access_token failed: %s", msg)
+            except Exception as exc:
+                self._refresh_backoff_until = now + timedelta(minutes=2)
+                logger.warning("Fyers refresh_access_token error: %s", exc)
+            return None
 
     def test_profile(self) -> dict[str, Any]:
         if not self._client:
@@ -1068,8 +1138,11 @@ class FyersProvider:
 
         expiry_msg = self.token_expiry_error()
         if expiry_msg:
-            self._last_error = expiry_msg
-            return out
+            if self.refresh_access_token():
+                expiry_msg = self.token_expiry_error()
+            if expiry_msg:
+                self._last_error = expiry_msg
+                return out
 
         if missing and self._client and (self._rest_blocked_until is None or now >= self._rest_blocked_until):
             for i in range(0, len(missing), 50):
@@ -1277,8 +1350,11 @@ class FyersProvider:
 
         expiry_msg = self.token_expiry_error()
         if expiry_msg:
-            self._last_error = expiry_msg
-            raise RuntimeError(expiry_msg)
+            if self.refresh_access_token():
+                expiry_msg = self.token_expiry_error()
+            if expiry_msg:
+                self._last_error = expiry_msg
+                raise RuntimeError(expiry_msg)
 
         self.start_stream()
         u_key = index_key.upper()

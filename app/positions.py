@@ -16,6 +16,21 @@ PAPER_POSITIONS_PATH = BASE_DIR / "paper_positions.json"
 LIVE_COMBOS_PATH = BASE_DIR / "live_combos.json"
 
 
+def _fmt_ist_ts(iso_str: str) -> str:
+    raw = str(iso_str or "").strip()
+    if not raw:
+        return ""
+    try:
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=IST)
+        else:
+            dt = dt.astimezone(IST)
+        return dt.strftime("%d %b %I:%M:%S %p")
+    except Exception:
+        return raw
+
+
 @dataclass
 class PaperLeg:
     symbol: str
@@ -220,6 +235,8 @@ class PaperPositionStore:
                     "pnl": pos_mtm,
                     "opened_at": p.opened_at,
                     "closed_at": p.closed_at,
+                    "entry_time": _fmt_ist_ts(p.opened_at),
+                    "exit_time": _fmt_ist_ts(p.closed_at),
                     "legs": legs_out,
                 }
             )

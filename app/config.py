@@ -147,7 +147,7 @@ INDICES: dict[str, IndexSpec] = {
         fyers_symbol="NSE:NIFTY50-INDEX",
         nse_symbol="NIFTY",
         step=50,
-        lot_size=75,
+        lot_size=65,
         default_spot=25936.45,
         default_dte=0,
         default_iv=13.5,
@@ -171,6 +171,8 @@ class RuntimeConfig:
     fyers_secret_id: str = ""
     fyers_redirect_uri: str = "http://localhost:8050/api/fyers/callback"
     fyers_access_token: str = ""
+    fyers_refresh_token: str = ""
+    fyers_pin: str = ""
     data_source: str = "fyers"  # "fyers" | "nse" | "simulator"
     poll_interval_seconds: float = 2.5
     public_view_mode: bool = False
@@ -187,6 +189,8 @@ class RuntimeConfig:
     smtp_from: str = ""
     remote_sync_url: str = ""
     remote_admin_key: str = ""
+    render_api_key: str = ""
+    render_service_id: str = ""
 
     @classmethod
     def load(cls) -> "RuntimeConfig":
@@ -199,6 +203,8 @@ class RuntimeConfig:
                 "FYERS_REDIRECT_URI", "http://localhost:8050/api/fyers/callback"
             ).strip(),
             fyers_access_token=os.getenv("FYERS_ACCESS_TOKEN", "").strip(),
+            fyers_refresh_token=os.getenv("FYERS_REFRESH_TOKEN", "").strip(),
+            fyers_pin=os.getenv("FYERS_PIN", "").strip(),
             data_source=os.getenv("DATA_SOURCE", "fyers").strip().lower(),
             poll_interval_seconds=float(os.getenv("POLL_INTERVAL_SECONDS", "2.5")),
             public_view_mode=pub_raw in ("1", "true", "yes", "on"),
@@ -215,6 +221,8 @@ class RuntimeConfig:
             smtp_from=os.getenv("SMTP_FROM", "").strip(),
             remote_sync_url=os.getenv("REMOTE_SITE_URL", "").strip(),
             remote_admin_key=os.getenv("REMOTE_ADMIN_KEY", "").strip(),
+            render_api_key=os.getenv("RENDER_API_KEY", "").strip(),
+            render_service_id=os.getenv("RENDER_SERVICE_ID", "").strip(),
         )
         if SETTINGS_PATH.exists():
             try:
@@ -224,6 +232,8 @@ class RuntimeConfig:
                     "fyers_secret_id",
                     "fyers_redirect_uri",
                     "fyers_access_token",
+                    "fyers_refresh_token",
+                    "fyers_pin",
                     "data_source",
                     "poll_interval_seconds",
                     "require_auth",
@@ -250,6 +260,8 @@ class RuntimeConfig:
             "fyers_secret_id": self.fyers_secret_id,
             "fyers_redirect_uri": self.fyers_redirect_uri,
             "fyers_access_token": self.fyers_access_token,
+            "fyers_refresh_token": self.fyers_refresh_token,
+            "fyers_pin": self.fyers_pin,
             "data_source": self.data_source,
             "poll_interval_seconds": self.poll_interval_seconds,
             "require_auth": self.require_auth,
@@ -270,6 +282,8 @@ class RuntimeConfig:
                 "fyers_secret_id_set": bool(self.fyers_secret_id),
                 "fyers_redirect_uri": "",
                 "fyers_access_token_set": bool(self.fyers_access_token),
+                "fyers_refresh_token_set": bool(self.fyers_refresh_token),
+                "fyers_pin_set": bool(self.fyers_pin),
                 "fyers_token_preview": "",
                 "data_source": self.data_source,
                 "poll_interval_seconds": self.poll_interval_seconds,
@@ -283,6 +297,8 @@ class RuntimeConfig:
             "fyers_secret_id_set": bool(self.fyers_secret_id),
             "fyers_redirect_uri": self.fyers_redirect_uri,
             "fyers_access_token_set": bool(self.fyers_access_token),
+            "fyers_refresh_token_set": bool(self.fyers_refresh_token),
+            "fyers_pin_set": bool(self.fyers_pin),
             "fyers_token_preview": (
                 f"{self.fyers_access_token[:6]}...{self.fyers_access_token[-4:]}"
                 if len(self.fyers_access_token) > 12

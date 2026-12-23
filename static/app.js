@@ -1110,6 +1110,8 @@ function renderJournal() {
           return `
             <tr>
               <td>${t.date}</td>
+              <td class="mono" style="font-size:11px;white-space:nowrap;">${t.entry_time || "—"}</td>
+              <td class="mono" style="font-size:11px;white-space:nowrap;">${t.exit_time || (String(t.notes || "").includes("[PAPER #") ? "OPEN" : "—")}</td>
               <td><strong>${t.symbol}</strong></td>
               <td>${t.strategy}</td>
               <td>${t.side}</td>
@@ -1123,7 +1125,7 @@ function renderJournal() {
           `;
         })
         .join("")
-    : `<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:18px;">No trades logged yet. Click "+ New trade" above to add your first trade.</td></tr>`;
+    : `<tr><td colspan="12" style="text-align:center;color:var(--text-muted);padding:18px;">No trades logged yet. Click "+ New trade" above to add your first trade.</td></tr>`;
 }
 
 function setLeftSidebarCollapsed(collapsed) {
@@ -2242,6 +2244,13 @@ async function openFyersModal() {
     document.getElementById("fyersRedirectUri").value =
       cfg.fyers_redirect_uri || `${location.origin}/api/fyers/callback`;
     document.getElementById("pollInterval").value = cfg.poll_interval_seconds || 1.5;
+    const pinEl = document.getElementById("fyersPin");
+    if (pinEl) {
+      pinEl.value = "";
+      pinEl.placeholder = cfg.fyers_pin_set
+        ? "PIN saved (auto daily renewal active)"
+        : "4-digit PIN (enables auto daily renewal)";
+    }
   }
   document.getElementById("fyersFeedback").classList.add("hidden");
   document.getElementById("fyersModal").classList.remove("hidden");
@@ -3034,6 +3043,7 @@ function setupEventHandlers() {
       fyers_secret_id: document.getElementById("fyersSecretId").value.trim(),
       fyers_redirect_uri: document.getElementById("fyersRedirectUri").value.trim(),
       fyers_access_token: document.getElementById("fyersAccessToken").value.trim(),
+      fyers_pin: document.getElementById("fyersPin")?.value.trim() || "",
       poll_interval_seconds: Number(document.getElementById("pollInterval").value || 1.5),
       data_source: document.getElementById("fyersAccessToken").value.trim() ? "fyers" : undefined,
     };
@@ -3190,6 +3200,10 @@ function setupEventHandlers() {
   document.getElementById("newTradeBtn").addEventListener("click", () => {
     document.getElementById("tDate").value = new Date().toISOString().slice(0, 10);
     document.getElementById("tPnl").value = "";
+    const et = document.getElementById("tEntryTime");
+    if (et) et.value = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true });
+    const xt = document.getElementById("tExitTime");
+    if (xt) xt.value = "";
     document.getElementById("tradeModal").classList.remove("hidden");
   });
 
@@ -3206,6 +3220,8 @@ function setupEventHandlers() {
       exit_price: Number(document.getElementById("tExit").value || 0),
       pnl: pnlRaw === "" ? null : Number(pnlRaw),
       notes: document.getElementById("tNotes").value.trim(),
+      entry_time: document.getElementById("tEntryTime")?.value.trim() || "",
+      exit_time: document.getElementById("tExitTime")?.value.trim() || "",
     };
     const res = await fetch("/api/journal/trades", {
       method: "POST",
@@ -5704,6 +5720,14 @@ function renderPositionsView() {
                 <div class="pcm-cell">
                   <span class="pcm-lbl">Total MTM</span>
                   <span class="pcm-val ${pnlCls(p.pnl)}">${fmtPnl(p.pnl)}</span>
+                </div>
+                <div class="pcm-cell">
+                  <span class="pcm-lbl">Entry Time</span>
+                  <span class="pcm-val" style="font-size:11px;">${p.entry_time || "—"}</span>
+                </div>
+                <div class="pcm-cell">
+                  <span class="pcm-lbl">Exit Time</span>
+                  <span class="pcm-val" style="font-size:11px;">${p.exit_time || (isOpen ? "OPEN" : "—")}</span>
                 </div>
                 <div class="pcm-cell">
                   <span class="pcm-lbl">Strategy Details</span>

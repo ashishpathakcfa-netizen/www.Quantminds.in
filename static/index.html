@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261218l" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261223a" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -987,6 +987,8 @@
             <thead>
               <tr>
                 <th>Date</th>
+                <th>Entry Time</th>
+                <th>Exit Time</th>
                 <th>Symbol</th>
                 <th>Strategy</th>
                 <th>Side</th>
@@ -1644,7 +1646,17 @@
           </label>
           <label>
             <span>Qty</span>
-            <input type="number" id="tQty" min="1" value="75" required />
+            <input type="number" id="tQty" min="1" value="65" required />
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <label>
+            <span>Entry Time</span>
+            <input type="text" id="tEntryTime" placeholder="e.g. 09:30:00 AM" />
+          </label>
+          <label>
+            <span>Exit Time</span>
+            <input type="text" id="tExitTime" placeholder="e.g. 03:15:00 PM" />
           </label>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
@@ -1711,6 +1723,10 @@
           <label class="inline-field">
             <span>Poll Interval (sec)</span>
             <input type="number" id="pollInterval" min="0.5" max="15" step="0.5" value="1.5" />
+          </label>
+          <label class="inline-field">
+            <span>Fyers 4-Digit PIN (Auto daily renewal)</span>
+            <input type="password" id="fyersPin" maxlength="8" placeholder="Leave blank to keep" />
           </label>
         </div>
         <div id="fyersFeedback" class="fyers-feedback hidden"></div>
@@ -1857,6 +1873,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261218i"></script>
+  <script src="/static/app.js?v=20261223a"></script>
 </body>
 </html>

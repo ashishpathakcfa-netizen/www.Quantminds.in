@@ -191,6 +191,8 @@ class FyersConfigRequest(BaseModel):
     fyers_secret_id: str = ""
     fyers_redirect_uri: str = "http://localhost:8000/api/fyers/callback"
     fyers_access_token: str = ""
+    fyers_refresh_token: str = ""
+    fyers_pin: str = ""
     data_source: str | None = None
     poll_interval_seconds: float | None = None
 
@@ -229,6 +231,8 @@ class TradeCreateRequest(BaseModel):
     exit_price: float = 0.0
     pnl: float | None = None
     notes: str = ""
+    entry_time: str = ""
+    exit_time: str = ""
 
 
 class CombinationTradeRequest(BaseModel):
@@ -1067,7 +1071,10 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
     )
 
     if mode == "paper":
+        from app.positions import _fmt_ist_ts
+
         pos = paper_positions.open_combination(payoff, product_type=prod, notes=setup_note)
+        entry_t = _fmt_ist_ts(pos.opened_at)
         entry = journal.add_trade(
             {
                 "date": datetime.now(IST).strftime("%Y-%m-%d"),
@@ -1079,6 +1086,8 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
                 "exit_price": abs(payoff["net_credit_unit"]),
                 "pnl": 0.0,
                 "notes": f"[PAPER #{pos.id}] {setup_note}",
+                "entry_time": entry_t,
+                "exit_time": "",
             }
         )
         return {
@@ -1088,6 +1097,7 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
             "payoff": payoff,
             "position_id": pos.id,
             "journal_id": entry.id,
+            "entry_time": entry_t,
         }
 
     assert trade_hub is not None
@@ -1102,6 +1112,7 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     journal_id = None
+    live_entry_t = datetime.now(IST).strftime("%d %b %I:%M:%S %p")
     if exec_res.get("placed", 0) > 0:
         live_combos.add_combo(payoff, owner=user.email if user else "admin")
         entry = journal.add_trade(
@@ -1115,6 +1126,8 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
                 "exit_price": abs(payoff["net_credit_unit"]),
                 "pnl": 0.0,
                 "notes": f"[FYERS LIVE {exec_res['placed']}/{exec_res['total']}] {setup_note}",
+                "entry_time": live_entry_t,
+                "exit_time": "",
             }
         )
         journal_id = entry.id
@@ -1127,6 +1140,7 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
         "results": exec_res.get("results", []),
         "payoff": payoff,
         "journal_id": journal_id,
+        "entry_time": live_entry_t,
     }
 
 
@@ -1226,21 +1240,44 @@ async def close_paper_position(pos_id: str, request: Request) -> dict[str, Any]:
 
     from datetime import datetime
     from app.journal import IST
+    from app.positions import _fmt_ist_ts
 
-    journal.add_trade(
-        {
-            "date": datetime.now(IST).strftime("%Y-%m-%d"),
-            "symbol": f"{closed.index_key} {closed.strike}",
-            "strategy": closed.strategy.replace("_", " ").title(),
-            "side": "SELL" if closed.net_credit_lot >= 0 else "BUY",
-            "qty": closed.lot_size * closed.lots,
-            "entry_price": abs(round(closed.net_credit_lot / max(1, closed.lot_size * closed.lots), 2)),
-            "exit_price": 0.0,
-            "pnl": closed.realized_pnl,
-            "notes": f"[PAPER CLOSED #{closed.id}] Realized ₹{closed.realized_pnl:,.2f}",
-        }
+    entry_t = _fmt_ist_ts(closed.opened_at)
+    exit_t = _fmt_ist_ts(closed.closed_at) or datetime.now(IST).strftime("%d %b %I:%M:%S %p")
+    exit_unit = round(
+        sum((1.0 if lg.action == "BUY" else -1.0) * lg.qty * lg.exit_ltp for lg in closed.legs),
+        2,
     )
-    return {"ok": True, "id": closed.id, "realized_pnl": closed.realized_pnl}
+    updated_j = journal.update_paper_trade_exit(
+        closed.id,
+        exit_price=abs(exit_unit),
+        exit_time=exit_t,
+        pnl=closed.realized_pnl,
+        notes=f"[PAPER CLOSED #{closed.id}] Realized ₹{closed.realized_pnl:,.2f}",
+    )
+    if updated_j is None:
+        journal.add_trade(
+            {
+                "date": datetime.now(IST).strftime("%Y-%m-%d"),
+                "symbol": f"{closed.index_key} {closed.strike}",
+                "strategy": closed.strategy.replace("_", " ").title(),
+                "side": "SELL" if closed.net_credit_lot >= 0 else "BUY",
+                "qty": closed.lot_size * closed.lots,
+                "entry_price": abs(round(closed.net_credit_lot / max(1, closed.lot_size * closed.lots), 2)),
+                "exit_price": abs(exit_unit),
+                "pnl": closed.realized_pnl,
+                "notes": f"[PAPER CLOSED #{closed.id}] Realized ₹{closed.realized_pnl:,.2f}",
+                "entry_time": entry_t,
+                "exit_time": exit_t,
+            }
+        )
+    return {
+        "ok": True,
+        "id": closed.id,
+        "realized_pnl": closed.realized_pnl,
+        "entry_time": entry_t,
+        "exit_time": exit_t,
+    }
 
 
 @app.delete("/api/positions/paper/{pos_id}")
@@ -1458,14 +1495,35 @@ async def get_config(request: Request) -> dict[str, Any]:
 
 
 def _sync_token_to_remote(token: str) -> tuple[bool, str]:
-    """Push fresh Fyers access token to remote Quantminds site when REMOTE_SITE_URL + REMOTE_ADMIN_KEY are set."""
+    """Push fresh Fyers access + refresh credentials to remote Quantminds site & optional Render env."""
+    import httpx
+
+    # Optionally persist refreshed tokens directly into Render Service Environment Variables if configured
+    r_key = (config.render_api_key or "").strip()
+    r_srv = (config.render_service_id or "").strip()
+    if r_key and r_srv and token:
+        try:
+            headers = {"Authorization": f"Bearer {r_key}", "Accept": "application/json", "Content-Type": "application/json"}
+            for env_k, env_v in (
+                ("FYERS_ACCESS_TOKEN", token),
+                ("FYERS_REFRESH_TOKEN", (config.fyers_refresh_token or "").strip()),
+                ("FYERS_PIN", (config.fyers_pin or "").strip()),
+            ):
+                if env_v:
+                    httpx.put(
+                        f"https://api.render.com/v1/services/{r_srv}/env-vars/{env_k}",
+                        headers=headers,
+                        json={"value": env_v},
+                        timeout=10.0,
+                    )
+        except Exception:
+            pass
+
     url = (config.remote_sync_url or "").strip().rstrip("/")
     key = (config.remote_admin_key or "").strip()
     if not url or not key or not token or "localhost" in url or "127.0.0.1" in url:
         return False, ""
     try:
-        import httpx
-
         res = httpx.post(
             f"{url}/api/config/fyers",
             headers={"X-Admin-Key": key},
@@ -1473,6 +1531,8 @@ def _sync_token_to_remote(token: str) -> tuple[bool, str]:
                 "fyers_app_id": config.fyers_app_id,
                 "fyers_secret_id": config.fyers_secret_id,
                 "fyers_access_token": token,
+                "fyers_refresh_token": config.fyers_refresh_token,
+                "fyers_pin": config.fyers_pin,
                 "data_source": "fyers",
             },
             timeout=12.0,
@@ -1489,11 +1549,15 @@ def _sync_token_to_remote(token: str) -> tuple[bool, str]:
 
 
 def _check_and_heal_remote_once() -> bool:
-    """Inspect remote /api/health and auto-push valid local Fyers token whenever remote is expired/reset."""
+    """Auto-renew expired local Fyers token via refresh_token+PIN and heal remote Quantminds site."""
     import os
 
     if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
         return False
+    if hub.fyers.token_expiry_error() and hub.fyers.can_auto_refresh:
+        renewed = hub.fyers.refresh_access_token()
+        if renewed:
+            _sync_token_to_remote(renewed)
     url = (config.remote_sync_url or "").strip().rstrip("/")
     key = (config.remote_admin_key or "").strip()
     tok = (config.fyers_access_token or "").strip()
@@ -1530,8 +1594,6 @@ async def _start_remote_sync_watchdog() -> None:
 
     if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
         return
-    if not (config.remote_sync_url and config.remote_admin_key):
-        return
 
     async def _loop() -> None:
         await asyncio.sleep(2.0)
@@ -1553,6 +1615,10 @@ async def save_fyers_config(body: FyersConfigRequest, request: Request) -> dict[
         config.fyers_redirect_uri = body.fyers_redirect_uri.strip()
     if body.fyers_access_token.strip():
         config.fyers_access_token = body.fyers_access_token.strip()
+    if body.fyers_refresh_token.strip():
+        config.fyers_refresh_token = body.fyers_refresh_token.strip()
+    if body.fyers_pin.strip():
+        config.fyers_pin = body.fyers_pin.strip()
     if body.data_source in ("fyers", "nse", "simulator"):
         config.data_source = body.data_source
     if body.poll_interval_seconds is not None:
@@ -1560,7 +1626,7 @@ async def save_fyers_config(body: FyersConfigRequest, request: Request) -> dict[
 
     config.save()
     hub.update_config(config)
-    if body.fyers_access_token.strip():
+    if body.fyers_access_token.strip() or body.fyers_refresh_token.strip() or body.fyers_pin.strip():
         await asyncio.to_thread(_sync_token_to_remote, config.fyers_access_token)
 
     profile: dict[str, Any] | None = None

@@ -44,6 +44,7 @@ def test_state_payoff_and_screener():
     assert state_res.status_code == 200
     data = state_res.json()
     assert data["active_index"] == "NIFTY"
+    assert data["lot_size"] == 65
     assert len(data["watchlist"]) == 6
     assert set(data["matrices"].keys()) == {
         "ratio",

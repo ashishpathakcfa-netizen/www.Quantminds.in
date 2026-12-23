@@ -29,6 +29,8 @@ class TradeEntry:
     pnl: float
     notes: str = ""
     created_at: str = ""
+    entry_time: str = ""
+    exit_time: str = ""
 
 
 class TradingJournalStore:
@@ -74,6 +76,11 @@ class TradingJournalStore:
             mult = 1 if side in ("BUY", "LONG") else -1
             pnl = round((exit_p - entry_p) * qty * mult, 2)
 
+        entry_time = str(payload.get("entry_time") or "").strip()
+        if not entry_time:
+            entry_time = datetime.now(IST).strftime("%d %b %I:%M:%S %p")
+        exit_time = str(payload.get("exit_time") or "").strip()
+
         entry = TradeEntry(
             id=uuid.uuid4().hex[:10],
             date=t_date,
@@ -86,10 +93,33 @@ class TradingJournalStore:
             pnl=pnl,
             notes=str(payload.get("notes") or "").strip(),
             created_at=datetime.now(IST).isoformat(),
+            entry_time=entry_time,
+            exit_time=exit_time,
         )
         self._trades.append(entry)
         self._save()
         return entry
+
+    def update_paper_trade_exit(
+        self,
+        pos_id: str,
+        *,
+        exit_price: float,
+        exit_time: str,
+        pnl: float,
+        notes: str | None = None,
+    ) -> TradeEntry | None:
+        tag = f"[PAPER #{pos_id}]"
+        for t in self._trades:
+            if tag in (t.notes or ""):
+                t.exit_price = round(float(exit_price), 2)
+                t.exit_time = exit_time
+                t.pnl = round(float(pnl), 2)
+                if notes:
+                    t.notes = notes
+                self._save()
+                return t
+        return None
 
     def delete_trade(self, trade_id: str) -> bool:
         before = len(self._trades)

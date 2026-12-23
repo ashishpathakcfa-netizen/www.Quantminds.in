@@ -142,3 +142,55 @@ def test_expired_fyers_jwt_detected_cleanly():
     assert msg is not None and "expired" in msg.lower()
     with pytest.raises(RuntimeError, match="expired"):
         fp.fetch_chain("NIFTY")
+
+
+def test_fyers_refresh_token_auto_renewal(monkeypatch):
+    import base64
+    import json
+    import app.providers.fyers_provider as fp_mod
+
+    header = base64.urlsafe_b64encode(b'{"alg":"HS256"}').rstrip(b"=").decode("ascii")
+    past_payload = base64.urlsafe_b64encode(json.dumps({"exp": 1700000000}).encode()).rstrip(b"=").decode("ascii")
+    future_payload = base64.urlsafe_b64encode(json.dumps({"exp": 2500000000}).encode()).rstrip(b"=").decode("ascii")
+    expired_jwt = f"{header}.{past_payload}.sig"
+    fresh_jwt = f"{header}.{future_payload}.sig"
+
+    cfg = RuntimeConfig(
+        fyers_app_id="MWTNB9IQ2Q-200",
+        fyers_secret_id="secret",
+        fyers_access_token=expired_jwt,
+        fyers_refresh_token="ref_tok_old",
+        fyers_pin="1234",
+        data_source="fyers",
+    )
+    monkeypatch.setattr(cfg, "save", lambda: None)
+    fp = FyersProvider(cfg)
+    assert fp.can_auto_refresh is True
+
+    monkeypatch.delenv("STRATDESK_DISABLE_FYERS_NETWORK", raising=False)
+    monkeypatch.setattr(fp, "start_stream", lambda: None)
+    monkeypatch.setattr(fp, "stop_stream", lambda: None)
+
+    class _FakeRes:
+        status_code = 200
+
+        def json(self):
+            return {"s": "ok", "access_token": fresh_jwt, "refresh_token": "ref_tok_new"}
+
+    captured = {}
+
+    def _fake_post(url, json=None, timeout=12.0):
+        captured["url"] = url
+        captured["json"] = json
+        return _FakeRes()
+
+    monkeypatch.setattr(fp_mod.httpx, "post", _fake_post)
+    out_tok = fp.refresh_access_token()
+    monkeypatch.setenv("STRATDESK_DISABLE_FYERS_NETWORK", "1")
+
+    assert out_tok == fresh_jwt
+    assert cfg.fyers_access_token == fresh_jwt
+    assert cfg.fyers_refresh_token == "ref_tok_new"
+    assert fp.token_expiry_error() is None
+    assert captured["json"]["grant_type"] == "refresh_token"
+    assert captured["json"]["pin"] == "1234"
