@@ -32,23 +32,14 @@
       flex-direction: column;
     }
 
-    /* Minimal Top Navigation Bar */
-    .qm-nav {
-      width: 100%;
-      max-width: none;
-      margin: 0;
-      padding: 20px 36px 10px;
-      display: flex;
-      align-items: center;
-      justify-content: flex-start;
-      gap: 16px;
-    }
     .qm-brand {
       display: inline-flex;
       align-items: center;
       gap: 12px;
+      margin-bottom: 14px;
       text-decoration: none;
       color: #ffffff;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
     }
     .qm-wordmark {
       font-family: "Plus Jakarta Sans", "Inter", sans-serif;
@@ -64,7 +55,7 @@
       max-width: none;
       flex: 1;
       margin: 0;
-      padding: 8px 36px 32px;
+      padding: 26px 36px 32px;
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(350px, 395px);
       gap: 32px;
@@ -360,22 +351,19 @@
   </style>
 </head>
 <body>
-  <header class="qm-nav">
-    <a href="/" class="qm-brand">
-      <svg viewBox="0 0 38 38" width="38" height="38" aria-hidden="true">
-        <circle cx="17.5" cy="17.5" r="13.5" fill="#0f172a" stroke="#10b981" stroke-width="3.4" />
-        <rect x="10.2" y="18.2" width="3.2" height="6.8" rx="1" fill="#ffffff" />
-        <rect x="15.9" y="14.2" width="3.2" height="10.8" rx="1" fill="#ffffff" />
-        <rect x="21.6" y="10.4" width="3.2" height="14.6" rx="1" fill="#ffffff" />
-        <path d="M22.2 22.2 L32 32" stroke="#10b981" stroke-width="3.6" stroke-linecap="round" />
-      </svg>
-      <div class="qm-wordmark">Quant<span>minds</span></div>
-    </a>
-  </header>
-
   <main class="qm-hero">
-    <!-- Upper-Centre Minimal Statement + 4 Features -->
+    <!-- Upper-Centre Brand + Minimal Statement + 4 Features -->
     <section class="qm-left-col">
+      <a href="/" class="qm-brand">
+        <svg viewBox="0 0 38 38" width="38" height="38" aria-hidden="true">
+          <circle cx="17.5" cy="17.5" r="13.5" fill="#0f172a" stroke="#10b981" stroke-width="3.4" />
+          <rect x="10.2" y="18.2" width="3.2" height="6.8" rx="1" fill="#ffffff" />
+          <rect x="15.9" y="14.2" width="3.2" height="10.8" rx="1" fill="#ffffff" />
+          <rect x="21.6" y="10.4" width="3.2" height="14.6" rx="1" fill="#ffffff" />
+          <path d="M22.2 22.2 L32 32" stroke="#10b981" stroke-width="3.6" stroke-linecap="round" />
+        </svg>
+        <div class="qm-wordmark">Quant<span>minds</span></div>
+      </a>
       <div class="qm-glass-hero">
         <h1 class="qm-h1">Disciplined tools for <strong>options</strong> traders</h1>
       </div>
