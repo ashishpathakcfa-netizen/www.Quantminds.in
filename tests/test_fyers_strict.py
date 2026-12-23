@@ -194,3 +194,6 @@ def test_fyers_refresh_token_auto_renewal(monkeypatch):
     assert fp.token_expiry_error() is None
     assert captured["json"]["grant_type"] == "refresh_token"
     assert captured["json"]["pin"] == "1234"
+    from app.providers.fyers_provider import _IPv4HTTPAdapter
+
+    assert isinstance(fp._client.service.session.get_adapter("https://api-t1.fyers.in"), _IPv4HTTPAdapter)

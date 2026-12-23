@@ -20,6 +20,15 @@ from typing import Any
 import httpx
 from fyers_apiv3 import fyersModel
 from fyers_apiv3.FyersWebsocket import data_ws
+from requests.adapters import HTTPAdapter
+
+
+class _IPv4HTTPAdapter(HTTPAdapter):
+    """Force outbound sockets onto IPv4 so ISPs with dynamic IPv6 don't trip Fyers IP whitelists."""
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs.setdefault("source_address", ("0.0.0.0", 0))
+        return super().init_poolmanager(*args, **kwargs)
 
 from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
 from app.strategies import ExpiryInfo, OptionChainSnapshot, StrikeData
@@ -232,6 +241,13 @@ class FyersProvider:
                 is_async=False,
                 log_path="",
             )
+            try:
+                if hasattr(self._client, "service") and hasattr(self._client.service, "session"):
+                    ipv4_adapter = _IPv4HTTPAdapter()
+                    self._client.service.session.mount("https://", ipv4_adapter)
+                    self._client.service.session.mount("http://", ipv4_adapter)
+            except Exception:
+                pass
             proxy_url = (self.config.fyers_order_proxy_url or "").strip()
             if proxy_url:
                 oc = fyersModel.FyersModel(

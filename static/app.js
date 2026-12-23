@@ -1994,6 +1994,15 @@ async function openPayoffInspector(
       : `<option value="paper">Paper Simulator (FYERS Disconnected)</option>`;
   }
 
+  const curBanner = document.getElementById("ptModeBanner");
+  const isLiveModeUi = !document.getElementById("ptModePaper")?.classList.contains("active");
+  if (curBanner && isLiveModeUi) {
+    curBanner.className = "obx-mode-banner live";
+    curBanner.innerHTML = p.can_trade_live
+      ? `⚡ <strong>LIVE MODE ACTIVE:</strong> Real orders will be sent to your connected FYERS broker (IPv4 / Order Relay ready).`
+      : `⚠️ <strong>FYERS DISCONNECTED:</strong> Connect your FYERS API (Profile → Fyers or 🔗 My Broker) to execute real orders.`;
+  }
+
   drawPayoffSvg(p.curve, p.spot, p.breakevens);
 
   document.getElementById("payoffModal").classList.remove("hidden");
@@ -3386,11 +3395,14 @@ function setupEventHandlers() {
     document.getElementById("ptModePaper")?.classList.toggle("active", _obxMode === "paper");
     document.getElementById("ptModeLive")?.classList.toggle("active", _obxMode === "live");
     const ban = document.getElementById("ptModeBanner");
+    const canLive = Boolean(_activeTradeSetup?.lastPayoff?.can_trade_live);
     if (ban) {
       ban.className = `obx-mode-banner ${_obxMode}`;
       ban.innerHTML =
         _obxMode === "live"
-          ? `⚠️ <strong>LIVE MODE ACTIVE:</strong> Real orders will be sent to your connected FYERS broker. Admin role or personal broker token required.`
+          ? canLive
+            ? `⚡ <strong>LIVE MODE ACTIVE:</strong> Real orders will be sent to your connected FYERS broker (IPv4 / Order Relay ready).`
+            : `⚠️ <strong>FYERS DISCONNECTED:</strong> Connect your FYERS API (Profile → Fyers or 🔗 My Broker) to execute real orders.`
           : `🧪 <strong>PAPER MODE ACTIVE:</strong> Simulated execution will log under Position → Paper Trade &amp; Trading Journal (no broker order placed).`;
     }
     const execBtn = document.getElementById("ptExecuteBasketBtn");
