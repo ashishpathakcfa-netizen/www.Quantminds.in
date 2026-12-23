@@ -20,7 +20,8 @@ from app.config import BASE_DIR
 
 USERS_PATH = BASE_DIR / "allowed_users.json"
 SESSION_COOKIE_NAME = "qm_session"
-SESSION_TTL_SECONDS = 7 * 24 * 3600
+SESSION_TTL_SECONDS = 400 * 24 * 3600  # 400 days (browser max), auto-renewed on visits
+REMEMBER_TTL_SECONDS = 10 * 365 * 24 * 3600  # 10 years device remember-me token
 OTP_TTL_SECONDS = 15 * 60
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
@@ -141,6 +142,29 @@ class UserAccessStore:
     def _effective_secret(self) -> str:
         return self._secret_override or self.signing_secret
 
+    def _default_passcode(self, email: str) -> str:
+        secret = self._effective_secret()
+        if not secret:
+            return _gen_passcode()
+        digest = hmac.new(
+            secret.encode("utf-8"),
+            f"passcode:{normalize_email(email)}".encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
+        val = int.from_bytes(digest[:4], "big") % 900000 + 100000
+        return f"{val}"
+
+    def _default_invite_token(self, email: str) -> str:
+        secret = self._effective_secret()
+        if not secret:
+            return secrets.token_urlsafe(24)
+        digest = hmac.new(
+            secret.encode("utf-8"),
+            f"invite:{normalize_email(email)}".encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
+        return _b64u_encode(digest[:24])
+
     def set_secret_override(self, secret: str) -> None:
         if secret and secret.strip():
             self._secret_override = secret.strip()
@@ -210,9 +234,9 @@ class UserAccessStore:
             name="Admin",
             role="admin",
             active=True,
-            passcode=_gen_passcode(),
+            passcode=self._default_passcode(email),
             password_hash=_hash_password(password) if password.strip() else "",
-            invite_token=secrets.token_urlsafe(24),
+            invite_token=self._default_invite_token(email),
             created_at=_now_iso(),
         )
         self.users[email] = user
@@ -264,9 +288,9 @@ class UserAccessStore:
             name=name.strip()[:60] if name else email.split("@", 1)[0],
             role=clean_role,
             active=bool(active),
-            passcode=_gen_passcode(),
+            passcode=self._default_passcode(email),
             password_hash=_hash_password(password) if password.strip() else "",
-            invite_token=secrets.token_urlsafe(24),
+            invite_token=self._default_invite_token(email),
             created_at=_now_iso(),
         )
         self.users[email] = user
@@ -377,7 +401,16 @@ class UserAccessStore:
         code: str = "",
         password: str = "",
         invite_token: str = "",
+        remember_token: str = "",
     ) -> AllowedUser:
+        if remember_token and remember_token.strip():
+            user = self.verify_remember_token(remember_token)
+            if not user or not user.active:
+                raise PermissionError("Saved browser session expired. Please sign in again.")
+            user.last_login_at = _now_iso()
+            self._save()
+            return user
+
         if invite_token and invite_token.strip():
             user = self.get_by_invite(invite_token)
             if not user or not user.active:
@@ -410,10 +443,11 @@ class UserAccessStore:
         self._save()
         return user
 
-    def create_session_token(self, user: AllowedUser, ttl: int = SESSION_TTL_SECONDS) -> str:
+    def _create_signed_token(self, user: AllowedUser, *, kind: str, ttl: int) -> str:
         payload = {
             "email": user.email,
             "role": user.role,
+            "kind": kind,
             "exp": int(time.time()) + ttl,
         }
         raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
@@ -425,7 +459,7 @@ class UserAccessStore:
         ).digest()
         return f"{body}.{_b64u_encode(sig)}"
 
-    def verify_session_token(self, token: str | None) -> AllowedUser | None:
+    def _verify_signed_token(self, token: str | None, *, expected_kind: str | None = None) -> AllowedUser | None:
         if not token or "." not in token:
             return None
         try:
@@ -439,6 +473,9 @@ class UserAccessStore:
             if not hmac.compare_digest(expected_sig, got_sig):
                 return None
             payload = json.loads(_b64u_decode(body).decode("utf-8"))
+            kind = str(payload.get("kind") or "session")
+            if expected_kind and kind != expected_kind:
+                return None
             if int(payload.get("exp") or 0) < int(time.time()):
                 return None
             email = normalize_email(str(payload.get("email") or ""))
@@ -448,6 +485,85 @@ class UserAccessStore:
             return user
         except Exception:
             return None
+
+    def create_session_token(self, user: AllowedUser, ttl: int = SESSION_TTL_SECONDS) -> str:
+        return self._create_signed_token(user, kind="session", ttl=ttl)
+
+    def verify_session_token(self, token: str | None) -> AllowedUser | None:
+        return self._verify_signed_token(token, expected_kind="session")
+
+    def create_remember_token(self, user: AllowedUser, ttl: int = REMEMBER_TTL_SECONDS) -> str:
+        return self._create_signed_token(user, kind="remember", ttl=ttl)
+
+    def verify_remember_token(self, token: str | None) -> AllowedUser | None:
+        return self._verify_signed_token(token, expected_kind="remember")
+
+    def export_sync_users(self) -> list[dict[str, Any]]:
+        """Serialize full user records (including hashed passwords) for cross-instance persistence."""
+        return [asdict(u) for u in self.users.values()]
+
+    def merge_sync_users(self, records: list[dict[str, Any]]) -> bool:
+        """Merge synced user records without wiping existing passwords or newer logins."""
+        changed = False
+        for raw in records or []:
+            email = normalize_email(str(raw.get("email") or ""))
+            if not email or not _EMAIL_RE.match(email):
+                continue
+            incoming_pw = str(raw.get("password_hash") or "")
+            incoming_login = str(raw.get("last_login_at") or "")
+            existing = self.users.get(email)
+            if not existing:
+                self.users[email] = AllowedUser(
+                    email=email,
+                    name=str(raw.get("name") or ""),
+                    role="admin" if raw.get("role") == "admin" else "member",
+                    active=bool(raw.get("active", True)),
+                    passcode=str(raw.get("passcode") or self._default_passcode(email)),
+                    password_hash=incoming_pw,
+                    invite_token=str(raw.get("invite_token") or self._default_invite_token(email)),
+                    created_at=str(raw.get("created_at") or _now_iso()),
+                    last_login_at=incoming_login,
+                    broker=str(raw.get("broker") or ""),
+                    broker_app_id=str(raw.get("broker_app_id") or ""),
+                    broker_secret_id=str(raw.get("broker_secret_id") or ""),
+                    broker_access_token=str(raw.get("broker_access_token") or ""),
+                    broker_redirect_uri=str(raw.get("broker_redirect_uri") or ""),
+                )
+                changed = True
+                continue
+
+            # Preserve deterministic or explicitly saved secrets/login state across ephemeral restarts.
+            incoming_is_newer = bool(incoming_login and incoming_login > (existing.last_login_at or ""))
+            if incoming_pw and (not existing.password_hash or incoming_is_newer):
+                if existing.password_hash != incoming_pw:
+                    existing.password_hash = incoming_pw
+                    changed = True
+            if raw.get("passcode") and (incoming_is_newer or not existing.last_login_at):
+                if existing.passcode != str(raw["passcode"]):
+                    existing.passcode = str(raw["passcode"])
+                    changed = True
+            if raw.get("invite_token") and (incoming_is_newer or not existing.last_login_at):
+                if existing.invite_token != str(raw["invite_token"]):
+                    existing.invite_token = str(raw["invite_token"])
+                    changed = True
+            if raw.get("broker") and (not existing.broker_access_token or incoming_is_newer):
+                for attr, key in (
+                    ("broker", "broker"),
+                    ("broker_app_id", "broker_app_id"),
+                    ("broker_secret_id", "broker_secret_id"),
+                    ("broker_access_token", "broker_access_token"),
+                    ("broker_redirect_uri", "broker_redirect_uri"),
+                ):
+                    val = str(raw.get(key) or "")
+                    if val and getattr(existing, attr) != val:
+                        setattr(existing, attr, val)
+                        changed = True
+            if incoming_is_newer:
+                existing.last_login_at = incoming_login
+                changed = True
+        if changed:
+            self._save()
+        return changed
 
 
 def send_access_email(

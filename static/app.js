@@ -2842,6 +2842,7 @@ function setupEventHandlers() {
   document.getElementById("usersAccessBtn")?.addEventListener("click", openUsersModal);
 
   document.getElementById("authLogoutBtn")?.addEventListener("click", async () => {
+    try { localStorage.removeItem("qm_remember_token"); } catch (_e) {}
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.replace("/login");
   });

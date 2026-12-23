@@ -202,17 +202,28 @@ def _is_https_request(request: Request) -> bool:
     return proto == "https"
 
 
+def _cookie_domain(request: Request) -> str | None:
+    host = (request.headers.get("host") or request.url.hostname or "").split(":", 1)[0].strip().lower()
+    if host == "quantminds.in" or host.endswith(".quantminds.in"):
+        return ".quantminds.in"
+    return None
+
+
 def _set_session_cookie(response: Response, request: Request, user: AllowedUser) -> None:
     token = users.create_session_token(user)
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=token,
-        max_age=SESSION_TTL_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=_is_https_request(request),
-        path="/",
-    )
+    cookie_kwargs: dict[str, Any] = {
+        "key": SESSION_COOKIE_NAME,
+        "value": token,
+        "max_age": SESSION_TTL_SECONDS,
+        "httponly": True,
+        "samesite": "lax",
+        "secure": _is_https_request(request),
+        "path": "/",
+    }
+    domain = _cookie_domain(request)
+    if domain:
+        cookie_kwargs["domain"] = domain
+    response.set_cookie(**cookie_kwargs)
 
 
 @app.middleware("http")
@@ -345,6 +356,8 @@ class AuthVerifyRequest(BaseModel):
     code: str = ""
     password: str = ""
     invite_token: str = ""
+    remember_token: str = ""
+    remember: bool = True
 
 
 class SetPasswordRequest(BaseModel):
@@ -530,19 +543,27 @@ async def root(request: Request) -> HTMLResponse:
     )
     supplied_key = (request.query_params.get("admin_key") or "").strip()
     if config.admin_key and supplied_key == config.admin_key and config.admin_email:
-        adm_user = users.ensure_admin_email(config.admin_email)
+        adm_user = users.ensure_admin_email(config.admin_email, password=config.admin_password)
         if adm_user:
             _set_session_cookie(resp, request, adm_user)
+            return resp
+    session_user = _current_session_user(request)
+    if session_user:
+        _set_session_cookie(resp, request, session_user)
     return resp
 
 
 @app.get("/chart", response_class=HTMLResponse)
-async def chart_terminal_page() -> HTMLResponse:
+async def chart_terminal_page(request: Request) -> HTMLResponse:
     chart_file = STATIC_DIR / "chart.html"
-    return HTMLResponse(
+    resp = HTMLResponse(
         chart_file.read_text(encoding="utf-8"),
         headers={"Cache-Control": "no-store"},
     )
+    session_user = _current_session_user(request)
+    if session_user:
+        _set_session_cookie(resp, request, session_user)
+    return resp
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -555,26 +576,31 @@ async def login_page() -> HTMLResponse:
 
 
 @app.get("/api/auth/session")
-async def auth_session(request: Request) -> dict[str, Any]:
+async def auth_session(request: Request) -> JSONResponse:
     user = _current_session_user(request)
-    return {
-        "require_auth": config.require_auth,
-        "authenticated": bool(user),
-        "is_admin": _is_admin_authorized(request),
-        "user": (
-            {
-                "email": user.email,
-                "name": user.name or user.email.split("@", 1)[0],
-                "role": user.role,
-                "has_password": bool(user.password_hash),
-                "broker": user.broker_summary(),
-            }
-            if user
-            else None
-        ),
-        "smtp_configured": bool(config.smtp_host and config.smtp_user and config.smtp_pass),
-        "site_url": config.site_url,
-    }
+    resp = JSONResponse(
+        content={
+            "require_auth": config.require_auth,
+            "authenticated": bool(user),
+            "is_admin": _is_admin_authorized(request),
+            "user": (
+                {
+                    "email": user.email,
+                    "name": user.name or user.email.split("@", 1)[0],
+                    "role": user.role,
+                    "has_password": bool(user.password_hash),
+                    "broker": user.broker_summary(),
+                }
+                if user
+                else None
+            ),
+            "smtp_configured": bool(config.smtp_host and config.smtp_user and config.smtp_pass),
+            "site_url": config.site_url,
+        }
+    )
+    if user:
+        _set_session_cookie(resp, request, user)
+    return resp
 
 
 @app.post("/api/auth/request-code")
@@ -621,6 +647,7 @@ async def auth_verify(body: AuthVerifyRequest, request: Request) -> JSONResponse
             code=body.code,
             password=body.password,
             invite_token=body.invite_token,
+            remember_token=body.remember_token,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -630,6 +657,7 @@ async def auth_verify(body: AuthVerifyRequest, request: Request) -> JSONResponse
     resp = JSONResponse(
         content={
             "ok": True,
+            "remember_token": users.create_remember_token(user) if body.remember else "",
             "user": {
                 "email": user.email,
                 "name": user.name or user.email.split("@", 1)[0],
@@ -644,15 +672,22 @@ async def auth_verify(body: AuthVerifyRequest, request: Request) -> JSONResponse
 
 
 @app.post("/api/auth/set-password")
-async def auth_set_password(body: SetPasswordRequest, request: Request) -> dict[str, Any]:
+async def auth_set_password(body: SetPasswordRequest, request: Request) -> JSONResponse:
     user = _current_session_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Sign in first to set your password.")
     pw = body.password.strip()
     if len(pw) < 4:
         raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
-    users.update_user(user.email, password=pw)
-    return {"ok": True}
+    updated = users.update_user(user.email, password=pw)
+    resp = JSONResponse(
+        content={
+            "ok": True,
+            "remember_token": users.create_remember_token(updated),
+        }
+    )
+    _set_session_cookie(resp, request, updated)
+    return resp
 
 
 @app.post("/api/auth/change-password")
@@ -675,6 +710,7 @@ async def auth_change_password(body: ChangePasswordRequest, request: Request) ->
     resp = JSONResponse(
         content={
             "ok": True,
+            "remember_token": users.create_remember_token(updated),
             "user": {
                 "email": updated.email,
                 "name": updated.name or updated.email.split("@", 1)[0],
@@ -833,10 +869,30 @@ async def user_broker_fyers_callback(
 
 
 @app.post("/api/auth/logout")
-async def auth_logout() -> JSONResponse:
+async def auth_logout(request: Request) -> JSONResponse:
     resp = JSONResponse(content={"ok": True})
+    domain = _cookie_domain(request)
+    if domain:
+        resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/", domain=domain)
     resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
     return resp
+
+
+@app.get("/api/admin/users/sync")
+async def admin_export_users_sync(request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    return {"ok": True, "users": users.export_sync_users()}
+
+
+@app.post("/api/admin/users/sync")
+async def admin_import_users_sync(request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    body = await request.json()
+    records = body.get("users") if isinstance(body, dict) else []
+    users.merge_sync_users(records if isinstance(records, list) else [])
+    if config.admin_email:
+        users.ensure_admin_email(config.admin_email, password=config.admin_password)
+    return {"ok": True, "count": len(users.users), "users": users.export_sync_users()}
 
 
 @app.get("/api/admin/users")
@@ -1783,6 +1839,55 @@ def _sync_token_to_remote(token: str) -> tuple[bool, str]:
         return False, f"Remote sync skipped: {exc}"
 
 
+def _sync_users_with_remote(url: str, key: str) -> None:
+    """Keep durable local allowlist/passwords synchronized with remote ephemeral cloud deployments."""
+    import httpx
+
+    try:
+        r = httpx.get(f"{url}/api/admin/users/sync", headers={"X-Admin-Key": key}, timeout=8.0)
+        if r.status_code != 200:
+            return
+        remote_list = r.json().get("users") or []
+        if not isinstance(remote_list, list):
+            return
+        remote_by_email = {
+            str(u.get("email") or "").strip().lower(): u
+            for u in remote_list
+            if isinstance(u, dict) and u.get("email")
+        }
+        # Merge any newer password/user updates made directly on the remote site into local store first
+        users.merge_sync_users(remote_list)
+
+        # Push local records back if remote lost passwords, invited users, or fresher state on restart
+        needs_push = False
+        for email, u in users.users.items():
+            rem = remote_by_email.get(email)
+            if not rem:
+                needs_push = True
+                break
+            if u.password_hash and rem.get("password_hash") != u.password_hash:
+                needs_push = True
+                break
+            if u.passcode and rem.get("passcode") != u.passcode:
+                needs_push = True
+                break
+            if u.invite_token and rem.get("invite_token") != u.invite_token:
+                needs_push = True
+                break
+            if u.broker_access_token and rem.get("broker_access_token") != u.broker_access_token:
+                needs_push = True
+                break
+        if needs_push:
+            httpx.post(
+                f"{url}/api/admin/users/sync",
+                headers={"X-Admin-Key": key},
+                json={"users": users.export_sync_users()},
+                timeout=8.0,
+            )
+    except Exception:
+        pass
+
+
 def _check_and_heal_remote_once() -> bool:
     """Auto-renew expired local Fyers token via refresh_token+PIN and heal remote Quantminds site."""
     import os
@@ -1795,6 +1900,8 @@ def _check_and_heal_remote_once() -> bool:
             _sync_token_to_remote(renewed)
     url = (config.remote_sync_url or "").strip().rstrip("/")
     key = (config.remote_admin_key or "").strip()
+    if url and key and "localhost" not in url and "127.0.0.1" not in url:
+        _sync_users_with_remote(url, key)
     tok = (config.fyers_access_token or "").strip()
     if not url or not key or not tok or "localhost" in url or "127.0.0.1" in url:
         return False

@@ -181,3 +181,72 @@ def test_email_access_gate_invite_and_revoke(monkeypatch, tmp_path):
         "/api/auth/verify",
         json={"email": "otpuser@gmail.com", "password": "BrandNewPassword"},
     ).status_code == 200
+
+
+def test_permanent_auto_login_deterministic_and_sync(monkeypatch, tmp_path):
+    cfg, store = _setup_auth_app(monkeypatch, tmp_path)
+    adm1 = store.get_user("owner@quantminds.in")
+    assert adm1 is not None
+
+    # 1. Fresh store on a restarted host with same secret_override produces identical passcode & invite token
+    fresh_store = UserAccessStore(path=tmp_path / "fresh_allowed_users.json", secret_override=cfg.auth_secret)
+    adm2 = fresh_store.ensure_admin_email(cfg.admin_email)
+    assert adm2 is not None
+    assert adm2.passcode == adm1.passcode
+    assert adm2.invite_token == adm1.invite_token
+
+    # 2. Quantminds apex/www cookie sharing + remember_token auto-login + logout revocation
+    client = TestClient(main_mod.app, base_url="https://quantminds.in")
+    r_login = client.post(
+        "/api/auth/verify",
+        json={"invite_token": adm1.invite_token, "remember": True},
+    )
+    assert r_login.status_code == 200
+    remember_tok = r_login.json()["remember_token"]
+    assert remember_tok
+    set_cookie_hdr = r_login.headers.get("set-cookie", "")
+    assert "Domain=.quantminds.in" in set_cookie_hdr
+    assert f"Max-Age={400 * 24 * 3600}" in set_cookie_hdr
+
+    # Sliding cookie renewal across apex -> www.quantminds.in
+    r_sess = client.get("https://www.quantminds.in/api/auth/session")
+    assert r_sess.status_code == 200
+    assert r_sess.json()["authenticated"] is True
+    assert "Domain=.quantminds.in" in r_sess.headers.get("set-cookie", "")
+
+    # Auto-login from a clean client using stored remember_token
+    auto_client = TestClient(main_mod.app, base_url="https://www.quantminds.in")
+    r_auto = auto_client.post(
+        "/api/auth/verify",
+        json={"remember_token": remember_tok},
+    )
+    assert r_auto.status_code == 200
+    assert r_auto.json()["user"]["email"] == "owner@quantminds.in"
+
+    # Explicit logout clears cookie on .quantminds.in
+    r_out = client.post("https://www.quantminds.in/api/auth/logout")
+    assert r_out.status_code == 200
+    assert client.get("https://www.quantminds.in/api/auth/session").json()["authenticated"] is False
+
+    # Re-auth client for sync export test
+    client.post("/api/auth/verify", json={"invite_token": adm1.invite_token, "remember": True})
+
+    # 3. Sync export & merge restores saved passwords and extra members across restarts
+    client.post("/api/auth/set-password", json={"password": "PermanentOwnerPass99"})
+    client.post(
+        "/api/admin/users",
+        headers={"X-Admin-Key": "secret-admin-key"},
+        json={"email": "member.sync@gmail.com", "role": "member", "password": "MemberPass88"},
+    )
+    exported = client.get("/api/admin/users/sync", headers={"X-Admin-Key": "secret-admin-key"}).json()["users"]
+
+    # Simulate wiped remote instance
+    monkeypatch.setattr(main_mod, "users", fresh_store)
+    r_sync = client.post(
+        "/api/admin/users/sync",
+        headers={"X-Admin-Key": "secret-admin-key"},
+        json={"users": exported},
+    )
+    assert r_sync.status_code == 200
+    assert fresh_store.verify_credentials(raw_email="owner@quantminds.in", password="PermanentOwnerPass99").email == "owner@quantminds.in"
+    assert fresh_store.verify_credentials(raw_email="member.sync@gmail.com", password="MemberPass88").email == "member.sync@gmail.com"

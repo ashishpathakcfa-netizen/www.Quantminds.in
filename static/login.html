@@ -231,6 +231,23 @@
     }
     .qm-btn-primary:hover { background: var(--accent-hover); }
 
+    .qm-remember {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 2px 0 10px;
+      font-size: 11.5px;
+      color: var(--slate-200);
+      cursor: pointer;
+      user-select: none;
+    }
+    .qm-remember input[type="checkbox"] {
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+    }
+
     .qm-sep-lbl {
       display: flex;
       align-items: center;
@@ -399,19 +416,24 @@
         <h2 class="qm-card-h2">Quantminds Portal</h2>
         <p class="qm-card-sub">Sign in with email &amp; password or 6-digit code.</p>
 
-        <form id="loginForm" autocomplete="off">
+        <form id="loginForm">
           <div class="qm-field">
             <label for="emailInput">Email</label>
-            <input id="emailInput" name="qm_email" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="off" readonly onfocus="this.removeAttribute('readonly');" required />
+            <input id="emailInput" name="email" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="username" required />
           </div>
 
           <div class="qm-field">
             <label for="secretInput">Password / 6-Digit Code</label>
             <div class="qm-input-wrap">
-              <input id="secretInput" name="qm_passcode" class="qm-input" type="password" placeholder="Password or 6-digit code" autocomplete="off" readonly onfocus="this.removeAttribute('readonly');" />
+              <input id="secretInput" name="password" class="qm-input" type="password" placeholder="Password or 6-digit code" autocomplete="current-password" />
               <button id="togglePwBtn" class="qm-mini-btn" type="button" title="Show / Hide">👁</button>
             </div>
           </div>
+
+          <label class="qm-remember">
+            <input id="rememberMeCheck" type="checkbox" checked />
+            <span>Keep me logged in permanently on this browser</span>
+          </label>
 
           <button id="signInBtn" class="qm-btn-primary" type="submit">Sign In</button>
         </form>
@@ -512,6 +534,18 @@
     setTimeout(_scrubNonEmailAutofill, 150);
     setTimeout(_scrubNonEmailAutofill, 600);
 
+    const REMEMBER_KEY = "qm_remember_token";
+    function _saveRememberToken(token, forceKeep) {
+      try {
+        const keep = forceKeep !== undefined ? forceKeep : Boolean(document.getElementById("rememberMeCheck")?.checked);
+        if (keep && token) {
+          localStorage.setItem(REMEMBER_KEY, token);
+        } else if (!keep) {
+          localStorage.removeItem(REMEMBER_KEY);
+        }
+      } catch (_e) {}
+    }
+
     function showMsg(text, ok) {
       msgEl.textContent = text;
       msgEl.className = "qm-msg show " + (ok ? "ok" : "err");
@@ -600,6 +634,7 @@
           showMsg(body.detail || "Unable to update password.", false);
           return;
         }
+        _saveRememberToken(body.remember_token);
         showMsg("Password updated. Entering Quantminds...", true);
         window.location.replace(nextUrl);
       } catch (err) {
@@ -643,6 +678,7 @@
         showMsg(body.detail || "Unable to save password.", false);
         return;
       }
+      _saveRememberToken(body.remember_token);
       showMsg("Password saved. Entering Quantminds...", true);
       window.location.replace(nextUrl);
     });
@@ -657,13 +693,14 @@
         const res = await fetch("/api/auth/verify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ invite_token: token }),
+          body: JSON.stringify({ invite_token: token, remember: true }),
         });
         const body = await res.json();
         if (!res.ok) {
           showMsg(body.detail || "Invalid or revoked link.", false);
           return;
         }
+        _saveRememberToken(body.remember_token, true);
         showPostOtpPasswordPrompt(body.user, !body.user?.has_password);
       } catch (err) {
         showMsg("Unable to verify link.", false);
@@ -673,6 +710,7 @@
     async function submitSignIn() {
       const email = emailEl.value.trim();
       const val = secretEl.value.trim();
+      const remember = Boolean(document.getElementById("rememberMeCheck")?.checked);
       if (!email || !val) {
         showMsg("Enter email and password or code.", false);
         return;
@@ -681,13 +719,14 @@
         const res = await fetch("/api/auth/verify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password: val, code: val }),
+          body: JSON.stringify({ email, password: val, code: val, remember }),
         });
         const body = await res.json();
         if (!res.ok) {
           showMsg(body.detail || "Invalid credentials.", false);
           return;
         }
+        _saveRememberToken(body.remember_token, remember);
         await saveSelectedBrokerIfFilled();
         const usedSixDigitCode = /^\d{6}$/.test(val);
         showPostOtpPasswordPrompt(body.user, usedSixDigitCode);
@@ -706,15 +745,38 @@
       await submitSignIn();
     });
 
+    async function _trySessionOrAutoLogin() {
+      try {
+        const r = await fetch("/api/auth/session");
+        const s = await r.json();
+        if (!s.require_auth || s.authenticated) {
+          window.location.replace(nextUrl);
+          return;
+        }
+        const savedTok = localStorage.getItem(REMEMBER_KEY);
+        if (savedTok) {
+          showMsg("Signing in automatically...", true);
+          const ar = await fetch("/api/auth/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ remember_token: savedTok, remember: true }),
+          });
+          if (ar.ok) {
+            const ab = await ar.json();
+            _saveRememberToken(ab.remember_token || savedTok, true);
+            window.location.replace(nextUrl);
+            return;
+          }
+          localStorage.removeItem(REMEMBER_KEY);
+          msgEl.className = "qm-msg";
+        }
+      } catch (_e) {}
+    }
+
     if (inviteToken) {
       completeInvite(inviteToken);
     } else {
-      fetch("/api/auth/session")
-        .then((r) => r.json())
-        .then((s) => {
-          if (!s.require_auth || s.authenticated) window.location.replace(nextUrl);
-        })
-        .catch(() => {});
+      _trySessionOrAutoLogin();
     }
   </script>
 </body>
