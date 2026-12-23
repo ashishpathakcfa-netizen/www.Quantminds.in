@@ -26,8 +26,8 @@
       font-family: "Inter", system-ui, -apple-system, sans-serif;
       color: #f8fafc;
       background:
-        linear-gradient(105deg, rgba(15, 23, 42, 0.56) 0%, rgba(15, 23, 42, 0.36) 52%, rgba(15, 23, 42, 0.66) 100%),
-        url("/static/hero-desk.jpg?v=4") center / cover no-repeat fixed #1e293b;
+        linear-gradient(105deg, rgba(15, 23, 42, 0.52) 0%, rgba(15, 23, 42, 0.30) 54%, rgba(15, 23, 42, 0.64) 100%),
+        url("/static/hero-desk.jpg?v=5") center / cover no-repeat fixed #1e293b;
       display: flex;
       flex-direction: column;
     }
@@ -35,9 +35,9 @@
     /* Minimal Top Navigation Bar */
     .qm-nav {
       width: 100%;
-      max-width: 1260px;
-      margin: 0 auto;
-      padding: 20px 28px;
+      max-width: none;
+      margin: 0;
+      padding: 20px 36px 10px;
       display: flex;
       align-items: center;
       justify-content: flex-start;
@@ -46,43 +46,56 @@
     .qm-brand {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       text-decoration: none;
       color: #ffffff;
     }
     .qm-wordmark {
       font-family: "Plus Jakarta Sans", "Inter", sans-serif;
-      font-size: 20px;
+      font-size: 26px;
       font-weight: 700;
       letter-spacing: -0.02em;
     }
     .qm-wordmark span { color: var(--mint); }
 
-    /* Centered Editorial Stage */
+    /* Full-Width Editorial Stage (Upper-Centre Headline + Far-Right Login Window) */
     .qm-hero {
       width: 100%;
-      max-width: 1260px;
-      margin: auto;
-      padding: 16px 28px 36px;
+      max-width: none;
+      flex: 1;
+      margin: 0;
+      padding: 8px 36px 32px;
       display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(350px, 410px);
-      gap: 44px;
-      align-items: center;
+      grid-template-columns: minmax(0, 1fr) minmax(350px, 395px);
+      gap: 32px;
+      align-items: stretch;
     }
 
-    /* SMB Capital style frosted centered glass headline box */
+    .qm-left-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding-top: 6px;
+      width: 100%;
+    }
+
+    /* Centered Upper Headline Box */
     .qm-glass-hero {
       background: rgba(15, 23, 42, 0.44);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       border: 1px solid rgba(255, 255, 255, 0.16);
-      padding: 34px 36px;
+      padding: 24px 36px;
       border-radius: 6px;
-      margin-bottom: 18px;
+      margin-bottom: 14px;
+      text-align: center;
+      max-width: 720px;
+      width: 100%;
     }
     .qm-h1 {
       font-family: "Plus Jakarta Sans", "Inter", sans-serif;
-      font-size: clamp(28px, 3.3vw, 40px);
+      font-size: clamp(26px, 3vw, 38px);
       font-weight: 300;
       line-height: 1.24;
       letter-spacing: -0.015em;
@@ -96,6 +109,8 @@
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 10px;
+      max-width: 720px;
+      width: 100%;
     }
     .qm-feat-card {
       background: rgba(15, 23, 42, 0.54);
@@ -118,6 +133,10 @@
 
     /* Right Minimal Auth Card */
     .qm-auth-card {
+      justify-self: end;
+      align-self: center;
+      width: 100%;
+      max-width: 395px;
       background: rgba(15, 23, 42, 0.88);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
@@ -343,7 +362,7 @@
 <body>
   <header class="qm-nav">
     <a href="/" class="qm-brand">
-      <svg viewBox="0 0 38 38" width="28" height="28" aria-hidden="true">
+      <svg viewBox="0 0 38 38" width="38" height="38" aria-hidden="true">
         <circle cx="17.5" cy="17.5" r="13.5" fill="#0f172a" stroke="#10b981" stroke-width="3.4" />
         <rect x="10.2" y="18.2" width="3.2" height="6.8" rx="1" fill="#ffffff" />
         <rect x="15.9" y="14.2" width="3.2" height="10.8" rx="1" fill="#ffffff" />
@@ -355,10 +374,10 @@
   </header>
 
   <main class="qm-hero">
-    <!-- Left Minimal Institutional Statement + 4 Features -->
-    <section>
+    <!-- Upper-Centre Minimal Statement + 4 Features -->
+    <section class="qm-left-col">
       <div class="qm-glass-hero">
-        <h1 class="qm-h1">Disciplined tools for <strong>options &amp; flow</strong> traders</h1>
+        <h1 class="qm-h1">Disciplined tools for <strong>options</strong> traders</h1>
       </div>
 
       <div id="features" class="qm-feature-grid">
@@ -392,16 +411,16 @@
         <h2 class="qm-card-h2">Quantminds Portal</h2>
         <p class="qm-card-sub">Sign in with email &amp; password or 6-digit code.</p>
 
-        <form id="loginForm">
+        <form id="loginForm" autocomplete="off">
           <div class="qm-field">
             <label for="emailInput">Email</label>
-            <input id="emailInput" name="email" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="email" required />
+            <input id="emailInput" name="qm_email" class="qm-input" type="email" placeholder="ashish@quantminds.in" autocomplete="off" readonly onfocus="this.removeAttribute('readonly');" required />
           </div>
 
           <div class="qm-field">
             <label for="secretInput">Password / 6-Digit Code</label>
             <div class="qm-input-wrap">
-              <input id="secretInput" class="qm-input" type="password" placeholder="Password or 6-digit code" autocomplete="current-password" />
+              <input id="secretInput" name="qm_passcode" class="qm-input" type="password" placeholder="Password or 6-digit code" autocomplete="off" readonly onfocus="this.removeAttribute('readonly');" />
               <button id="togglePwBtn" class="qm-mini-btn" type="button" title="Show / Hide">👁</button>
             </div>
           </div>
