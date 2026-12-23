@@ -5609,3 +5609,428 @@ html[data-theme="dark"] .cop-net-round {
   background: #059669;
   border-color: #059669;
 }
+
+/* INSTITUTIONAL ORDER PLACING BOX (.obx-modal-card) */
+.modal-card.modal-wide.obx-modal-card {
+  max-width: 790px;
+  width: 96vw;
+  background: #171c28;
+  color: #e2e8f0;
+  border: 1px solid #2b354b;
+  border-radius: 12px;
+  padding: 16px 18px 15px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.58);
+}
+
+.obx-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #262f42;
+}
+.obx-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.01em;
+}
+.obx-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-weight: 500;
+}
+.obx-close {
+  width: 28px;
+  height: 28px;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  background: #232a3b;
+  color: #cbd5e1;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.obx-close:hover {
+  background: #334155;
+  color: #ffffff;
+}
+
+.obx-controls-grid {
+  display: grid;
+  grid-template-columns: auto 1.25fr 1.15fr 0.95fr;
+  gap: 12px;
+  align-items: end;
+  padding: 12px 0;
+}
+@media (max-width: 720px) {
+  .obx-controls-grid { grid-template-columns: 1fr 1fr; }
+}
+.obx-ctrl {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.obx-ctrl-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+.obx-mode-pills {
+  display: inline-flex;
+  gap: 6px;
+}
+.obx-mode-btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  border: 1px solid #334155;
+  background: #1e2534;
+  color: #cbd5e1;
+  transition: all 0.14s ease;
+}
+.obx-mode-btn.paper.active {
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+.obx-mode-btn.live.active {
+  border-color: #fb7185;
+  background: #f87171;
+  color: #ffffff;
+}
+.obx-select {
+  height: 34px;
+  border: 1px solid #334155;
+  border-radius: 7px;
+  background: #1e2534;
+  color: #f1f5f9;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+}
+.obx-lots-box {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  border: 1px solid #334155;
+  border-radius: 7px;
+  background: #1e2534;
+  overflow: hidden;
+}
+.obx-lots-box input {
+  width: 100%;
+  min-width: 44px;
+  border: none;
+  background: transparent;
+  color: #f8fafc;
+  text-align: center;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  font-weight: 700;
+  outline: none;
+}
+.obx-step,
+.obx-tstep {
+  width: 30px;
+  height: 100%;
+  border: none;
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.obx-step:hover,
+.obx-tstep:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.obx-mode-banner {
+  margin: 0 -18px 12px;
+  padding: 8px 18px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-top: 1px solid;
+  border-bottom: 1px solid;
+}
+.obx-mode-banner.live {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.3);
+  color: #fca5a5;
+}
+.obx-mode-banner.paper {
+  background: rgba(16, 185, 129, 0.13);
+  border-color: rgba(52, 211, 153, 0.28);
+  color: #6ee7b7;
+}
+
+.obx-exec-panel {
+  display: grid;
+  grid-template-columns: 1fr 205px;
+  gap: 14px;
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #262f42;
+}
+@media (max-width: 720px) {
+  .obx-exec-panel { grid-template-columns: 1fr; }
+}
+.obx-legs-wrap {
+  overflow-x: auto;
+}
+.obx-legs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.obx-legs-table th {
+  text-align: left;
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+  letter-spacing: 0.04em;
+  padding: 4px 6px 8px;
+  border-bottom: 1px solid #242d40;
+}
+.obx-legs-table th.num,
+.obx-legs-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.obx-legs-table td {
+  padding: 7px 6px;
+  border-bottom: 1px solid #1f2738;
+  color: #e2e8f0;
+  vertical-align: middle;
+}
+.obx-legs-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.obx-ord-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+.obx-ord-tag.hedge { color: #38bdf8; }
+.obx-ord-tag.short { color: #fbbf24; }
+.obx-side-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+.obx-side-pill.buy {
+  background: rgba(16, 185, 129, 0.22);
+  color: #4ade80;
+}
+.obx-side-pill.sell {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+.obx-contract-name {
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.01em;
+}
+
+.obx-price-box {
+  background: #121621;
+  border: 1px solid #283247;
+  border-radius: 9px;
+  padding: 12px 12px 10px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.obx-price-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+}
+.obx-price-sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: #64748b;
+}
+.obx-target-stepper {
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  border: 1px solid #334155;
+  border-radius: 7px;
+  background: #1b2232;
+  overflow: hidden;
+  margin: 2px 0;
+}
+.obx-target-stepper input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #fbbf24;
+  text-align: center;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 14px;
+  font-weight: 800;
+  outline: none;
+}
+.obx-live-reset {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: "JetBrains Mono", monospace;
+  cursor: pointer;
+}
+.obx-live-reset:hover { color: #f8fafc; text-decoration: underline; }
+.obx-live-reset.is-target { color: #fbbf24; }
+
+.obx-summary-box {
+  margin-top: 12px;
+  background: #121621;
+  border: 1px solid #283247;
+  border-radius: 9px;
+  padding: 11px 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 11px 16px;
+}
+@media (max-width: 720px) {
+  .obx-summary-box { grid-template-columns: 1fr 1fr; }
+}
+.obx-sum-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.obx-sum-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.obx-sum-val {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+.obx-sum-val.debit { color: #f87171; }
+.obx-sum-val.credit { color: #4ade80; }
+.obx-sum-val.amber { color: #fbbf24; }
+.obx-sum-val.green { color: #4ade80; }
+.obx-sum-val.cyan { color: #38bdf8; }
+.obx-sum-sub {
+  font-size: 10.5px;
+  color: #94a3b8;
+  font-family: "JetBrains Mono", monospace;
+}
+
+.obx-payoff-drawer {
+  margin-top: 10px;
+}
+.obx-payoff-drawer .payoff-chart-wrap {
+  background: #121621;
+  border-color: #283247;
+}
+.obx-modal-card .payoff-confirm-box.obx-confirm {
+  margin-top: 10px;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #ecfdf5;
+}
+.obx-modal-card .fyers-feedback {
+  margin-top: 10px;
+}
+
+.obx-footer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #262f42;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.obx-footer-left,
+.obx-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.obx-btn-ghost {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #334155;
+  border-radius: 7px;
+  background: #1c2333;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.obx-btn-ghost:hover {
+  background: #273147;
+  color: #ffffff;
+}
+.obx-btn-close {
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid #3b465e;
+  border-radius: 7px;
+  background: #232a3b;
+  color: #e2e8f0;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.obx-btn-close:hover {
+  background: #334155;
+}
+.obx-btn-exec {
+  height: 34px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 7px;
+  background: #4ade80;
+  color: #052e16;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.12s, transform 0.08s;
+}
+.obx-btn-exec:hover {
+  background: #22c55e;
+}
+.obx-btn-exec:active {
+  transform: scale(0.98);
+}

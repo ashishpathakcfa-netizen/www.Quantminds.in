@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261223a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261223b" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -1538,73 +1538,119 @@
 
   <div id="strategyAlertToast" class="strategy-alert-toast hidden"></div>
 
-  <!-- PAYOFF & LIVE COMBINATION TRADE MODAL -->
+  <!-- ORDER PLACING BOX / PAYOFF & LIVE COMBINATION EXECUTION MODAL -->
   <div id="payoffModal" class="modal-backdrop hidden">
-    <div class="modal-card modal-wide">
-      <div class="modal-head">
+    <div class="modal-card modal-wide obx-modal-card">
+      <div class="obx-head">
         <div>
-          <h3 id="payoffTitle">Strategy Payoff &amp; Live Trade</h3>
-          <p id="payoffSubtitle" class="muted-lbl"></p>
+          <h3 id="payoffTitle" class="obx-title">PUT BUTTERFLY (1:3:2) [BUY]</h3>
+          <p id="payoffSubtitle" class="obx-sub">Hedge-First Execution (BUY legs execute before SELL legs)</p>
         </div>
-        <button class="modal-close" data-close="payoffModal">✕</button>
+        <button type="button" class="obx-close modal-close" data-close="payoffModal" title="Close">✕</button>
       </div>
-      <div class="payoff-kpis payoff-kpis-6" id="payoffKpis"></div>
-      <div class="payoff-chart-wrap">
-        <svg id="payoffSvg" viewBox="0 0 720 260" preserveAspectRatio="none"></svg>
-      </div>
-      <div class="legs-table-wrap">
-        <table class="data-table compact">
-          <thead>
-            <tr>
-              <th>Action</th>
-              <th>Ratio</th>
-              <th>Total Qty</th>
-              <th>Type</th>
-              <th>Strike</th>
-              <th>LTP</th>
-              <th>Fyers Contract Symbol</th>
-            </tr>
-          </thead>
-          <tbody id="payoffLegsBody"></tbody>
-        </table>
-      </div>
-      <div class="payoff-trade-bar" id="payoffTradeBar">
-        <div class="payoff-trade-controls">
-          <label class="pt-field">
-            <span>Lots</span>
-            <div class="pt-lots-wrap">
-              <button type="button" id="ptLotsMinus" class="pt-step-btn" title="Decrease Lots">-</button>
-              <input type="number" id="ptLotsInput" min="1" max="100" value="1" />
-              <button type="button" id="ptLotsPlus" class="pt-step-btn" title="Increase Lots">+</button>
-            </div>
-          </label>
-          <label class="pt-field">
-            <span>Product</span>
-            <select id="ptProductType" class="source-select">
-              <option value="MARGIN" selected>MARGIN (NRML)</option>
-              <option value="INTRADAY">INTRADAY (MIS)</option>
-            </select>
-          </label>
-          <label class="pt-field">
-            <span>Order Type</span>
-            <select id="ptOrderType" class="source-select">
-              <option value="MARKET" selected>MARKET</option>
-              <option value="LIMIT">LIMIT @ LTP</option>
-            </select>
-          </label>
-          <div class="pt-actions">
-            <button type="button" id="ptPaperTradeBtn" class="btn btn-outline">Log Paper Trade</button>
-            <button type="button" id="ptLiveTradeBtn" class="btn btn-trade-live">⚡ Place Live Trade</button>
+
+      <!-- Top 4-column control strip -->
+      <div class="obx-controls-grid">
+        <div class="obx-ctrl">
+          <span class="obx-ctrl-lbl">TRADING MODE</span>
+          <div class="obx-mode-pills">
+            <button type="button" id="ptModePaper" class="obx-mode-btn paper" data-mode="paper">PAPER</button>
+            <button type="button" id="ptModeLive" class="obx-mode-btn live active" data-mode="live">LIVE</button>
           </div>
         </div>
-        <div id="payoffConfirmBox" class="payoff-confirm-box hidden">
-          <span id="payoffConfirmMsg"></span>
-          <div class="pt-confirm-btns">
-            <button type="button" id="ptConfirmCancel" class="btn btn-outline">Cancel</button>
-            <button type="button" id="ptConfirmSend" class="btn btn-trade-live">Confirm &amp; Send Basket Order</button>
+        <label class="obx-ctrl">
+          <span class="obx-ctrl-lbl">BROKER ROUTE</span>
+          <select id="ptBrokerRoute" class="obx-select">
+            <option value="fyers" selected>Fyers API v3 (Live)</option>
+            <option value="relay">Fyers + Local Relay</option>
+          </select>
+        </label>
+        <label class="obx-ctrl">
+          <span class="obx-ctrl-lbl">PRODUCT</span>
+          <select id="ptProductType" class="obx-select">
+            <option value="MARGIN" selected>NRML (Overnight)</option>
+            <option value="INTRADAY">MIS (Intraday)</option>
+          </select>
+        </label>
+        <div class="obx-ctrl">
+          <span class="obx-ctrl-lbl">LOTS MULTIPLIER</span>
+          <div class="obx-lots-box">
+            <button type="button" id="ptLotsMinus" class="obx-step" title="Decrease Lots">-</button>
+            <input type="number" id="ptLotsInput" min="1" max="100" value="1" />
+            <button type="button" id="ptLotsPlus" class="obx-step" title="Increase Lots">+</button>
           </div>
         </div>
-        <div id="payoffTradeStatus" class="fyers-feedback hidden"></div>
+      </div>
+
+      <!-- Mode Active Strip -->
+      <div id="ptModeBanner" class="obx-mode-banner live">
+        ⚠️ <strong>LIVE MODE ACTIVE:</strong> Real orders will be sent to your connected broker. Admin role or personal broker token required.
+      </div>
+
+      <!-- Main Execution Sequence + Combination Price Panel -->
+      <div class="obx-exec-panel">
+        <div class="obx-legs-wrap">
+          <table class="obx-legs-table">
+            <thead>
+              <tr>
+                <th>ORDER #</th>
+                <th>SIDE</th>
+                <th>CONTRACT</th>
+                <th class="num">QTY</th>
+                <th class="num">REF LTP</th>
+                <th class="num">EST VALUE</th>
+              </tr>
+            </thead>
+            <tbody id="payoffLegsBody"></tbody>
+          </table>
+        </div>
+        <div class="obx-price-box">
+          <div class="obx-price-title">COMBINATION PRICE</div>
+          <div class="obx-price-sub">LIVE / TARGET PTS</div>
+          <div class="obx-target-stepper">
+            <button type="button" id="ptTargetMinus" class="obx-tstep" title="Decrease Target Pts">-</button>
+            <input type="number" step="0.05" id="ptTargetPts" value="0.00" />
+            <button type="button" id="ptTargetPlus" class="obx-tstep" title="Increase Target Pts">+</button>
+          </div>
+          <button type="button" id="ptResetTarget" class="obx-live-reset" title="Click to reset Target back to Live Market price">
+            Live: <span id="ptLivePtsLbl">0.00</span>
+          </button>
+          <select id="ptOrderType" class="hidden">
+            <option value="MARKET" selected>MARKET</option>
+            <option value="LIMIT">LIMIT @ LTP</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Bottom 2x3 Margin & Strategy Metrics Summary -->
+      <div class="obx-summary-box" id="payoffKpis"></div>
+
+      <!-- Optional Collapsible Payoff Graph Drawer -->
+      <div id="obxPayoffDrawer" class="obx-payoff-drawer hidden">
+        <div class="payoff-chart-wrap" style="margin-bottom:0;">
+          <svg id="payoffSvg" viewBox="0 0 720 260" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+
+      <div id="payoffConfirmBox" class="payoff-confirm-box obx-confirm hidden">
+        <span id="payoffConfirmMsg"></span>
+        <div class="pt-confirm-btns">
+          <button type="button" id="ptConfirmCancel" class="obx-btn-close">Cancel</button>
+          <button type="button" id="ptConfirmSend" class="obx-btn-exec">Confirm &amp; Execute</button>
+        </div>
+      </div>
+      <div id="payoffTradeStatus" class="fyers-feedback hidden"></div>
+
+      <!-- Footer Action Bar -->
+      <div class="obx-footer">
+        <div class="obx-footer-left">
+          <button type="button" id="ptOrdersPosBtn" class="obx-btn-ghost">🔒 Orders &amp; Positions</button>
+          <button type="button" id="ptTogglePayoffBtn" class="obx-btn-ghost">📈 Payoff Curve</button>
+        </div>
+        <div class="obx-footer-right">
+          <button type="button" id="ptCloseBtn" class="obx-btn-close" data-close="payoffModal">Close</button>
+          <button type="button" id="ptExecuteBasketBtn" class="obx-btn-exec">⚡ Execute Basket</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1883,6 +1929,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261223c"></script>
+  <script src="/static/app.js?v=20261223d"></script>
 </body>
 </html>

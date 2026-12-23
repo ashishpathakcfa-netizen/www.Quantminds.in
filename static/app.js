@@ -1824,6 +1824,9 @@ async function openPayoffInspector(
   if (!keepControls) {
     const lotsEl = document.getElementById("ptLotsInput");
     if (lotsEl) lotsEl.value = "1";
+    const otypeEl = document.getElementById("ptOrderType");
+    if (otypeEl) otypeEl.value = "MARKET";
+    document.getElementById("obPayoffDrawer")?.classList.add("hidden");
     document.getElementById("payoffConfirmBox")?.classList.add("hidden");
     const stEl = document.getElementById("payoffTradeStatus");
     if (stEl) {
@@ -1833,6 +1836,7 @@ async function openPayoffInspector(
     }
   }
 
+  const prevTargetEdited = Boolean(keepControls && _activeTradeSetup?.targetEdited);
   const lots = Math.max(1, Math.min(100, parseInt(document.getElementById("ptLotsInput")?.value || "1", 10) || 1));
   const productType = document.getElementById("ptProductType")?.value || "MARGIN";
 
@@ -1846,6 +1850,7 @@ async function openPayoffInspector(
     near_expiry: nearExpiryOverride || state.params.cal_near_expiry || null,
     far_expiry: state.params.cal_far_expiry || null,
     third_leg_offset: Number(state.params.bwb_3rd_offset || 0),
+    targetEdited: prevTargetEdited,
   };
 
   const qs = new URLSearchParams({
@@ -1867,14 +1872,17 @@ async function openPayoffInspector(
   const p = await res.json();
   _activeTradeSetup.lastPayoff = p;
 
+  const sideWord = side === "CE" ? "CALL" : side === "PE" ? "PUT" : side;
+  const stratClean = strategy.replace(/_/g, " ").toUpperCase();
+  const titleBadge = strategy === "custom_butterfly" ? "BUY" : side;
   document.getElementById("payoffTitle").textContent =
-    `${p.index_key} ${side} ${strategy.replace(/_/g, " ").toUpperCase()} (${p.ratio})`;
+    `${sideWord === "CALL" || sideWord === "PUT" ? sideWord : p.index_key} ${stratClean} (${p.ratio}) [${titleBadge}]`;
   document.getElementById("payoffSubtitle").textContent =
-    `Anchor Strike: ${p.strike} | Wing Width: ${p.width} | Spot: ${fmtNum(p.spot)} | ${lots} Lot(s) = ${p.lot_size * lots} Qty`;
+    `Hedge-First Execution (BUY legs execute before SELL legs) · ${p.index_key} Spot ${fmtNum(p.spot)} | ${lots} Lot(s) = ${p.lot_size * lots} Qty`;
 
   const marginLive = p.margin_source === "fyers_live";
   const marginTag = `<span class="kpi-tag ${marginLive ? "" : "est"}">${marginLive ? "FYERS LIVE" : "EST. HEDGE"}</span>`;
-  const savedTxt = p.margin_benefit > 0 ? `Hedge saved ₹${fmtInt(p.margin_benefit)}` : "Direct premium / naked";
+  const savedTxt = p.margin_benefit > 0 ? `🛡️ Saved ₹${fmtInt(p.margin_benefit)}` : "Direct / Unhedged";
 
   const riskVal =
     p.max_loss_lot === "Unlimited"
@@ -1890,88 +1898,103 @@ async function openPayoffInspector(
   const availCls =
     p.available_margin !== null && p.available_margin !== undefined
       ? p.available_margin >= p.required_margin
-        ? "pos-txt"
-        : "neg-txt"
+        ? "green"
+        : "debit"
       : "";
-
-  const kpis = [
-    {
-      lbl: `Required Margin ${marginTag}`,
-      val: "₹" + fmtInt(p.required_margin || 0),
-      sub: savedTxt,
-      cls: "",
-    },
-    {
-      lbl: "Risk : Reward Ratio",
-      val: p.risk_reward_text || "—",
-      sub: `Risk ${riskVal} / Reward ${rewardVal}`,
-      cls: typeof p.risk_reward_ratio === "number" && p.risk_reward_ratio >= 1 ? "pos-txt" : "",
-    },
-    {
-      lbl: `Max Reward (${lots} Lot)`,
-      val: rewardVal,
-      sub: `BE: ${(p.breakevens || []).join(", ") || "—"}`,
-      cls: "pos-txt",
-    },
-    {
-      lbl: `Max Risk (${lots} Lot)`,
-      val: riskVal,
-      sub: p.max_loss_lot === "Unlimited" ? "Tail risk uncapped" : "Capped downside",
-      cls: p.max_loss_lot >= 0 ? "pos-txt" : "neg-txt",
-    },
-    {
-      lbl: `Net Cash (${lots} Lot)`,
-      val: (p.net_credit_lot >= 0 ? "+" : "-") + "₹" + fmtInt(Math.abs(p.net_credit_lot)),
-      sub: `${p.net_credit_lot >= 0 ? "Credit" : "Debit"} (${p.net_credit_unit >= 0 ? "+" : ""}${fmtNum(p.net_credit_unit, 2)}/unit)`,
-      cls: p.net_credit_lot >= 0 ? "pos-txt" : "neg-txt",
-    },
-    {
-      lbl: "Available Margin",
-      val: availTxt,
-      sub: p.can_trade_live ? "Ready for 1-click FYERS basket" : "Connect FYERS API to trade live",
-      cls: availCls,
-    },
-  ];
-  document.getElementById("payoffKpis").innerHTML = kpis
-    .map(
-      (k) => `
-      <div class="kpi-box">
-        <div class="kpi-lbl">${k.lbl}</div>
-        <div class="kpi-val ${k.cls}">${k.val}</div>
-        ${k.sub ? `<div class="kpi-sub">${k.sub}</div>` : ""}
-      </div>
-    `
-    )
-    .join("");
-
-  drawPayoffSvg(p.curve, p.spot, p.breakevens);
 
   // Display BUY legs first so user sees exact hedge execution order
   const orderedLegs = [...(p.legs || [])].sort((a, b) => (a.action === "BUY" ? 0 : 1) - (b.action === "BUY" ? 0 : 1));
+  let estSellVal = 0;
+  let estTotalVal = 0;
   document.getElementById("payoffLegsBody").innerHTML = orderedLegs
-    .map((l) => {
-      const cls = l.action === "BUY" ? "pos-txt" : "neg-txt";
+    .map((l, idxLeg) => {
+      const isBuy = l.action === "BUY";
       const totalQ = l.total_qty || l.qty * p.lot_size * lots;
+      const ltp = Number(l.ltp || 0);
+      const estVal = Math.round(totalQ * ltp);
+      estTotalVal += estVal;
+      if (!isBuy) estSellVal += estVal;
+      const ordTag = isBuy
+        ? `<span class="obx-ord-tag hedge">#${idxLeg + 1} 🛡️ Hedge</span>`
+        : `<span class="obx-ord-tag short">#${idxLeg + 1} ⚡ Short</span>`;
+      const sidePill = `<span class="obx-side-pill ${isBuy ? "buy" : "sell"}">${l.action}</span>`;
       return `
         <tr>
-          <td class="${cls}"><strong>${l.action}</strong></td>
-          <td>${l.qty}x</td>
-          <td><strong>${totalQ}</strong></td>
-          <td>${l.option_type}</td>
-          <td><strong>${l.strike}</strong></td>
-          <td>${Number(l.ltp || 0).toFixed(2)}</td>
-          <td class="mono">${l.symbol}</td>
+          <td>${ordTag}</td>
+          <td>${sidePill}</td>
+          <td><span class="obx-contract-name" title="${l.symbol}">${p.index_key} ${l.strike} ${l.option_type}</span></td>
+          <td class="num"><strong>${fmtInt(totalQ)}</strong></td>
+          <td class="num">₹${ltp.toFixed(2)}</td>
+          <td class="num">₹${fmtInt(estVal)}</td>
         </tr>
       `;
     })
     .join("");
 
-  const liveBtn = document.getElementById("ptLiveTradeBtn");
-  if (liveBtn) {
-    liveBtn.title = p.can_trade_live
-      ? "Place multi-leg combination order on FYERS (BUY legs first)"
-      : "Connect FYERS API (Fyers button or 🔗 My Broker) to execute live orders";
+  // Estimated statutory NSE/BSE option charges (₹20/leg brokerage + STT + exchange + SEBI + 18% GST)
+  const brokerage = orderedLegs.length * 20;
+  const exchTxn = estTotalVal * 0.0003503;
+  const stt = estSellVal * 0.001;
+  const sebi = estTotalVal * 0.000001;
+  const gst = (brokerage + exchTxn) * 0.18;
+  const estCharges = Math.max(0, brokerage + exchTxn + stt + sebi + gst);
+  const reqMargin = Number(p.required_margin || 0);
+
+  const livePts = Number(p.net_credit_unit || 0);
+  const tgtInp = document.getElementById("ptTargetPts");
+  const liveLbl = document.getElementById("ptLivePtsLbl");
+  const resetBtn = document.getElementById("ptResetTarget");
+  if (liveLbl) liveLbl.textContent = livePts.toFixed(2);
+  if (tgtInp && (!keepControls || !_activeTradeSetup.targetEdited)) {
+    tgtInp.value = livePts.toFixed(2);
+    _activeTradeSetup.targetEdited = false;
   }
+  if (resetBtn) {
+    resetBtn.classList.toggle("is-target", Boolean(_activeTradeSetup.targetEdited));
+  }
+
+  const netSign = p.net_credit_lot >= 0 ? "+" : "-";
+  const netCls = p.net_credit_lot >= 0 ? "credit" : "debit";
+  const netWord = p.net_credit_lot >= 0 ? "Credit" : "Debit";
+
+  document.getElementById("payoffKpis").innerHTML = `
+    <div class="obx-sum-cell">
+      <div class="obx-sum-lbl">COMBINED STRATEGY PRICE</div>
+      <div class="obx-sum-val ${netCls}">${netSign}₹${fmtInt(Math.abs(p.net_credit_lot))} <span style="font-size:11px;font-weight:600;color:#cbd5e1;">(${netWord} ₹${Math.abs(livePts).toFixed(2)}/unit)</span></div>
+    </div>
+    <div class="obx-sum-cell">
+      <div class="obx-sum-lbl">MARGIN BLOCKED (AFTER EXEC) ${marginTag}</div>
+      <div class="obx-sum-val amber">₹${fmtNum(reqMargin, 2)}</div>
+      <div class="obx-sum-sub">Risk : Reward ${p.risk_reward_text || "—"}</div>
+    </div>
+    <div class="obx-sum-cell">
+      <div class="obx-sum-lbl">MARGIN REQUIRED (+ CHARGES)</div>
+      <div class="obx-sum-val">₹${fmtNum(reqMargin + estCharges, 2)} <span class="cyan" style="font-size:11.5px;">+ ₹${estCharges.toFixed(2)}</span></div>
+    </div>
+    <div class="obx-sum-cell">
+      <div class="obx-sum-lbl">HEDGE MARGIN BENEFIT</div>
+      <div class="obx-sum-val cyan">${savedTxt}</div>
+    </div>
+    <div class="obx-sum-cell">
+      <div class="obx-sum-lbl">AVAILABLE FYERS MARGIN</div>
+      <div class="obx-sum-val ${availCls}">${availTxt}</div>
+      <div class="obx-sum-sub">${p.can_trade_live ? "Ready for 1-click FYERS basket" : "Connect FYERS API to execute live"}</div>
+    </div>
+    <div class="obx-sum-cell">
+      <div class="obx-sum-lbl">MAX REWARD / MAX RISK (${lots} LOT)</div>
+      <div class="obx-sum-val green">${rewardVal} <span style="color:#94a3b8;">/</span> <span style="color:#f87171;">${riskVal}</span></div>
+      <div class="obx-sum-sub">BE: ${(p.breakevens || []).join(", ") || "—"}</div>
+    </div>
+  `;
+
+  const routeSel = document.getElementById("ptBrokerRoute");
+  if (routeSel) {
+    routeSel.innerHTML = p.can_trade_live
+      ? `<option value="fyers">FYERS Live (Direct / Auto Relay)</option>`
+      : `<option value="paper">Paper Simulator (FYERS Disconnected)</option>`;
+  }
+
+  drawPayoffSvg(p.curve, p.spot, p.breakevens);
 
   document.getElementById("payoffModal").classList.remove("hidden");
 }
@@ -3357,8 +3380,72 @@ function setupEventHandlers() {
     }
   }
 
-  document.getElementById("ptPaperTradeBtn")?.addEventListener("click", () => _dispatchCombinationTrade("paper"));
-  document.getElementById("ptLiveTradeBtn")?.addEventListener("click", () => {
+  let _obxMode = "live";
+  function _setObxMode(mode) {
+    _obxMode = mode === "paper" ? "paper" : "live";
+    document.getElementById("ptModePaper")?.classList.toggle("active", _obxMode === "paper");
+    document.getElementById("ptModeLive")?.classList.toggle("active", _obxMode === "live");
+    const ban = document.getElementById("ptModeBanner");
+    if (ban) {
+      ban.className = `obx-mode-banner ${_obxMode}`;
+      ban.innerHTML =
+        _obxMode === "live"
+          ? `⚠️ <strong>LIVE MODE ACTIVE:</strong> Real orders will be sent to your connected FYERS broker. Admin role or personal broker token required.`
+          : `🧪 <strong>PAPER MODE ACTIVE:</strong> Simulated execution will log under Position → Paper Trade &amp; Trading Journal (no broker order placed).`;
+    }
+    const execBtn = document.getElementById("ptExecuteBasketBtn");
+    if (execBtn) {
+      execBtn.textContent = _obxMode === "live" ? "⚡ Execute Basket" : "🧪 Execute Paper Basket";
+    }
+    document.getElementById("payoffConfirmBox")?.classList.add("hidden");
+  }
+  document.getElementById("ptModePaper")?.addEventListener("click", () => _setObxMode("paper"));
+  document.getElementById("ptModeLive")?.addEventListener("click", () => _setObxMode("live"));
+
+  function _syncTargetOrderType() {
+    if (!_activeTradeSetup?.lastPayoff) return;
+    const live = Number(_activeTradeSetup.lastPayoff.net_credit_unit || 0);
+    const tgt = Number(document.getElementById("ptTargetPts")?.value || live);
+    const edited = Math.abs(tgt - live) >= 0.04;
+    _activeTradeSetup.targetEdited = edited;
+    const otypeSel = document.getElementById("ptOrderType");
+    if (otypeSel) otypeSel.value = edited ? "LIMIT" : "MARKET";
+    document.getElementById("ptResetTarget")?.classList.toggle("is-target", edited);
+  }
+  document.getElementById("ptTargetMinus")?.addEventListener("click", () => {
+    const inp = document.getElementById("ptTargetPts");
+    if (!inp) return;
+    inp.value = (Number(inp.value || 0) - 0.5).toFixed(2);
+    _syncTargetOrderType();
+  });
+  document.getElementById("ptTargetPlus")?.addEventListener("click", () => {
+    const inp = document.getElementById("ptTargetPts");
+    if (!inp) return;
+    inp.value = (Number(inp.value || 0) + 0.5).toFixed(2);
+    _syncTargetOrderType();
+  });
+  document.getElementById("ptTargetPts")?.addEventListener("input", _syncTargetOrderType);
+  document.getElementById("ptResetTarget")?.addEventListener("click", () => {
+    const live = Number(_activeTradeSetup?.lastPayoff?.net_credit_unit || 0);
+    const inp = document.getElementById("ptTargetPts");
+    if (inp) inp.value = live.toFixed(2);
+    _syncTargetOrderType();
+  });
+
+  document.getElementById("ptTogglePayoffBtn")?.addEventListener("click", () => {
+    document.getElementById("obPayoffDrawer")?.classList.toggle("hidden");
+  });
+  document.getElementById("ptOrdersPosBtn")?.addEventListener("click", () => {
+    document.getElementById("payoffModal")?.classList.add("hidden");
+    switchView("positions");
+    switchPositionsMode(_obxMode);
+  });
+
+  document.getElementById("ptExecuteBasketBtn")?.addEventListener("click", () => {
+    if (_obxMode === "paper") {
+      _dispatchCombinationTrade("paper");
+      return;
+    }
     const p = _activeTradeSetup?.lastPayoff;
     if (!p) return;
     if (!p.can_trade_live) {
@@ -3367,7 +3454,7 @@ function setupEventHandlers() {
         stEl.classList.remove("hidden");
         stEl.classList.add("error");
         stEl.textContent = state.authSession?.is_admin
-          ? "Connect your FYERS API first (click the Fyers button in top bar)."
+          ? "Connect your FYERS API first (click Fyers in Profile menu)."
           : "Connect your own FYERS account in 🔗 My Broker to execute live trades.";
       }
       return;
