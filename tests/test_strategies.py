@@ -474,3 +474,65 @@ def test_combination_margin_risk_reward_and_execute(monkeypatch, tmp_path):
 
     r_del = client.delete(f"/api/positions/paper/{pos_id}", headers={"X-Admin-Key": "adm-secret"})
     assert r_del.status_code == 200
+
+
+def test_order_proxy_and_relay_fallback(monkeypatch):
+    from fastapi.testclient import TestClient
+    import app.main as main_mod
+    from app.config import RuntimeConfig
+    from app.data_hub import DataHub
+
+    cfg = RuntimeConfig(
+        fyers_app_id="MWTNB9IQ2Q-200",
+        fyers_secret_id="secret",
+        fyers_access_token="tok_live_valid",
+        fyers_order_proxy_url="http://127.0.0.1:8888",
+        data_source="simulator",
+        admin_key="adm-secret",
+    )
+    t_hub = DataHub(cfg)
+    assert t_hub.fyers._order_client is not None
+    assert t_hub.fyers._order_client is not t_hub.fyers._client
+
+    # Verify /ws/order-relay rejects unauthorized and relays whitelisted-IP fallback when connected
+    monkeypatch.setattr(main_mod, "config", cfg)
+    monkeypatch.setattr(main_mod, "hub", t_hub)
+
+    def _reject_ip(*args, **kwargs):
+        raise RuntimeError("Fyers basket order failed: Orders are only allowed from whitelisted IP addresses.")
+
+    monkeypatch.setattr(t_hub.fyers, "place_combination_orders", _reject_ip)
+
+    async def _fake_dispatch(action, payload, *, timeout=20.0):
+        return {
+            "ok": True,
+            "placed": 3,
+            "total": 3,
+            "results": [{"symbol": l["symbol"], "action": l["action"], "qty": l["total_qty"], "status": "OK", "order_id": "RLY1", "message": "Relayed"} for l in payload["legs"]],
+            "relayed_via": "local_relay (49.36.144.110)",
+        }
+
+    monkeypatch.setattr(main_mod._order_relay, "_ws", object())
+    monkeypatch.setattr(main_mod._order_relay, "dispatch", _fake_dispatch)
+
+    client = TestClient(main_mod.app)
+    atm = client.get("/api/state?index=NIFTY").json()["atm_strike"]
+    r_rel = client.post(
+        "/api/trade/execute",
+        headers={"X-Admin-Key": "adm-secret"},
+        json={
+            "index": "NIFTY",
+            "strategy": "custom_butterfly",
+            "side": "CE",
+            "strike": atm,
+            "width": 50,
+            "ratio": "1:2:1",
+            "lots": 1,
+            "mode": "live",
+        },
+    )
+    monkeypatch.setattr(main_mod._order_relay, "_ws", None)
+    assert r_rel.status_code == 200
+    assert r_rel.json()["ok"] is True
+    assert r_rel.json()["placed"] == 3
+    assert "relayed" in r_rel.json()["results"][0]["message"].lower()

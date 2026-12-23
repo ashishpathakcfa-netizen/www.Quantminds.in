@@ -2252,6 +2252,27 @@ async function openFyersModal() {
         ? "PIN saved (auto daily renewal active)"
         : "4-digit PIN (enables auto daily renewal)";
     }
+    const pxEl = document.getElementById("fyersOrderProxyUrl");
+    if (pxEl) {
+      pxEl.value = "";
+      pxEl.placeholder = cfg.fyers_order_proxy_set
+        ? "Static order proxy saved (leave blank to keep)"
+        : "Leave blank unless routing orders via a static proxy";
+    }
+  }
+  const ipInfo = document.getElementById("fyersOutboundInfo");
+  if (ipInfo) {
+    ipInfo.textContent = "Checking server outbound IP & Order Relay...";
+    try {
+      const rIp = await fetch("/api/fyers/outbound-ip", { headers: adminHeaders() });
+      if (rIp.ok) {
+        const d = await rIp.json();
+        const relayTxt = d.relay_connected
+          ? `🟢 Local Order Relay Active (${d.relay_ip || "PC"})`
+          : "⚪ Local Relay Offline (run local server to auto-relay orders)";
+        ipInfo.innerHTML = `Server Outbound IP: <strong class="mono">${d.outbound_ip || "—"}</strong> (whitelist at <a href="https://myapi.fyers.in/dashboard" target="_blank" rel="noopener">myapi.fyers.in</a>) · ${relayTxt}`;
+      }
+    } catch {}
   }
   document.getElementById("fyersFeedback").classList.add("hidden");
   document.getElementById("fyersModal").classList.remove("hidden");
@@ -3045,6 +3066,7 @@ function setupEventHandlers() {
       fyers_redirect_uri: document.getElementById("fyersRedirectUri").value.trim(),
       fyers_access_token: document.getElementById("fyersAccessToken").value.trim(),
       fyers_pin: document.getElementById("fyersPin")?.value.trim() || "",
+      fyers_order_proxy_url: document.getElementById("fyersOrderProxyUrl")?.value.trim() || "",
       poll_interval_seconds: Number(document.getElementById("pollInterval").value || 1.5),
       data_source: document.getElementById("fyersAccessToken").value.trim() ? "fyers" : undefined,
     };

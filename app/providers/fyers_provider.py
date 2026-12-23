@@ -169,6 +169,7 @@ class FyersProvider:
     def __init__(self, config: RuntimeConfig) -> None:
         self.config = config
         self._client: fyersModel.FyersModel | None = None
+        self._order_client: fyersModel.FyersModel | None = None
         self._last_error: str | None = None
         self._lock = threading.Lock()
 
@@ -231,8 +232,41 @@ class FyersProvider:
                 is_async=False,
                 log_path="",
             )
+            proxy_url = (self.config.fyers_order_proxy_url or "").strip()
+            if proxy_url:
+                oc = fyersModel.FyersModel(
+                    client_id=self.config.fyers_app_id,
+                    token=self.config.fyers_access_token,
+                    is_async=False,
+                    log_path="",
+                )
+                try:
+                    if hasattr(oc, "service") and hasattr(oc.service, "session"):
+                        oc.service.session.proxies.update({"http": proxy_url, "https": proxy_url})
+                except Exception:
+                    pass
+                self._order_client = oc
+            else:
+                self._order_client = None
         else:
             self._client = None
+            self._order_client = None
+
+    def get_outbound_ip(self) -> str | None:
+        """Detect public IPv4 address used when sending Fyers orders (honoring order_proxy_url)."""
+        if os.getenv("STRATDESK_DISABLE_FYERS_NETWORK") == "1":
+            return None
+        proxy_url = (self.config.fyers_order_proxy_url or "").strip()
+        try:
+            kwargs: dict[str, Any] = {"timeout": 5.0}
+            if proxy_url:
+                kwargs["proxy"] = proxy_url
+            res = httpx.get("https://api.ipify.org", **kwargs)
+            if res.status_code == 200:
+                return res.text.strip()
+        except Exception:
+            pass
+        return None
 
     def update_config(self, config: RuntimeConfig) -> None:
         token_changed = config.fyers_access_token != self.config.fyers_access_token
@@ -915,19 +949,23 @@ class FyersProvider:
 
         self._throttle_rest()
         self._funds_cache = None
+        order_client = self._order_client or self._client
         if len(orders_payload) == 1:
-            raw_res = self._client.place_order(data=orders_payload[0])
+            raw_res = order_client.place_order(data=orders_payload[0])
+            msg_1 = str(raw_res.get("message") or "") if isinstance(raw_res, dict) else str(raw_res)
+            ok_count = 1 if (isinstance(raw_res, dict) and raw_res.get("s") == "ok") else 0
+            if ok_count == 0 and "whitelisted" in msg_1.lower():
+                raise RuntimeError(f"Fyers order failed: {msg_1}")
             leg_results = [
                 {
                     "symbol": orders_payload[0]["symbol"],
                     "action": "BUY" if orders_payload[0]["side"] == 1 else "SELL",
                     "qty": orders_payload[0]["qty"],
-                    "status": "OK" if raw_res.get("s") == "ok" else "REJECTED",
-                    "order_id": str(raw_res.get("id") or ""),
-                    "message": str(raw_res.get("message") or ""),
+                    "status": "OK" if ok_count == 1 else "REJECTED",
+                    "order_id": str(raw_res.get("id") or "") if isinstance(raw_res, dict) else "",
+                    "message": msg_1,
                 }
             ]
-            ok_count = 1 if raw_res.get("s") == "ok" else 0
             return {
                 "ok": ok_count == 1,
                 "placed": ok_count,
@@ -935,7 +973,7 @@ class FyersProvider:
                 "results": leg_results,
             }
 
-        raw_res = self._client.place_basket_orders(data=orders_payload)
+        raw_res = order_client.place_basket_orders(data=orders_payload)
         items = raw_res.get("data") if isinstance(raw_res, dict) and isinstance(raw_res.get("data"), list) else []
         leg_results: list[dict[str, Any]] = []
         ok_count = 0
@@ -952,9 +990,15 @@ class FyersProvider:
                     "qty": order_req["qty"],
                     "status": "OK" if is_ok else "REJECTED",
                     "order_id": str(body.get("id") or ""),
-                    "message": str(body.get("message") or raw_res.get("message") or ""),
+                    "message": str(body.get("message") or (raw_res.get("message") if isinstance(raw_res, dict) else "") or ""),
                 }
             )
+        if ok_count == 0:
+            first_msg = next((r["message"] for r in leg_results if r.get("message")), "")
+            if not first_msg and isinstance(raw_res, dict):
+                first_msg = str(raw_res.get("message") or "")
+            if "whitelisted" in first_msg.lower():
+                raise RuntimeError(f"Fyers basket order failed: {first_msg}")
         if not items and isinstance(raw_res, dict):
             msg = str(raw_res.get("message") or raw_res)
             if raw_res.get("s") != "ok":
@@ -1113,7 +1157,8 @@ class FyersProvider:
             raise RuntimeError(exp_err)
         self._throttle_rest()
         payload = {"id": position_id.strip()} if (position_id and position_id.strip()) else {"exit_all": 1}
-        res = self._client.exit_positions(data=payload)
+        order_client = self._order_client or self._client
+        res = order_client.exit_positions(data=payload)
         if not isinstance(res, dict) or res.get("s") != "ok":
             raise RuntimeError(str((res.get("message") if isinstance(res, dict) else res) or "Exit position failed"))
         self._funds_cache = None

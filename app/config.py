@@ -173,6 +173,7 @@ class RuntimeConfig:
     fyers_access_token: str = ""
     fyers_refresh_token: str = ""
     fyers_pin: str = ""
+    fyers_order_proxy_url: str = ""
     data_source: str = "fyers"  # "fyers" | "nse" | "simulator"
     poll_interval_seconds: float = 2.5
     public_view_mode: bool = False
@@ -205,6 +206,7 @@ class RuntimeConfig:
             fyers_access_token=os.getenv("FYERS_ACCESS_TOKEN", "").strip(),
             fyers_refresh_token=os.getenv("FYERS_REFRESH_TOKEN", "").strip(),
             fyers_pin=os.getenv("FYERS_PIN", "").strip(),
+            fyers_order_proxy_url=os.getenv("FYERS_ORDER_PROXY_URL", "").strip(),
             data_source=os.getenv("DATA_SOURCE", "fyers").strip().lower(),
             poll_interval_seconds=float(os.getenv("POLL_INTERVAL_SECONDS", "2.5")),
             public_view_mode=pub_raw in ("1", "true", "yes", "on"),
@@ -234,6 +236,7 @@ class RuntimeConfig:
                     "fyers_access_token",
                     "fyers_refresh_token",
                     "fyers_pin",
+                    "fyers_order_proxy_url",
                     "data_source",
                     "poll_interval_seconds",
                     "require_auth",
@@ -262,6 +265,7 @@ class RuntimeConfig:
             "fyers_access_token": self.fyers_access_token,
             "fyers_refresh_token": self.fyers_refresh_token,
             "fyers_pin": self.fyers_pin,
+            "fyers_order_proxy_url": self.fyers_order_proxy_url,
             "data_source": self.data_source,
             "poll_interval_seconds": self.poll_interval_seconds,
             "require_auth": self.require_auth,
@@ -284,6 +288,7 @@ class RuntimeConfig:
                 "fyers_access_token_set": bool(self.fyers_access_token),
                 "fyers_refresh_token_set": bool(self.fyers_refresh_token),
                 "fyers_pin_set": bool(self.fyers_pin),
+                "fyers_order_proxy_set": bool(self.fyers_order_proxy_url),
                 "fyers_token_preview": "",
                 "data_source": self.data_source,
                 "poll_interval_seconds": self.poll_interval_seconds,
@@ -299,6 +304,7 @@ class RuntimeConfig:
             "fyers_access_token_set": bool(self.fyers_access_token),
             "fyers_refresh_token_set": bool(self.fyers_refresh_token),
             "fyers_pin_set": bool(self.fyers_pin),
+            "fyers_order_proxy_set": bool(self.fyers_order_proxy_url),
             "fyers_token_preview": (
                 f"{self.fyers_access_token[:6]}...{self.fyers_access_token[-4:]}"
                 if len(self.fyers_access_token) > 12

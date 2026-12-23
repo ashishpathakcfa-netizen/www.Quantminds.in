@@ -97,6 +97,90 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+
+class _OrderRelayManager:
+    """Manages an authenticated cloud-to-local WebSocket relay for static-IP Fyers order execution."""
+
+    def __init__(self) -> None:
+        self._ws: WebSocket | None = None
+        self._relay_ip: str = ""
+        self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+
+    @property
+    def is_connected(self) -> bool:
+        return self._ws is not None
+
+    @property
+    def relay_ip(self) -> str:
+        return self._relay_ip
+
+    def attach(self, ws: WebSocket, relay_ip: str = "") -> None:
+        self._ws = ws
+        self._relay_ip = relay_ip
+
+    def detach(self, ws: WebSocket) -> None:
+        if self._ws is ws:
+            self._ws = None
+            self._relay_ip = ""
+            for fut in self._pending.values():
+                if not fut.done():
+                    fut.set_exception(RuntimeError("Local order relay disconnected."))
+            self._pending.clear()
+
+    def resolve(self, msg: dict[str, Any]) -> None:
+        rid = str(msg.get("req_id") or "")
+        fut = self._pending.pop(rid, None)
+        if fut and not fut.done():
+            fut.set_result(msg)
+
+    async def dispatch(self, action: str, payload: dict[str, Any], *, timeout: float = 20.0) -> dict[str, Any]:
+        if not self._ws:
+            raise RuntimeError("No local order relay connected.")
+        import uuid
+
+        rid = uuid.uuid4().hex[:12]
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending[rid] = fut
+        try:
+            await self._ws.send_json({"req_id": rid, "action": action, "payload": payload})
+            resp = await asyncio.wait_for(fut, timeout=timeout)
+            if not resp.get("ok"):
+                raise RuntimeError(str(resp.get("error") or "Relayed order execution failed."))
+            out = dict(resp.get("result") or {})
+            out["relayed_via"] = f"local_relay ({self._relay_ip or 'PC'})"
+            return out
+        finally:
+            self._pending.pop(rid, None)
+
+
+_order_relay = _OrderRelayManager()
+
+
+async def _execute_fyers_order_with_relay(
+    trade_hub: DataHub,
+    action: str,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Run Fyers order directly (or via FYERS_ORDER_PROXY_URL), falling back to connected local relay on IP rejection."""
+    try:
+        if action == "place_combo":
+            return await asyncio.to_thread(trade_hub.fyers.place_combination_orders, **kwargs)
+        if action == "exit_combo":
+            return await asyncio.to_thread(trade_hub.fyers.exit_combination_orders, **kwargs)
+        if action == "exit_position":
+            return await asyncio.to_thread(trade_hub.fyers.exit_live_position, **kwargs)
+        raise ValueError(f"Unsupported relay action: {action}")
+    except Exception as exc:
+        err_s = str(exc)
+        if "whitelisted" in err_s.lower() and trade_hub is hub and _order_relay.is_connected:
+            return await _order_relay.dispatch(action, kwargs)
+        if "whitelisted" in err_s.lower():
+            raise RuntimeError(
+                f"{err_s} Whitelist this IP on https://myapi.fyers.in/dashboard, configure FYERS_ORDER_PROXY_URL (static IP proxy), or keep your local Quantminds server running as an automatic Order Relay."
+            ) from exc
+        raise
+
 _PUBLIC_AUTH_PATHS = {
     "/login",
     "/api/health",
@@ -193,6 +277,7 @@ class FyersConfigRequest(BaseModel):
     fyers_access_token: str = ""
     fyers_refresh_token: str = ""
     fyers_pin: str = ""
+    fyers_order_proxy_url: str = ""
     data_source: str | None = None
     poll_interval_seconds: float | None = None
 
@@ -910,6 +995,8 @@ async def health() -> dict[str, Any]:
         "fyers_ws_connected": hub.fyers.ws_connected,
         "fyers_ws_ticks": hub.fyers.ws_tick_count,
         "fyers_rest_cooldown_sec": hub.fyers.rest_cooldown_seconds,
+        "order_relay_connected": _order_relay.is_connected,
+        "order_proxy_set": bool(config.fyers_order_proxy_url),
         "public_view_mode": config.public_view_mode,
         "last_error": hub.fyers.token_expiry_error() or hub.last_error,
     }
@@ -1102,9 +1189,10 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
 
     assert trade_hub is not None
     try:
-        exec_res = await asyncio.to_thread(
-            trade_hub.fyers.place_combination_orders,
-            payoff["legs"],
+        exec_res = await _execute_fyers_order_with_relay(
+            trade_hub,
+            "place_combo",
+            legs=payoff["legs"],
             product_type=prod,
             order_type=otype,
         )
@@ -1355,7 +1443,11 @@ async def exit_live_position(body: LiveExitRequest, request: Request) -> dict[st
             detail="Connect your own FYERS broker account to square off live positions.",
         )
     try:
-        out = await asyncio.to_thread(broker_hub.fyers.exit_live_position, body.position_id)
+        out = await _execute_fyers_order_with_relay(
+            broker_hub,
+            "exit_position",
+            position_id=body.position_id,
+        )
         live_combos.clear_by_position_id(body.position_id)
         return out
     except Exception as exc:
@@ -1392,9 +1484,10 @@ async def close_live_combo(combo_id: str, request: Request) -> dict[str, Any]:
     live_quotes = await broker_hub.get_watchlist_quotes(syms) if syms else {}
     live_pos_snap = await asyncio.to_thread(broker_hub.fyers.fetch_live_positions)
     try:
-        exit_res = await asyncio.to_thread(
-            broker_hub.fyers.exit_combination_orders,
-            legs,
+        exit_res = await _execute_fyers_order_with_relay(
+            broker_hub,
+            "exit_combo",
+            legs=legs,
             product_type=str(combo.get("product_type") or "MARGIN"),
             order_type=str(combo.get("order_type") or "MARKET"),
         )
@@ -1674,6 +1767,7 @@ def _sync_token_to_remote(token: str) -> tuple[bool, str]:
                 "fyers_access_token": token,
                 "fyers_refresh_token": config.fyers_refresh_token,
                 "fyers_pin": config.fyers_pin,
+                "fyers_order_proxy_url": config.fyers_order_proxy_url,
                 "data_source": "fyers",
             },
             timeout=12.0,
@@ -1742,7 +1836,54 @@ async def _start_remote_sync_watchdog() -> None:
             await asyncio.to_thread(_check_and_heal_remote_once)
             await asyncio.sleep(20.0)
 
+    async def _relay_client_loop() -> None:
+        url = (config.remote_sync_url or "").strip().rstrip("/")
+        key = (config.remote_admin_key or "").strip()
+        if not url or not key or "localhost" in url or "127.0.0.1" in url:
+            return
+        import websockets
+        from urllib.parse import quote
+
+        ws_base = url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+        while True:
+            try:
+                local_ip = (await asyncio.to_thread(hub.fyers.get_outbound_ip)) or ""
+                ws_url = f"{ws_base}/ws/order-relay?admin_key={quote(key)}&relay_ip={quote(local_ip)}"
+                async with websockets.connect(ws_url, ping_interval=20, ping_timeout=15) as ws:
+                    async for raw in ws:
+                        msg = json.loads(raw)
+                        rid = msg.get("req_id")
+                        act = msg.get("action")
+                        pl = msg.get("payload") or {}
+                        try:
+                            if act == "place_combo":
+                                r = await asyncio.to_thread(hub.fyers.place_combination_orders, **pl)
+                            elif act == "exit_combo":
+                                r = await asyncio.to_thread(hub.fyers.exit_combination_orders, **pl)
+                            elif act == "exit_position":
+                                r = await asyncio.to_thread(hub.fyers.exit_live_position, **pl)
+                            else:
+                                raise ValueError(f"Unknown relay action: {act}")
+                            await ws.send(json.dumps({"req_id": rid, "ok": True, "result": r}))
+                        except Exception as exc:
+                            await ws.send(json.dumps({"req_id": rid, "ok": False, "error": str(exc)}))
+            except Exception:
+                await asyncio.sleep(8.0)
+
     asyncio.create_task(_loop())
+    asyncio.create_task(_relay_client_loop())
+
+
+@app.get("/api/fyers/outbound-ip")
+async def fyers_outbound_ip(request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    ip = await asyncio.to_thread(hub.fyers.get_outbound_ip)
+    return {
+        "outbound_ip": ip,
+        "order_proxy_set": bool(config.fyers_order_proxy_url),
+        "relay_connected": _order_relay.is_connected,
+        "relay_ip": _order_relay.relay_ip,
+    }
 
 
 @app.post("/api/config/fyers")
@@ -1760,6 +1901,8 @@ async def save_fyers_config(body: FyersConfigRequest, request: Request) -> dict[
         config.fyers_refresh_token = body.fyers_refresh_token.strip()
     if body.fyers_pin.strip():
         config.fyers_pin = body.fyers_pin.strip()
+    if body.fyers_order_proxy_url.strip():
+        config.fyers_order_proxy_url = body.fyers_order_proxy_url.strip()
     if body.data_source in ("fyers", "nse", "simulator"):
         config.data_source = body.data_source
     if body.poll_interval_seconds is not None:
@@ -2042,6 +2185,32 @@ async def reorder_watchlist_items(request: Request, slot: int, body: WatchlistRe
         return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.websocket("/ws/order-relay")
+async def websocket_order_relay(websocket: WebSocket) -> None:
+    ws_key = (
+        websocket.query_params.get("admin_key")
+        or websocket.headers.get("X-Admin-Key")
+        or ""
+    ).strip()
+    if not config.admin_key or ws_key != config.admin_key:
+        await websocket.close(code=4403)
+        return
+    relay_ip = (websocket.query_params.get("relay_ip") or "").strip()
+    await websocket.accept()
+    _order_relay.attach(websocket, relay_ip)
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            msg = json.loads(raw)
+            _order_relay.resolve(msg)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        _order_relay.detach(websocket)
 
 
 @app.websocket("/ws")
