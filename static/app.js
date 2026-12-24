@@ -2809,10 +2809,11 @@ function setupEventHandlers() {
       const detectedIp = ipMatch ? ipMatch[1] : "";
       const actions = document.createElement("div");
       actions.style.cssText = "margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;";
+      const darkPillCss = "background:#0f172a;color:#ffffff;border:1px solid #334155;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:11.5px;font-weight:600;";
       if (detectedIp) {
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
-        copyBtn.className = "sat-btn";
+        copyBtn.style.cssText = darkPillCss;
         copyBtn.textContent = `Copy IP (${detectedIp})`;
         copyBtn.addEventListener("click", async () => {
           try {
@@ -2827,12 +2828,13 @@ function setupEventHandlers() {
       dashLink.target = "_blank";
       dashLink.rel = "noopener";
       dashLink.className = "sat-btn primary";
+      dashLink.style.cssText = "padding:4px 10px;border-radius:6px;font-size:11.5px;text-decoration:none;";
       dashLink.textContent = "Whitelist IP on FYERS Dashboard →";
       actions.appendChild(dashLink);
       if (state.authSession?.is_admin) {
         const pxBtn = document.createElement("button");
         pxBtn.type = "button";
-        pxBtn.className = "sat-btn";
+        pxBtn.style.cssText = darkPillCss;
         pxBtn.textContent = "Static Proxy Settings";
         pxBtn.addEventListener("click", () => {
           document.getElementById("payoffModal")?.classList.add("hidden");
