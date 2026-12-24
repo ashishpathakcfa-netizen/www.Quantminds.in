@@ -5044,10 +5044,95 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
 .pos-legs-drawer {
   display: none;
   border-top: 1px solid var(--border);
-  padding: 8px 14px 12px;
+  padding: 10px 14px 14px;
   background: rgba(15, 23, 42, 0.02);
 }
 .pos-combo-card.expanded .pos-legs-drawer { display: block; }
+.pos-drawer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 1080px) {
+  .pos-drawer-grid { grid-template-columns: 1fr; }
+}
+.pos-drawer-legs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pos-timing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.pos-drawer-payoff {
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+.pos-payoff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+.pos-payoff-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text);
+}
+.pos-payoff-time {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.pos-payoff-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+  font-family: "JetBrains Mono", monospace;
+}
+.ppk-cell {
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.07);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ppk-lbl { font-size: 9px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; font-family: "Inter", sans-serif; }
+.ppk-val { font-size: 11.5px; font-weight: 700; }
+.pos-payoff-svg {
+  width: 100%;
+  height: 155px;
+  display: block;
+}
+.pos-mini-payoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text);
+}
 .pos-pill {
   font-size: 10px;
   font-weight: 700;

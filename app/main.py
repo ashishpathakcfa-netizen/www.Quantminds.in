@@ -1263,7 +1263,8 @@ async def get_positions(request: Request) -> dict[str, Any]:
     live_combo_syms = live_combos.get_open_symbols(owner=live_owner_filter) if (is_admin or user) else []
     all_needed_syms = list(dict.fromkeys(open_syms + live_combo_syms))
     live_quotes = await quote_hub.get_watchlist_quotes(all_needed_syms) if all_needed_syms else {}
-    paper_data = paper_positions.mark_snapshot(live_quotes)
+    spots_by_index = {k: quote_hub.get_snapshot(k).spot for k in INDICES}
+    paper_data = paper_positions.mark_snapshot(live_quotes, spots_by_index=spots_by_index)
 
     broker_hub: DataHub | None = None
     if user and user.has_live_broker():
@@ -1316,6 +1317,7 @@ async def get_positions(request: Request) -> dict[str, Any]:
             live_quotes,
             live_data.get("positions", []),
             owner=live_owner_filter,
+            spots_by_index=spots_by_index,
         )
         live_data["combos"] = live_combos_snap.get("combos", [])
         live_data["combos_summary"] = {

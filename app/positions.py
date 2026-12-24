@@ -31,6 +31,125 @@ def _fmt_ist_ts(iso_str: str) -> str:
         return raw
 
 
+def compute_legs_payoff_summary(
+    legs: list[dict[str, Any]],
+    *,
+    current_spot: float | None = None,
+) -> dict[str, Any]:
+    """Compute expiry payoff curve, breakevens, max risk/reward & R:R from saved legs."""
+    norm_legs: list[dict[str, Any]] = []
+    for lg in legs or []:
+        strike = int(lg.get("strike") or 0)
+        tot_q = int(lg.get("total_qty") or 0)
+        entry_ltp = float(lg.get("entry_ltp") if lg.get("entry_ltp") is not None else (lg.get("ltp") or 0.0))
+        opt = "PE" if str(lg.get("option_type") or "").upper() == "PE" else "CE"
+        act = "BUY" if str(lg.get("action") or "").upper() == "BUY" else "SELL"
+        if strike > 0 and tot_q > 0:
+            norm_legs.append(
+                {
+                    "strike": strike,
+                    "total_qty": tot_q,
+                    "entry_ltp": entry_ltp,
+                    "option_type": opt,
+                    "action": act,
+                }
+            )
+    if not norm_legs:
+        return {
+            "spot": round(float(current_spot or 0.0), 2),
+            "max_profit_lot": 0.0,
+            "max_loss_lot": 0.0,
+            "risk_amount": 0.0,
+            "reward_amount": 0.0,
+            "risk_reward_text": "—",
+            "breakevens": [],
+            "curve": [],
+        }
+
+    strikes = sorted({lg["strike"] for lg in norm_legs})
+    min_k, max_k = strikes[0], strikes[-1]
+    span = max(max_k - min_k, 100)
+    pad = max(150, int(round(span * 0.65)))
+    lo_s = max(50.0, float(min_k - pad))
+    hi_s = float(max_k + pad)
+    if current_spot and current_spot > 0:
+        lo_s = min(lo_s, max(50.0, float(current_spot) - pad * 0.6))
+        hi_s = max(hi_s, float(current_spot) + pad * 0.6)
+
+    entry_net_cash = sum(
+        (-1.0 if lg["action"] == "BUY" else 1.0) * lg["total_qty"] * lg["entry_ltp"]
+        for lg in norm_legs
+    )
+
+    points_count = 49
+    step_f = (hi_s - lo_s) / max(1, points_count - 1)
+    curve: list[dict[str, float]] = []
+    for i in range(points_count):
+        s_val = round(lo_s + i * step_f, 2)
+        intrinsic_pnl = 0.0
+        for lg in norm_legs:
+            if lg["option_type"] == "CE":
+                intrinsic = max(0.0, s_val - lg["strike"])
+            else:
+                intrinsic = max(0.0, lg["strike"] - s_val)
+            mult = 1.0 if lg["action"] == "BUY" else -1.0
+            intrinsic_pnl += mult * lg["total_qty"] * intrinsic
+        curve.append({"spot": s_val, "pnl_lot": round(entry_net_cash + intrinsic_pnl, 2)})
+
+    # Compute exact breakevens via linear sign crossings
+    breakevens: list[float] = []
+    for i in range(len(curve) - 1):
+        y1, y2 = curve[i]["pnl_lot"], curve[i + 1]["pnl_lot"]
+        x1, x2 = curve[i]["spot"], curve[i + 1]["spot"]
+        if y1 == 0:
+            breakevens.append(round(x1, 1))
+        elif (y1 < 0 < y2) or (y1 > 0 > y2):
+            be = x1 + (0.0 - y1) * (x2 - x1) / (y2 - y1)
+            breakevens.append(round(be, 1))
+
+    ce_tail = sum((1 if lg["action"] == "BUY" else -1) * lg["total_qty"] for lg in norm_legs if lg["option_type"] == "CE")
+    pe_tail = sum((1 if lg["action"] == "BUY" else -1) * lg["total_qty"] for lg in norm_legs if lg["option_type"] == "PE")
+    unlimited_profit = (ce_tail > 0) or (pe_tail > 0)
+    unlimited_loss = (ce_tail < 0) or (pe_tail < 0)
+
+    max_pnl = max(pt["pnl_lot"] for pt in curve)
+    min_pnl = min(pt["pnl_lot"] for pt in curve)
+    max_profit_lot: float | str = "Unlimited" if unlimited_profit else round(max_pnl, 2)
+    max_loss_lot: float | str = "Unlimited" if unlimited_loss else round(min_pnl, 2)
+
+    if isinstance(max_loss_lot, (int, float)):
+        risk_amount: float | str = 0.0 if max_loss_lot >= 0 else round(abs(max_loss_lot), 2)
+    else:
+        risk_amount = "Unlimited"
+    reward_amount: float | str = round(max_profit_lot, 2) if isinstance(max_profit_lot, (int, float)) else "Unlimited"
+
+    if isinstance(reward_amount, (int, float)) and isinstance(risk_amount, (int, float)):
+        if risk_amount > 0:
+            rr_text = f"1 : {reward_amount / risk_amount:.2f}"
+        elif reward_amount > 0:
+            rr_text = "Risk-Free Credit"
+        else:
+            rr_text = "0 : 0"
+    elif risk_amount == "Unlimited" and isinstance(reward_amount, (int, float)):
+        rr_text = f"Unl Risk : ₹{int(round(reward_amount)):,}"
+    elif reward_amount == "Unlimited" and isinstance(risk_amount, (int, float)):
+        rr_text = f"₹{int(round(risk_amount)):,} : Unl Reward"
+    else:
+        rr_text = "Unlimited : Unlimited"
+
+    ref_spot = round(float(current_spot), 2) if (current_spot and current_spot > 0) else round((min_k + max_k) / 2.0, 2)
+    return {
+        "spot": ref_spot,
+        "max_profit_lot": max_profit_lot,
+        "max_loss_lot": max_loss_lot,
+        "risk_amount": risk_amount,
+        "reward_amount": reward_amount,
+        "risk_reward_text": rr_text,
+        "breakevens": breakevens,
+        "curve": curve,
+    }
+
+
 @dataclass
 class PaperLeg:
     symbol: str
@@ -157,7 +276,12 @@ class PaperPositionStore:
                         syms.append(lg.symbol)
         return list(dict.fromkeys(syms))
 
-    def mark_snapshot(self, live_quotes: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    def mark_snapshot(
+        self,
+        live_quotes: dict[str, dict[str, Any]],
+        *,
+        spots_by_index: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
         """Compute live unrealized/realized MTM and formatted rows for UI."""
         rows: list[dict[str, Any]] = []
         unrealized_total = 0.0
@@ -212,6 +336,8 @@ class PaperPositionStore:
                 points_pnl = round(pos_mtm / traded_qty, 2)
                 realized_total += p.realized_pnl
 
+            spot_val = (spots_by_index or {}).get(p.index_key)
+            payoff_meta = compute_legs_payoff_summary(legs_out, current_spot=spot_val)
             rows.append(
                 {
                     "id": p.id,
@@ -229,8 +355,15 @@ class PaperPositionStore:
                     "points_pnl": points_pnl,
                     "product_type": p.product_type,
                     "required_margin": round(p.required_margin, 2),
-                    "risk_reward_text": p.risk_reward_text,
+                    "risk_reward_text": p.risk_reward_text if p.risk_reward_text and p.risk_reward_text != "—" else payoff_meta["risk_reward_text"],
                     "net_credit_lot": round(p.net_credit_lot, 2),
+                    "max_profit_lot": payoff_meta["max_profit_lot"],
+                    "max_loss_lot": payoff_meta["max_loss_lot"],
+                    "risk_amount": payoff_meta["risk_amount"],
+                    "reward_amount": payoff_meta["reward_amount"],
+                    "breakevens": payoff_meta["breakevens"],
+                    "spot": payoff_meta["spot"],
+                    "curve": payoff_meta["curve"],
                     "status": p.status,
                     "pnl": pos_mtm,
                     "opened_at": p.opened_at,
@@ -396,6 +529,7 @@ class LiveComboStore:
         live_positions: list[dict[str, Any]] | None = None,
         *,
         owner: str | None = None,
+        spots_by_index: dict[str, float] | None = None,
     ) -> dict[str, Any]:
         pos_by_sym: dict[str, dict[str, Any]] = {}
         for p in live_positions or []:
@@ -474,10 +608,13 @@ class LiveComboStore:
 
             opened_at = str(c.get("opened_at") or "")
             closed_at = str(c.get("closed_at") or "")
+            idx_k = str(c.get("index_key") or "NIFTY")
+            payoff_meta = compute_legs_payoff_summary(legs_out, current_spot=(spots_by_index or {}).get(idx_k))
+            saved_rr = str(c.get("risk_reward_text") or "")
             rows.append(
                 {
                     "id": str(c.get("id") or ""),
-                    "index_key": str(c.get("index_key") or "NIFTY"),
+                    "index_key": idx_k,
                     "strategy": str(c.get("strategy") or "custom"),
                     "side": str(c.get("side") or "CE"),
                     "strike": int(c.get("strike") or 0),
@@ -492,8 +629,15 @@ class LiveComboStore:
                     "product_type": str(c.get("product_type") or "MARGIN"),
                     "order_type": str(c.get("order_type") or "MARKET"),
                     "required_margin": req_margin,
-                    "risk_reward_text": str(c.get("risk_reward_text") or "—"),
+                    "risk_reward_text": saved_rr if saved_rr and saved_rr != "—" else payoff_meta["risk_reward_text"],
                     "net_credit_lot": round(float(c.get("net_credit_lot") or 0.0), 2),
+                    "max_profit_lot": payoff_meta["max_profit_lot"],
+                    "max_loss_lot": payoff_meta["max_loss_lot"],
+                    "risk_amount": payoff_meta["risk_amount"],
+                    "reward_amount": payoff_meta["reward_amount"],
+                    "breakevens": payoff_meta["breakevens"],
+                    "spot": payoff_meta["spot"],
+                    "curve": payoff_meta["curve"],
                     "status": status,
                     "pnl": pos_mtm,
                     "opened_at": opened_at,

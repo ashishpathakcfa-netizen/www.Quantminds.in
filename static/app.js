@@ -825,7 +825,7 @@ function renderJournal() {
             <tr>
               <td>${t.date}</td>
               <td class="mono" style="font-size:11px;white-space:nowrap;">${t.entry_time || "—"}</td>
-              <td class="mono" style="font-size:11px;white-space:nowrap;">${t.exit_time || (String(t.notes || "").includes("[PAPER #") ? "OPEN" : "—")}</td>
+              <td class="mono" style="font-size:11px;white-space:nowrap;">${t.exit_time || (String(t.notes || "").includes("[PAPER #") || String(t.notes || "").includes("[FYERS LIVE #") ? "OPEN" : "—")}</td>
               <td><strong>${t.symbol}</strong></td>
               <td>${t.strategy}</td>
               <td>${t.side}</td>
@@ -1499,16 +1499,17 @@ async function openPayoffInspector(
   document.getElementById("payoffModal").classList.remove("hidden");
 }
 
-function drawPayoffSvg(curve, spot, breakevens) {
-  const svg = document.getElementById("payoffSvg");
-  const W = 720;
-  const H = 260;
-  const pad = { l: 55, r: 20, t: 18, b: 28 };
-  const innerW = W - pad.l - pad.r;
-  const innerH = H - pad.t - pad.b;
+function buildPayoffSvgInner(curve, spot, breakevens, opts = {}) {
+  if (!Array.isArray(curve) || !curve.length) return "";
+  const W = opts.w || 720;
+  const H = opts.h || 260;
+  const compact = Boolean(opts.compact);
+  const pad = opts.pad || (compact ? { l: 4, r: 4, t: 3, b: 3 } : { l: 58, r: 16, t: 18, b: 24 });
+  const innerW = Math.max(10, W - pad.l - pad.r);
+  const innerH = Math.max(10, H - pad.t - pad.b);
 
-  const xs = curve.map((c) => c.spot);
-  const ys = curve.map((c) => c.pnl_lot);
+  const xs = curve.map((c) => Number(c.spot || 0));
+  const ys = curve.map((c) => Number(c.pnl_lot || 0));
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys, -100);
@@ -1518,27 +1519,63 @@ function drawPayoffSvg(curve, spot, breakevens) {
   const sx = (x) => pad.l + ((x - minX) / (maxX - minX || 1)) * innerW;
   const sy = (y) => pad.t + ((maxY - y) / spanY) * innerH;
   const yZero = sy(0);
-  const xSpot = sx(spot);
-
   const pts = curve.map((c) => `${sx(c.spot).toFixed(1)},${sy(c.pnl_lot).toFixed(1)}`).join(" ");
+  const clipId = opts.clipId || `po_${Math.random().toString(36).slice(2, 9)}`;
+  const areaPts = `${sx(xs[0]).toFixed(1)},${yZero.toFixed(1)} ${pts} ${sx(xs[xs.length - 1]).toFixed(1)},${yZero.toFixed(1)}`;
+
+  if (compact) {
+    return `
+      <defs>
+        <clipPath id="${clipId}_up"><rect x="${pad.l}" y="0" width="${innerW}" height="${Math.max(0, yZero).toFixed(1)}" /></clipPath>
+        <clipPath id="${clipId}_dn"><rect x="${pad.l}" y="${yZero.toFixed(1)}" width="${innerW}" height="${Math.max(0, H - yZero).toFixed(1)}" /></clipPath>
+      </defs>
+      <polygon points="${areaPts}" fill="rgba(16,185,129,0.28)" clip-path="url(#${clipId}_up)" />
+      <polygon points="${areaPts}" fill="rgba(239,68,68,0.28)" clip-path="url(#${clipId}_dn)" />
+      <line x1="${pad.l}" y1="${yZero.toFixed(1)}" x2="${W - pad.r}" y2="${yZero.toFixed(1)}" stroke="#64748b" stroke-width="0.9" stroke-dasharray="2,2" />
+      <polyline fill="none" stroke="#10b981" stroke-width="1.6" points="${pts}" clip-path="url(#${clipId}_up)" />
+      <polyline fill="none" stroke="#ef4444" stroke-width="1.6" points="${pts}" clip-path="url(#${clipId}_dn)" />
+    `;
+  }
+
+  let spotHtml = "";
+  if (spot && spot >= minX && spot <= maxX) {
+    const xSpot = sx(spot);
+    spotHtml = `
+      <line x1="${xSpot.toFixed(1)}" y1="${pad.t}" x2="${xSpot.toFixed(1)}" y2="${H - pad.b}" stroke="#3b82f6" stroke-width="1.2" stroke-dasharray="3,3"/>
+      <text x="${xSpot.toFixed(1)}" y="${pad.t - 4}" fill="#3b82f6" font-size="9.5" font-weight="600" text-anchor="middle">Spot ${fmtInt(spot)}</text>
+    `;
+  }
 
   let beLines = "";
   for (const be of breakevens || []) {
+    if (be < minX || be > maxX) continue;
     const xBe = sx(be);
-    beLines += `<line x1="${xBe}" y1="${pad.t}" x2="${xBe}" y2="${H - pad.b}" stroke="#f59e0b" stroke-dasharray="3,3" stroke-width="1"/>`;
-    beLines += `<text x="${xBe}" y="${H - 8}" fill="#f59e0b" font-size="10" text-anchor="middle">BE ${be}</text>`;
+    beLines += `<line x1="${xBe.toFixed(1)}" y1="${pad.t}" x2="${xBe.toFixed(1)}" y2="${H - pad.b}" stroke="#f59e0b" stroke-dasharray="3,3" stroke-width="1"/>`;
+    beLines += `<text x="${xBe.toFixed(1)}" y="${H - 6}" fill="#f59e0b" font-size="9.5" font-weight="600" text-anchor="middle">BE ${fmtInt(be)}</text>`;
   }
 
-  svg.innerHTML = `
-    <line x1="${pad.l}" y1="${yZero}" x2="${W - pad.r}" y2="${yZero}" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,4"/>
-    <line x1="${xSpot}" y1="${pad.t}" x2="${xSpot}" y2="${H - pad.b}" stroke="#3b82f6" stroke-width="1.2" stroke-dasharray="3,3"/>
-    <text x="${xSpot}" y="${pad.t - 4}" fill="#3b82f6" font-size="10" text-anchor="middle">Spot ${fmtInt(spot)}</text>
+  return `
+    <defs>
+      <clipPath id="${clipId}_up"><rect x="${pad.l}" y="0" width="${innerW}" height="${Math.max(0, yZero).toFixed(1)}" /></clipPath>
+      <clipPath id="${clipId}_dn"><rect x="${pad.l}" y="${yZero.toFixed(1)}" width="${innerW}" height="${Math.max(0, H - yZero).toFixed(1)}" /></clipPath>
+    </defs>
+    <polygon points="${areaPts}" fill="rgba(16,185,129,0.18)" clip-path="url(#${clipId}_up)" />
+    <polygon points="${areaPts}" fill="rgba(239,68,68,0.18)" clip-path="url(#${clipId}_dn)" />
+    <line x1="${pad.l}" y1="${yZero.toFixed(1)}" x2="${W - pad.r}" y2="${yZero.toFixed(1)}" stroke="#64748b" stroke-width="1.1" stroke-dasharray="4,4"/>
+    ${spotHtml}
     ${beLines}
-    <polyline fill="none" stroke="#10b981" stroke-width="2.5" points="${pts}" />
-    <text x="${pad.l - 6}" y="${pad.t + 8}" fill="#22c55e" font-size="10" text-anchor="end">₹${fmtInt(maxY)}</text>
-    <text x="${pad.l - 6}" y="${yZero + 3}" fill="#64748b" font-size="10" text-anchor="end">0</text>
-    <text x="${pad.l - 6}" y="${H - pad.b}" fill="#ef4444" font-size="10" text-anchor="end">₹${fmtInt(minY)}</text>
+    <polyline fill="none" stroke="#10b981" stroke-width="2.2" points="${pts}" clip-path="url(#${clipId}_up)" />
+    <polyline fill="none" stroke="#ef4444" stroke-width="2.2" points="${pts}" clip-path="url(#${clipId}_dn)" />
+    <text x="${pad.l - 6}" y="${pad.t + 8}" fill="#10b981" font-size="9.5" font-weight="700" text-anchor="end">₹${fmtInt(maxY)}</text>
+    <text x="${pad.l - 6}" y="${yZero + 3}" fill="#64748b" font-size="9.5" text-anchor="end">0</text>
+    <text x="${pad.l - 6}" y="${H - pad.b}" fill="#ef4444" font-size="9.5" font-weight="700" text-anchor="end">₹${fmtInt(minY)}</text>
   `;
+}
+
+function drawPayoffSvg(curve, spot, breakevens) {
+  const svg = document.getElementById("payoffSvg");
+  if (!svg) return;
+  svg.innerHTML = buildPayoffSvgInner(curve, spot, breakevens, { w: 720, h: 260, clipId: "modal_po" });
 }
 
 async function loadFullOptionChain() {
@@ -3167,6 +3204,28 @@ function renderPositionsView() {
         const execP = Number(p.executed_price ?? 0);
         const currP = Number(p.current_price ?? execP);
         const ptsPnl = Number(p.points_pnl ?? (currP - execP));
+        const maxProfitVal = p.max_profit_lot;
+        const maxLossVal = p.max_loss_lot;
+        const maxRewardTxt =
+          typeof maxProfitVal === "number"
+            ? `${maxProfitVal >= 0 ? "+" : "-"}₹${fmtInt(Math.abs(maxProfitVal))}`
+            : String(maxProfitVal || "—");
+        const maxRiskTxt =
+          typeof maxLossVal === "number"
+            ? maxLossVal >= 0
+              ? `₹0 (Credit)`
+              : `-₹${fmtInt(Math.abs(maxLossVal))}`
+            : String(maxLossVal || "—");
+        const entryStr = p.entry_time || "—";
+        const exitStr = p.exit_time || (isOpen ? "OPEN" : "—");
+        const beListTxt = (p.breakevens || []).length ? p.breakevens.map((b) => fmtInt(b)).join(" / ") : "—";
+        const curveArr = Array.isArray(p.curve) ? p.curve : [];
+        const miniSvgHtml = curveArr.length
+          ? `<svg viewBox="0 0 64 22" width="64" height="22" aria-hidden="true">${buildPayoffSvgInner(curveArr, p.spot, p.breakevens, { w: 64, h: 22, compact: true, clipId: `m_${kind}_${p.id}` })}</svg>`
+          : "";
+        const fullPayoffSvgHtml = curveArr.length
+          ? `<svg class="pos-payoff-svg" viewBox="0 0 420 155" preserveAspectRatio="xMidYMid meet">${buildPayoffSvgInner(curveArr, p.spot, p.breakevens, { w: 420, h: 155, clipId: `f_${kind}_${p.id}` })}</svg>`
+          : `<div class="muted-lbl" style="padding:20px;text-align:center;">Payoff curve unavailable</div>`;
         const legsRows = (p.legs || [])
           .map(
             (l) => `
@@ -3184,7 +3243,7 @@ function renderPositionsView() {
           .join("");
         return `
           <div class="pos-combo-card ${isExp ? "expanded" : ""}" ${cardAttr}="${p.id}">
-            <div class="pos-combo-head" ${toggleAttr}="${p.id}" title="Click to expand / collapse individual option legs">
+            <div class="pos-combo-head" ${toggleAttr}="${p.id}" title="Click to expand / collapse individual option legs &amp; payoff diagram">
               <div class="pos-combo-top">
                 <div class="pos-combo-title">
                   <span class="pos-drop-chev">▶</span>
@@ -3195,7 +3254,8 @@ function renderPositionsView() {
                 </div>
                 <div class="pos-combo-actions">
                   <span>Margin: <strong>₹${fmtInt(p.required_margin)}</strong></span>
-                  <span>R:R <strong>${p.risk_reward_text || "—"}</strong></span>
+                  <span class="pos-mini-payoff" title="Strategy Payoff Diagram &amp; Risk/Reward">${miniSvgHtml}<span>Payoff</span></span>
+                  <span>Max R:R <strong>${p.risk_reward_text || "—"}</strong> <span class="muted-lbl">(${maxRiskTxt} / ${maxRewardTxt})</span></span>
                   ${isOpen ? `<button type="button" class="u-mini-btn" ${closeAttr}="${p.id}">Square Off</button>` : ""}
                   <button type="button" class="u-mini-btn danger" ${delAttr}="${p.id}">Delete</button>
                 </div>
@@ -3223,25 +3283,61 @@ function renderPositionsView() {
                 </div>
                 <div class="pcm-cell">
                   <span class="pcm-lbl">Entry Time</span>
-                  <span class="pcm-val" style="font-size:11px;">${p.entry_time || "—"}</span>
+                  <span class="pcm-val" style="font-size:11px;">${entryStr}</span>
                 </div>
                 <div class="pcm-cell">
                   <span class="pcm-lbl">Exit Time</span>
-                  <span class="pcm-val" style="font-size:11px;">${p.exit_time || (isOpen ? "OPEN" : "—")}</span>
+                  <span class="pcm-val" style="font-size:11px;">${exitStr}</span>
                 </div>
                 <div class="pcm-cell">
                   <span class="pcm-lbl">Strategy Details</span>
-                  <span class="pcm-val muted-lbl" style="font-size:11px;">${(p.legs || []).length} Legs · ${isExp ? "Hide ▴" : "Click & Drop ▾"}</span>
+                  <span class="pcm-val muted-lbl" style="font-size:11px;">${(p.legs || []).length} Legs · ${isExp ? "Hide ▴" : "Payoff &amp; Legs ▾"}</span>
                 </div>
               </div>
             </div>
             <div class="pos-legs-drawer">
-              <table class="data-table compact">
-                <thead>
-                  <tr><th>Side</th><th>Contract</th><th>Ratio</th><th>Qty</th><th>Entry LTP</th><th>Live LTP</th><th>Leg P&amp;L</th></tr>
-                </thead>
-                <tbody>${legsRows}</tbody>
-              </table>
+              <div class="pos-drawer-grid">
+                <div class="pos-drawer-legs">
+                  <table class="data-table compact">
+                    <thead>
+                      <tr><th>Side</th><th>Contract</th><th>Ratio</th><th>Qty</th><th>Entry LTP</th><th>Live LTP</th><th>Leg P&amp;L</th></tr>
+                    </thead>
+                    <tbody>${legsRows}</tbody>
+                  </table>
+                  <div class="pos-timing-bar">
+                    <span>Entry Time: <strong class="mono">${entryStr}</strong></span>
+                    <span>Exit Time: <strong class="mono">${exitStr}</strong></span>
+                    <span>Max Risk: <strong class="neg-txt mono">${maxRiskTxt}</strong></span>
+                    <span>Max Reward: <strong class="pos-txt mono">${maxRewardTxt}</strong></span>
+                    <span>Max R:R: <strong class="mono">${p.risk_reward_text || "—"}</strong></span>
+                  </div>
+                </div>
+                <div class="pos-drawer-payoff">
+                  <div class="pos-payoff-head">
+                    <span class="pos-payoff-title">Strategy Payoff &amp; Max Risk : Reward</span>
+                    <span class="pos-payoff-time mono">⏱ ${entryStr} → ${exitStr}</span>
+                  </div>
+                  <div class="pos-payoff-kpis">
+                    <div class="ppk-cell">
+                      <span class="ppk-lbl">Max Risk</span>
+                      <span class="ppk-val neg-txt">${maxRiskTxt}</span>
+                    </div>
+                    <div class="ppk-cell">
+                      <span class="ppk-lbl">Max Reward</span>
+                      <span class="ppk-val pos-txt">${maxRewardTxt}</span>
+                    </div>
+                    <div class="ppk-cell">
+                      <span class="ppk-lbl">Max R : R</span>
+                      <span class="ppk-val">${p.risk_reward_text || "—"}</span>
+                    </div>
+                    <div class="ppk-cell">
+                      <span class="ppk-lbl">Breakevens</span>
+                      <span class="ppk-val" style="font-size:11px;">${beListTxt}</span>
+                    </div>
+                  </div>
+                  ${fullPayoffSvgHtml}
+                </div>
+              </div>
             </div>
           </div>
         `;

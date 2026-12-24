@@ -616,3 +616,44 @@ def test_target_limit_pricing_and_live_combo_sync(monkeypatch, tmp_path):
     assert r_imp.status_code == 200
     assert r_imp.json()["count"] == 1
     assert lc2.get_combo(added["id"]) is not None
+
+
+def test_position_payoff_curve_risk_reward_and_times(tmp_path):
+    from app.positions import LiveComboStore, PaperPositionStore, compute_legs_payoff_summary
+
+    legs = [
+        {"symbol": "NSE:NIFTY26DEC25350CE", "action": "BUY", "qty": 1, "total_qty": 650, "strike": 25350, "option_type": "CE", "entry_ltp": 107.65},
+        {"symbol": "NSE:NIFTY26DEC25600CE", "action": "SELL", "qty": 3, "total_qty": 1950, "strike": 25600, "option_type": "CE", "entry_ltp": 30.90},
+        {"symbol": "NSE:NIFTY26DEC25850CE", "action": "BUY", "qty": 2, "total_qty": 1300, "strike": 25850, "option_type": "CE", "entry_ltp": 8.65},
+    ]
+    summary = compute_legs_payoff_summary(legs, current_spot=25500.0)
+    assert len(summary["curve"]) == 49
+    assert summary["spot"] == 25500.0
+    assert len(summary["breakevens"]) == 2
+    assert isinstance(summary["max_profit_lot"], float) and summary["max_profit_lot"] > 100000
+    assert isinstance(summary["max_loss_lot"], float) and summary["max_loss_lot"] < -150000
+    assert summary["risk_reward_text"] == "1 : 0.77"
+
+    pp = PaperPositionStore(path=tmp_path / "pp.json")
+    payoff = compute_payoff(make_test_chain(), "custom_butterfly", "CE", 25850, 50, "1:2:1")
+    opened = pp.open_combination(payoff)
+    snap = pp.mark_snapshot({}, spots_by_index={"NIFTY": 25900.0})
+    row = snap["positions"][0]
+    assert row["id"] == opened.id
+    assert row["entry_time"]
+    assert row["exit_time"] == ""
+    assert len(row["curve"]) == 49
+    assert row["spot"] == 25900.0
+    assert "max_profit_lot" in row and "max_loss_lot" in row
+
+    pp.close_position(opened.id, {})
+    snap2 = pp.mark_snapshot({}, spots_by_index={"NIFTY": 25900.0})
+    assert snap2["positions"][0]["exit_time"]
+
+    lc = LiveComboStore(path=tmp_path / "lc.json")
+    lc.add_combo(payoff, owner="admin", product_type="MARGIN", order_type="MARKET", results=[])
+    lsnap = lc.mark_snapshot({}, [], owner="admin", spots_by_index={"NIFTY": 25900.0})
+    lrow = lsnap["combos"][0]
+    assert lrow["entry_time"]
+    assert len(lrow["curve"]) == 49
+    assert "risk_amount" in lrow and "reward_amount" in lrow
