@@ -1996,11 +1996,8 @@ async function openPayoffInspector(
 
   const curBanner = document.getElementById("ptModeBanner");
   const isLiveModeUi = !document.getElementById("ptModePaper")?.classList.contains("active");
-  if (curBanner && isLiveModeUi) {
-    curBanner.className = "obx-mode-banner live";
-    curBanner.innerHTML = p.can_trade_live
-      ? `⚡ <strong>LIVE MODE ACTIVE:</strong> Real orders will be sent to your connected FYERS broker (IPv4 / Order Relay ready).`
-      : `⚠️ <strong>FYERS DISCONNECTED:</strong> Connect your FYERS API (Profile → Fyers or 🔗 My Broker) to execute real orders.`;
+  if (curBanner && isLiveModeUi && typeof window._renderObxLiveBanner === "function") {
+    window._renderObxLiveBanner(Boolean(p.can_trade_live));
   }
 
   drawPayoffSvg(p.curve, p.spot, p.breakevens);
@@ -3331,6 +3328,8 @@ function setupEventHandlers() {
     const lots = Math.max(1, Math.min(100, parseInt(document.getElementById("ptLotsInput")?.value || "1", 10) || 1));
     const product_type = document.getElementById("ptProductType")?.value || "MARGIN";
     const order_type = document.getElementById("ptOrderType")?.value || "MARKET";
+    const tgtRaw = document.getElementById("ptTargetPts")?.value;
+    const target_price = order_type === "LIMIT" && tgtRaw !== "" && Number.isFinite(Number(tgtRaw)) ? Number(tgtRaw) : null;
     try {
       const res = await fetch("/api/trade/execute", {
         method: "POST",
@@ -3348,14 +3347,14 @@ function setupEventHandlers() {
           lots,
           product_type,
           order_type,
+          target_price,
           mode,
         }),
       });
       const out = await res.json();
       if (!res.ok) {
         if (stEl) {
-          stEl.classList.add("error");
-          stEl.textContent = out.detail || "Trade execution failed.";
+          _renderTradeErrorStatus(stEl, out.detail || "Trade execution failed.");
         }
         return;
       }
@@ -3390,21 +3389,96 @@ function setupEventHandlers() {
     }
   }
 
+  function _openBrokerConnect() {
+    if (state.authSession?.is_admin) {
+      openFyersModal();
+    } else {
+      document.getElementById("userBrokerBtn")?.click();
+    }
+  }
+
+  function _renderTradeErrorStatus(stEl, detail) {
+    stEl.classList.remove("hidden");
+    stEl.classList.add("error");
+    const msg = String(detail || "Trade execution failed.");
+    const low = msg.toLowerCase();
+    stEl.textContent = "";
+    const msgNode = document.createElement("span");
+    msgNode.textContent = msg;
+    stEl.appendChild(msgNode);
+    if (low.includes("whitelisted")) {
+      const ipMatch = msg.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+      const detectedIp = ipMatch ? ipMatch[1] : "";
+      const actions = document.createElement("div");
+      actions.style.cssText = "margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;";
+      if (detectedIp) {
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "sat-btn";
+        copyBtn.textContent = `Copy IP (${detectedIp})`;
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(detectedIp);
+            copyBtn.textContent = `Copied ${detectedIp}`;
+          } catch (_e) {}
+        });
+        actions.appendChild(copyBtn);
+      }
+      const dashLink = document.createElement("a");
+      dashLink.href = "https://myapi.fyers.in/dashboard";
+      dashLink.target = "_blank";
+      dashLink.rel = "noopener";
+      dashLink.className = "sat-btn primary";
+      dashLink.textContent = "Whitelist IP on FYERS Dashboard →";
+      actions.appendChild(dashLink);
+      if (state.authSession?.is_admin) {
+        const pxBtn = document.createElement("button");
+        pxBtn.type = "button";
+        pxBtn.className = "sat-btn";
+        pxBtn.textContent = "Static Proxy Settings";
+        pxBtn.addEventListener("click", () => {
+          document.getElementById("payoffModal")?.classList.add("hidden");
+          openFyersModal();
+        });
+        actions.appendChild(pxBtn);
+      }
+      stEl.appendChild(actions);
+    } else if (low.includes("expired") || low.includes("not connected")) {
+      const recBtn = document.createElement("button");
+      recBtn.type = "button";
+      recBtn.className = "sat-btn primary";
+      recBtn.style.marginLeft = "8px";
+      recBtn.textContent = "🔑 Reconnect FYERS";
+      recBtn.addEventListener("click", _openBrokerConnect);
+      stEl.appendChild(recBtn);
+    }
+  }
+
+  function _renderObxLiveBanner(canLive) {
+    const ban = document.getElementById("ptModeBanner");
+    if (!ban) return;
+    ban.className = "obx-mode-banner live";
+    ban.innerHTML = canLive
+      ? `⚡ <strong>LIVE MODE ACTIVE:</strong> Real orders will be sent to your connected FYERS broker (IPv4 / Order Relay ready).`
+      : `⚠️ <strong>FYERS DISCONNECTED:</strong> Reconnect FYERS to execute real orders. <button type="button" class="sat-btn primary" id="ptQuickConnectFyers" style="margin-left:8px;padding:3px 9px;font-size:11px;">🔑 Reconnect FYERS</button>`;
+    document.getElementById("ptQuickConnectFyers")?.addEventListener("click", _openBrokerConnect);
+  }
+  window._renderObxLiveBanner = _renderObxLiveBanner;
+
   let _obxMode = "live";
   function _setObxMode(mode) {
     _obxMode = mode === "paper" ? "paper" : "live";
     document.getElementById("ptModePaper")?.classList.toggle("active", _obxMode === "paper");
     document.getElementById("ptModeLive")?.classList.toggle("active", _obxMode === "live");
-    const ban = document.getElementById("ptModeBanner");
     const canLive = Boolean(_activeTradeSetup?.lastPayoff?.can_trade_live);
-    if (ban) {
-      ban.className = `obx-mode-banner ${_obxMode}`;
-      ban.innerHTML =
-        _obxMode === "live"
-          ? canLive
-            ? `⚡ <strong>LIVE MODE ACTIVE:</strong> Real orders will be sent to your connected FYERS broker (IPv4 / Order Relay ready).`
-            : `⚠️ <strong>FYERS DISCONNECTED:</strong> Connect your FYERS API (Profile → Fyers or 🔗 My Broker) to execute real orders.`
-          : `🧪 <strong>PAPER MODE ACTIVE:</strong> Simulated execution will log under Position → Paper Trade &amp; Trading Journal (no broker order placed).`;
+    if (_obxMode === "live") {
+      _renderObxLiveBanner(canLive);
+    } else {
+      const ban = document.getElementById("ptModeBanner");
+      if (ban) {
+        ban.className = "obx-mode-banner paper";
+        ban.innerHTML = `🧪 <strong>PAPER MODE ACTIVE:</strong> Simulated execution will log under Position → Paper Trade &amp; Trading Journal (no broker order placed).`;
+      }
     }
     const execBtn = document.getElementById("ptExecuteBasketBtn");
     if (execBtn) {
@@ -3464,11 +3538,12 @@ function setupEventHandlers() {
     if (!p.can_trade_live) {
       const stEl = document.getElementById("payoffTradeStatus");
       if (stEl) {
-        stEl.classList.remove("hidden");
-        stEl.classList.add("error");
-        stEl.textContent = state.authSession?.is_admin
-          ? "Connect your FYERS API first (click Fyers in Profile menu)."
-          : "Connect your own FYERS account in 🔗 My Broker to execute live trades.";
+        _renderTradeErrorStatus(
+          stEl,
+          state.authSession?.is_admin
+            ? "FYERS token expired or not connected. Click Reconnect FYERS to execute real orders."
+            : "Connect your own FYERS account in 🔗 My Broker to execute live trades."
+        );
       }
       return;
     }

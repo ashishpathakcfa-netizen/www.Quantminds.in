@@ -344,6 +344,7 @@ class CombinationTradeRequest(BaseModel):
     lots: int = 1
     product_type: str = "MARGIN"
     order_type: str = "MARKET"
+    target_price: float | None = None
     mode: str = "live"  # "live" | "paper"
 
 
@@ -895,6 +896,21 @@ async def admin_import_users_sync(request: Request) -> dict[str, Any]:
     return {"ok": True, "count": len(users.users), "users": users.export_sync_users()}
 
 
+@app.get("/api/admin/live-combos/sync")
+async def admin_export_live_combos_sync(request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    return {"ok": True, "combos": live_combos.export_combos()}
+
+
+@app.post("/api/admin/live-combos/sync")
+async def admin_import_live_combos_sync(request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    body = await request.json()
+    records = body.get("combos") if isinstance(body, dict) else []
+    live_combos.merge_combos(records if isinstance(records, list) else [])
+    return {"ok": True, "count": len(live_combos.export_combos()), "combos": live_combos.export_combos()}
+
+
 @app.get("/api/admin/users")
 async def admin_list_users(request: Request) -> dict[str, Any]:
     _require_admin(request)
@@ -1201,6 +1217,18 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
 
     prod = "INTRADAY" if str(body.product_type).upper() == "INTRADAY" else "MARGIN"
     otype = "LIMIT" if str(body.order_type).upper() == "LIMIT" else "MARKET"
+    target_p = body.target_price if (otype == "LIMIT" and body.target_price is not None) else None
+
+    if mode == "paper" and target_p is not None and payoff["legs"]:
+        tot_r = sum(max(1.0, float(l.get("qty") or 1.0)) for l in payoff["legs"])
+        cur_net = float(payoff.get("net_credit_unit") or 0.0)
+        d_unit = (float(target_p) - cur_net) / tot_r if tot_r > 0 else 0.0
+        for l in payoff["legs"]:
+            is_buy = l.get("action") == "BUY"
+            raw_p = max(0.05, float(l.get("ltp") or 0.0) + (-d_unit if is_buy else d_unit))
+            l["ltp"] = round(round(raw_p / 0.05) * 0.05, 2)
+        payoff["net_credit_unit"] = round(float(target_p), 2)
+        payoff["net_credit_lot"] = round(float(target_p) * payoff["lot_size"] * payoff["lots"], 2)
 
     from datetime import datetime
     from app.journal import IST
@@ -1251,6 +1279,7 @@ async def execute_combination_trade(body: CombinationTradeRequest, request: Requ
             legs=payoff["legs"],
             product_type=prod,
             order_type=otype,
+            target_net_credit=target_p,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1888,6 +1917,36 @@ def _sync_users_with_remote(url: str, key: str) -> None:
         pass
 
 
+def _sync_live_combos_with_remote(url: str, key: str) -> None:
+    """Keep executed live combination records durable across ephemeral cloud restarts."""
+    import httpx
+
+    try:
+        r = httpx.get(f"{url}/api/admin/live-combos/sync", headers={"X-Admin-Key": key}, timeout=8.0)
+        if r.status_code != 200:
+            return
+        remote_list = r.json().get("combos") or []
+        if not isinstance(remote_list, list):
+            return
+        live_combos.merge_combos(remote_list)
+        local_list = live_combos.export_combos()
+        remote_map = {str(c.get("id") or ""): str(c.get("status") or "") for c in remote_list if isinstance(c, dict)}
+        needs_push = any(
+            str(c.get("id") or "") not in remote_map
+            or (str(c.get("status") or "") == "CLOSED" and remote_map.get(str(c.get("id") or "")) == "OPEN")
+            for c in local_list
+        )
+        if needs_push and local_list:
+            httpx.post(
+                f"{url}/api/admin/live-combos/sync",
+                headers={"X-Admin-Key": key},
+                json={"combos": local_list},
+                timeout=8.0,
+            )
+    except Exception:
+        pass
+
+
 def _check_and_heal_remote_once() -> bool:
     """Auto-renew expired local Fyers token via refresh_token+PIN and heal remote Quantminds site."""
     import os
@@ -1902,6 +1961,7 @@ def _check_and_heal_remote_once() -> bool:
     key = (config.remote_admin_key or "").strip()
     if url and key and "localhost" not in url and "127.0.0.1" not in url:
         _sync_users_with_remote(url, key)
+        _sync_live_combos_with_remote(url, key)
     tok = (config.fyers_access_token or "").strip()
     if not url or not key or not tok or "localhost" in url or "127.0.0.1" in url:
         return False

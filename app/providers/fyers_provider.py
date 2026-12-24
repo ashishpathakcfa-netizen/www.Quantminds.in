@@ -919,6 +919,7 @@ class FyersProvider:
         product_type: str = "MARGIN",
         order_type: str = "MARKET",
         price_buffer_pct: float = 0.0,
+        target_net_credit: float | None = None,
     ) -> dict[str, Any]:
         """Execute a multi-leg option combination via Fyers (BUY legs placed first for hedge margin)."""
         if not self._client or not self.is_configured:
@@ -933,6 +934,17 @@ class FyersProvider:
         is_limit = str(order_type).upper() == "LIMIT"
         sorted_legs = sorted(legs, key=lambda l: 0 if l.get("action") == "BUY" else 1)
 
+        total_ratio_qty = sum(max(1, int(round(float(l.get("qty") or 1)))) for l in sorted_legs)
+        current_net_unit = sum(
+            (-1.0 if l.get("action") == "BUY" else 1.0)
+            * max(1.0, float(l.get("qty") or 1.0))
+            * float(l.get("ltp") or 0.0)
+            for l in sorted_legs
+        )
+        per_unit_delta = 0.0
+        if is_limit and target_net_credit is not None and total_ratio_qty > 0:
+            per_unit_delta = (float(target_net_credit) - current_net_unit) / total_ratio_qty
+
         orders_payload: list[dict[str, Any]] = []
         for l in sorted_legs:
             sym = str(l.get("symbol") or "").strip()
@@ -945,8 +957,11 @@ class FyersProvider:
             side_int = 1 if l.get("action") == "BUY" else -1
             limit_p = 0.0
             if is_limit:
-                adj = 1.0 + (price_buffer_pct / 100.0) * (1 if side_int == 1 else -1)
-                raw_p = max(0.05, ltp * adj)
+                if target_net_credit is not None:
+                    raw_p = max(0.05, ltp + (-per_unit_delta if side_int == 1 else per_unit_delta))
+                else:
+                    adj = 1.0 + (price_buffer_pct / 100.0) * (1 if side_int == 1 else -1)
+                    raw_p = max(0.05, ltp * adj)
                 limit_p = round(round(raw_p / 0.05) * 0.05, 2)
             orders_payload.append(
                 {

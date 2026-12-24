@@ -601,3 +601,27 @@ class LiveComboStore:
                 changed = True
         if changed:
             self._save()
+
+    def export_combos(self) -> list[dict[str, Any]]:
+        return [dict(c) for c in self._combos]
+
+    def merge_combos(self, records: list[dict[str, Any]]) -> bool:
+        by_id = {str(c.get("id") or ""): c for c in self._combos if c.get("id")}
+        changed = False
+        for rec in records or []:
+            if not isinstance(rec, dict):
+                continue
+            cid = str(rec.get("id") or "").strip()
+            if not cid:
+                continue
+            cur = by_id.get(cid)
+            if not cur:
+                self._combos.append(dict(rec))
+                by_id[cid] = self._combos[-1]
+                changed = True
+            elif str(cur.get("status") or "OPEN") == "OPEN" and str(rec.get("status") or "") == "CLOSED":
+                cur.update(rec)
+                changed = True
+        if changed:
+            self._save()
+        return changed

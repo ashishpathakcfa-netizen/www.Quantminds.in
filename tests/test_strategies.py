@@ -536,3 +536,83 @@ def test_order_proxy_and_relay_fallback(monkeypatch):
     assert r_rel.json()["ok"] is True
     assert r_rel.json()["placed"] == 3
     assert "relayed" in r_rel.json()["results"][0]["message"].lower()
+
+
+def test_target_limit_pricing_and_live_combo_sync(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    import app.main as main_mod
+    from app.config import RuntimeConfig
+    from app.data_hub import DataHub
+    from app.positions import LiveComboStore
+
+    cfg = RuntimeConfig(
+        fyers_app_id="TESTAPP-100",
+        fyers_access_token="tok_valid_1234567890",
+        data_source="simulator",
+        admin_key="adm-secret",
+    )
+    t_hub = DataHub(cfg)
+    captured_orders = []
+
+    class _FakeOrderClient:
+        def place_basket_orders(self, data):
+            captured_orders.extend(data)
+            return {
+                "s": "ok",
+                "data": [{"statusCode": 200, "body": {"s": "ok", "id": f"LIM{i}", "message": "Placed"}} for i, _ in enumerate(data)],
+            }
+
+    t_hub.fyers._client = _FakeOrderClient()
+    t_hub.fyers._order_client = None
+    monkeypatch.setattr(t_hub.fyers, "token_expiry_error", lambda: None)
+
+    legs = [
+        {"symbol": "NSE:NIFTY26D2225800CE", "action": "BUY", "qty": 1, "total_qty": 65, "ltp": 120.0},
+        {"symbol": "NSE:NIFTY26D2225900CE", "action": "SELL", "qty": 2, "total_qty": 130, "ltp": 50.0},
+        {"symbol": "NSE:NIFTY26D2226000CE", "action": "BUY", "qty": 1, "total_qty": 65, "ltp": 10.0},
+    ]
+    # Current net_credit_unit = -120 + 2*50 - 10 = -30.0. Target = -26.0 (diff = +4.0 across 4 ratio units => +1.0/unit).
+    res = t_hub.fyers.place_combination_orders(
+        legs,
+        product_type="MARGIN",
+        order_type="LIMIT",
+        target_net_credit=-26.0,
+    )
+    assert res["ok"] is True
+    assert len(captured_orders) == 3
+    assert all(o["type"] == 1 for o in captured_orders)
+    by_sym = {o["symbol"]: o["limitPrice"] for o in captured_orders}
+    assert by_sym["NSE:NIFTY26D2225800CE"] == 119.0
+    assert by_sym["NSE:NIFTY26D2225900CE"] == 51.0
+    assert by_sym["NSE:NIFTY26D2226000CE"] == 9.0
+
+    # LiveComboStore sync endpoint preserves open combinations across ephemeral restarts
+    lc1 = LiveComboStore(path=tmp_path / "lc1.json")
+    monkeypatch.setattr(main_mod, "config", cfg)
+    monkeypatch.setattr(main_mod, "hub", t_hub)
+    monkeypatch.setattr(main_mod, "live_combos", lc1)
+
+    payoff_sample = compute_payoff(make_test_chain(), "custom_butterfly", "CE", 25850, 50, "1:2:1")
+    added = lc1.add_combo(
+        payoff_sample,
+        owner="admin",
+        product_type="MARGIN",
+        order_type="LIMIT",
+        results=res["results"],
+    )
+
+    client = TestClient(main_mod.app)
+    exported = client.get("/api/admin/live-combos/sync", headers={"X-Admin-Key": "adm-secret"}).json()["combos"]
+    assert any(c["id"] == added["id"] for c in exported)
+
+    lc2 = LiveComboStore(path=tmp_path / "lc2.json")
+    monkeypatch.setattr(main_mod, "live_combos", lc2)
+    r_imp = client.post(
+        "/api/admin/live-combos/sync",
+        headers={"X-Admin-Key": "adm-secret"},
+        json={"combos": exported},
+    )
+    assert r_imp.status_code == 200
+    assert r_imp.json()["count"] == 1
+    assert lc2.get_combo(added["id"]) is not None
