@@ -437,7 +437,8 @@ function renderMiniChain() {
 function renderFullChain(chain, atmStrike) {
   const tbody = document.getElementById("fullChainBody");
   if (!tbody) return;
-  document.getElementById("toolsTitle").textContent = `${state.activeIndex} Full Option Chain & OI Profile`;
+  const tt = document.getElementById("toolsTitle");
+  if (tt) tt.textContent = `${state.activeIndex} Full Option Chain & OI Profile`;
   tbody.innerHTML = chain
     .map((r) => {
       const cls = r.strike === atmStrike ? "atm-row" : "";
@@ -2650,13 +2651,6 @@ function setupEventHandlers() {
   });
   document.getElementById("leftRailOpenBtn").addEventListener("click", () => {
     setLeftSidebarCollapsed(false);
-  });
-  document.getElementById("wlOpenAddBtn").addEventListener("click", () => {
-    const bar = document.getElementById("wlAddBar");
-    bar.classList.toggle("hidden");
-    if (!bar.classList.contains("hidden")) {
-      document.getElementById("rwlSearchInput").focus();
-    }
   });
 
   // Trading Journal handlers

@@ -53,6 +53,18 @@ def test_health_and_html():
     ):
         assert client.get(removed_api).status_code == 404
 
+    # Guard against dangling .addEventListener / direct DOM calls to removed HTML IDs in static/app.js
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    html_ids = set(re.findall(r'id="([^"]+)"', (root / "static" / "index.html").read_text(encoding="utf-8")))
+    js_lines = (root / "static" / "app.js").read_text(encoding="utf-8").splitlines()
+    for idx, ln in enumerate(js_lines, 1):
+        m = re.search(r'document\.getElementById\("([^"]+)"\)\.addEventListener\(', ln)
+        if m:
+            assert m.group(1) in html_ids, f"Missing HTML id #{m.group(1)} referenced at app.js:{idx}"
+
     chart_pg = client.get("/chart?symbol=NSE:RELIANCE-EQ&label=RELIANCE")
     assert chart_pg.status_code == 200
     assert "Quantminds Charts" in chart_pg.text
