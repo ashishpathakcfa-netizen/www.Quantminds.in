@@ -2640,12 +2640,6 @@ function setupEventHandlers() {
     sendWsUpdate();
   });
 
-  document.addEventListener("click", (e) => {
-    if (!e.target.closest("#wlAddBar") && !e.target.closest("#wlOpenAddBtn")) {
-      document.getElementById("rwlSuggestBox")?.classList.add("hidden");
-    }
-  });
-
   document.getElementById("leftRailToggleBtn").addEventListener("click", () => {
     setLeftSidebarCollapsed(true);
   });
