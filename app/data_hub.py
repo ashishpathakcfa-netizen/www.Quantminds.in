@@ -10,7 +10,6 @@ from app.config import INDEX_ORDER, INDICES, RuntimeConfig
 from app.providers.fyers_provider import FyersProvider
 from app.providers.nse_provider import NSEPublicProvider
 from app.providers.simulator import MarketSimulator
-from app.sectors import all_sector_symbols, build_sectors_payload
 from app.strategies import OptionChainSnapshot
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -52,7 +51,6 @@ class DataHub:
         self.sim = MarketSimulator()
         self._chains: dict[str, OptionChainSnapshot] = {}
         self._expiry_cache: dict[tuple[str, str], tuple[datetime, OptionChainSnapshot]] = {}
-        self._sectors_cache: tuple[datetime, dict[str, Any]] | None = None
         self._last_watchlist_refresh: datetime | None = None
         self._last_error: str | None = None
         self._lock = asyncio.Lock()
@@ -72,7 +70,6 @@ class DataHub:
         self.config = config
         self.fyers.update_config(config)
         self._expiry_cache.clear()
-        self._sectors_cache = None
         self._last_error = None
         self._last_watchlist_refresh = None
         if self.config.data_source == "fyers":
@@ -305,18 +302,3 @@ class DataHub:
         if snap is None:
             snap = self.sim.get_chain(sym_u, expiry_token, strike_radius=40)
         return snap
-
-    async def get_sectors_data(self, force: bool = False) -> dict[str, Any]:
-        now = datetime.now(IST)
-        if (
-            not force
-            and self.config.data_source == "fyers"
-            and self._sectors_cache is not None
-            and (now - self._sectors_cache[0]).total_seconds() < 15.0
-        ):
-            return self._sectors_cache[1]
-        symbols = all_sector_symbols()
-        quotes = await self.get_watchlist_quotes(symbols)
-        payload = build_sectors_payload(quotes)
-        self._sectors_cache = (now, payload)
-        return payload

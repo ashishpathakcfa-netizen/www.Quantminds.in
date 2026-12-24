@@ -7,9 +7,8 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from app.config import INDICES, IndexSpec
-from app.sectors import seed_sector_sim_prices
 from app.strategies import ExpiryInfo, OptionChainSnapshot, StrikeData
-from app.watchlist import STOCK_BASE_MAP
+from app.symbols import STOCK_BASE_MAP
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -86,11 +85,6 @@ class MarketSimulator:
             k: round(v * (1.0 - random.uniform(-0.009, 0.009)), 2)
             for k, v in STOCK_BASE_MAP.items()
         }
-        sec_prices, sec_opens = seed_sector_sim_prices()
-        for sym, p in sec_prices.items():
-            if sym not in self._quote_prices:
-                self._quote_prices[sym] = p
-                self._quote_opens[sym] = sec_opens[sym]
 
     def tick(self) -> None:
         for key, spec in INDICES.items():

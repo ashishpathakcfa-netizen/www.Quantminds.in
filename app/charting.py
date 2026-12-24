@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 from app.config import INDICES
-from app.watchlist import CATALOG_BY_SYMBOL, STOCK_BASE_MAP
+from app.symbols import CATALOG_BY_SYMBOL, STOCK_BASE_MAP
 
 IST = timezone(timedelta(hours=5, minutes=30))
 

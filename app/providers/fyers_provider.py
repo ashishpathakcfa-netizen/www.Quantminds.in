@@ -348,7 +348,7 @@ class FyersProvider:
                     self._master_by_under = raw_m.get("underlyings", {})
                     self._master_futures = raw_m.get("futures", {})
                     if self._master_futures:
-                        from app.watchlist import update_futures_map
+                        from app.symbols import update_futures_map
 
                         update_futures_map(self._master_futures)
             except Exception:
@@ -383,7 +383,7 @@ class FyersProvider:
 
         def _worker() -> None:
             try:
-                from app.watchlist import POPULAR_STOCKS, update_futures_map
+                from app.symbols import POPULAR_STOCKS, update_futures_map
 
                 wanted_nse = set(INDEX_ORDER) | {st["label"].upper() for st in POPULAR_STOCKS} | {"LT", "M&M"}
                 wanted_bse = {"SENSEX", "BANKEX"}

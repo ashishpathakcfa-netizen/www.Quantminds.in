@@ -19,17 +19,9 @@ from app.charting import fetch_ohlcv
 from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
 from app.data_hub import DataHub
 from app.journal import TradingJournalStore
-from app.movers import INDEX_MOVERS_META, build_index_movers_payload, get_mover_symbols
-from app.order_block import (
-    FNO_SYMBOLS,
-    FNO_UNIVERSE,
-    compute_order_block_flow,
-    compute_stock_ob_detail,
-)
 from app.positions import LiveComboStore, PaperPositionStore
-from app.providers.fii_dii_provider import FiiDiiProvider
 from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
-from app.tools import compute_tools_payload
+from app.symbols import POPULAR_STOCKS
 from app.users import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
@@ -37,14 +29,11 @@ from app.users import (
     UserAccessStore,
     send_access_email,
 )
-from app.watchlist import POPULAR_STOCKS, WatchlistStore, infer_full_name, infer_label, normalize_symbol
 
 STATIC_DIR = BASE_DIR / "static"
 
 config = RuntimeConfig.load()
 hub = DataHub(config)
-watchlists = WatchlistStore()
-fii_dii = FiiDiiProvider()
 journal = TradingJournalStore()
 paper_positions = PaperPositionStore()
 live_combos = LiveComboStore()
@@ -302,21 +291,6 @@ class AuthCodeRequest(BaseModel):
     auth_code_or_url: str
 
 
-class WatchlistItemRequest(BaseModel):
-    symbol: str
-    label: str | None = None
-    kind: str | None = None
-
-
-class WatchlistUpdateRequest(BaseModel):
-    name: str | None = None
-    activate: bool = False
-
-
-class WatchlistReorderRequest(BaseModel):
-    symbols: list[str]
-
-
 class TradeCreateRequest(BaseModel):
     date: str
     symbol: str
@@ -404,50 +378,9 @@ class AuthSettingsRequest(BaseModel):
     site_url: str = ""
 
 
-async def _build_watchlist_payload(
-    slot_num: int | None = None,
-    *,
-    active_hub: DataHub | None = None,
-) -> dict[str, Any]:
-    use_hub = active_hub or hub
-    target_slot = slot_num or watchlists.active_slot
-    wl = watchlists.get_slot(target_slot)
-    symbols = [it.symbol for it in wl.items]
-    quotes = await use_hub.get_watchlist_quotes(symbols)
-    items_with_quotes = []
-    for it in wl.items:
-        q = quotes.get(it.symbol, {"ltp": 0.0, "change": 0.0, "change_pct": 0.0, "low": 0.0, "high": 0.0})
-        ltp_v = float(q.get("ltp") or 0.0)
-        low_v = float(q.get("low") or ltp_v)
-        high_v = float(q.get("high") or ltp_v)
-        items_with_quotes.append(
-            {
-                "symbol": it.symbol,
-                "label": it.label,
-                "full_name": infer_full_name(it.symbol),
-                "kind": it.kind,
-                "ltp": ltp_v,
-                "low": round(min(low_v, ltp_v), 2) if ltp_v else low_v,
-                "high": round(max(high_v, ltp_v), 2) if ltp_v else high_v,
-                "change": q["change"],
-                "change_pct": q["change_pct"],
-            }
-        )
-    summary = watchlists.all_summary()
-    return {
-        "active_slot": target_slot,
-        "slot_name": wl.name,
-        "items": items_with_quotes,
-        "slots": [{"slot": s["slot"], "name": s["name"], "count": s["count"]} for s in summary["slots"]],
-        "categories": summary["categories"],
-        "catalog": summary["catalog"],
-    }
-
-
 async def _build_payload(
     index_key: str,
     params: dict[str, Any] | None = None,
-    wl_slot: int | None = None,
     *,
     active_hub: DataHub | None = None,
     user: AllowedUser | None = None,
@@ -484,8 +417,6 @@ async def _build_payload(
         else snap.straddle_diff_chg_pct
     )
 
-    wl_payload = await _build_watchlist_payload(wl_slot, active_hub=use_hub)
-    sectors_payload = await use_hub.get_sectors_data()
     return {
         "active_index": index_key,
         "source": snap.source,
@@ -522,14 +453,6 @@ async def _build_payload(
         "watchlist": use_hub.watchlist(),
         "option_chain": [s.to_dict() for s in snap.sorted_strikes()],
         "matrices": matrices,
-        "custom_watchlist": wl_payload,
-        "fii_dii_latest": fii_dii.get_payload().get("latest", {}),
-        "sectors_summary": {
-            "total_up": sectors_payload["total_up"],
-            "total_down": sectors_payload["total_down"],
-            "top_sector": sectors_payload["top_sector"],
-            "weakest_sector": sectors_payload["weakest_sector"],
-        },
         "journal_summary": journal.get_summary()["statistics"],
         "config": config.masked_dict(),
     }
@@ -1669,34 +1592,6 @@ async def get_option_chain(
     }
 
 
-@app.get("/api/tools/analytics")
-async def get_tools_analytics(
-    request: Request,
-    symbol: str = Query("NIFTY"),
-    expiry: str | None = Query(None),
-    center_strike: int | None = Query(None),
-    session_date: str | None = Query(None),
-) -> dict[str, Any]:
-    use_hub = _hub_for_request(request)
-    snap = await use_hub.get_full_option_chain(symbol, expiry)
-    fyers_client = use_hub.fyers._client if (use_hub.config.data_source == "fyers" and use_hub.fyers.is_configured) else None
-    ohlcv = await fetch_ohlcv(symbol=symbol, interval="5m", fyers_client=fyers_client, live_spot=snap.spot or None)
-    payload = compute_tools_payload(
-        snap=snap,
-        spot_candles=ohlcv.get("candles") or [],
-        center_strike=center_strike,
-        session_date=session_date,
-    )
-    payload["symbols_catalog"] = [
-        {"value": k, "label": f"{k} ({INDICES[k].exchange})", "kind": "INDEX"}
-        for k in INDEX_ORDER
-    ] + [
-        {"value": st["label"], "label": f"{st['label']} (NSE EQ)", "kind": "STOCK"}
-        for st in POPULAR_STOCKS
-    ]
-    return payload
-
-
 @app.get("/api/optionchain/download")
 async def download_option_chain(
     symbol: str = Query("NIFTY"),
@@ -2177,82 +2072,6 @@ async def fyers_callback(
         return RedirectResponse(url=f"/?fyers_error={quote(str(exc))}")
 
 
-@app.get("/api/fii-dii")
-async def get_fii_dii(refresh: bool = Query(False)) -> dict[str, Any]:
-    return await fii_dii.refresh_from_nse(force=refresh)
-
-
-@app.get("/api/sectors")
-async def get_sectors(request: Request) -> dict[str, Any]:
-    return await _hub_for_request(request).get_sectors_data()
-
-
-@app.get("/api/movers")
-async def get_index_movers(request: Request, index: str = Query("NIFTY50")) -> dict[str, Any]:
-    use_hub = _hub_for_request(request)
-    key_u = index.strip().upper()
-    if key_u == "NIFTY":
-        key_u = "NIFTY50"
-    elif key_u == "MIDCAP":
-        key_u = "MIDCPNIFTY"
-    meta = INDEX_MOVERS_META.get(key_u, INDEX_MOVERS_META["NIFTY50"])
-    syms = get_mover_symbols(key_u)
-    quotes = await use_hub.get_watchlist_quotes(syms)
-    snap_key = meta.get("snapshot_key")
-    spot_ov = None
-    chg_ov = None
-    pct_ov = None
-    if snap_key:
-        snap = use_hub.get_snapshot(snap_key)
-        if snap and snap.spot > 0:
-            spot_ov = snap.spot
-            chg_ov = snap.change
-            pct_ov = snap.change_pct
-    return build_index_movers_payload(
-        key_u,
-        quotes,
-        spot_override=spot_ov,
-        change_override=chg_ov,
-        change_pct_override=pct_ov,
-    )
-
-
-@app.get("/api/order-block")
-async def get_order_block(request: Request) -> dict[str, Any]:
-    use_hub = _hub_for_request(request)
-    quotes = await use_hub.get_watchlist_quotes(FNO_SYMBOLS, subscribe_ws=False)
-    payload = compute_order_block_flow(quotes)
-    nifty_s = use_hub.get_snapshot("NIFTY")
-    bnk_s = use_hub.get_snapshot("BANKNIFTY")
-    payload["indices"] = [
-        {"label": "NIFTY", "spot": round(nifty_s.spot, 2), "change_pct": round(nifty_s.change_pct, 2)},
-        {"label": "BANKNIFTY", "spot": round(bnk_s.spot, 2), "change_pct": round(bnk_s.change_pct, 2)},
-    ]
-    payload["source"] = use_hub.config.data_source
-    return payload
-
-
-@app.get("/api/order-block/detail")
-async def get_order_block_detail(request: Request, symbol: str = Query("NSE:RELIANCE-EQ")) -> dict[str, Any]:
-    use_hub = _hub_for_request(request)
-    sym_u = normalize_symbol(symbol) or symbol.strip().upper()
-    meta = next((x for x in FNO_UNIVERSE if x["symbol"].upper() == sym_u.upper()), None)
-    lbl = meta["label"] if meta else infer_label(sym_u)
-    sec = meta["sector"] if meta else "F&O"
-    quotes = await use_hub.get_watchlist_quotes([sym_u], subscribe_ws=False)
-    q = quotes.get(sym_u, {})
-    live_spot = float(q.get("ltp") or 0.0) or None
-    fyers_client = use_hub.fyers._client if (use_hub.config.data_source == "fyers" and use_hub.fyers.is_configured) else None
-    ohlcv = await fetch_ohlcv(symbol=sym_u, interval="5m", fyers_client=fyers_client, live_spot=live_spot)
-    return compute_stock_ob_detail(
-        symbol=sym_u,
-        label=lbl,
-        sector=sec,
-        candles=ohlcv.get("candles", []),
-        quote=q,
-    )
-
-
 @app.get("/api/journal")
 async def get_journal(
     from_date: str | None = Query(None),
@@ -2298,62 +2117,6 @@ async def get_chart_ohlcv(
     return await fetch_ohlcv(symbol=symbol, interval=interval, fyers_client=fyers_client, live_spot=live_spot)
 
 
-@app.get("/api/watchlists")
-async def list_watchlists(request: Request, slot: int | None = Query(None)) -> dict[str, Any]:
-    try:
-        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post("/api/watchlists/{slot}/items")
-async def add_watchlist_item(request: Request, slot: int, body: WatchlistItemRequest) -> dict[str, Any]:
-    try:
-        watchlists.add_item(slot, body.symbol, body.label, body.kind)
-        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post("/api/watchlists/{slot}/category")
-async def add_watchlist_category(request: Request, slot: int, category: str = Query(...)) -> dict[str, Any]:
-    try:
-        watchlists.add_category(slot, category)
-        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.delete("/api/watchlists/{slot}/items")
-async def remove_watchlist_item(request: Request, slot: int, symbol: str = Query(...)) -> dict[str, Any]:
-    try:
-        watchlists.remove_item(slot, symbol)
-        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.patch("/api/watchlists/{slot}")
-async def update_watchlist_slot(request: Request, slot: int, body: WatchlistUpdateRequest) -> dict[str, Any]:
-    try:
-        if body.name is not None:
-            watchlists.rename_slot(slot, body.name)
-        if body.activate:
-            watchlists.set_active_slot(slot)
-        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/watchlists/{slot}/reorder")
-async def reorder_watchlist_items(request: Request, slot: int, body: WatchlistReorderRequest) -> dict[str, Any]:
-    try:
-        watchlists.reorder_items(slot, body.symbols)
-        return await _build_watchlist_payload(slot, active_hub=_hub_for_request(request))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
 @app.websocket("/ws/order-relay")
 async def websocket_order_relay(websocket: WebSocket) -> None:
     ws_key = (
@@ -2395,7 +2158,6 @@ async def websocket_stream(websocket: WebSocket) -> None:
         "index": "NIFTY",
         "expiry": None,
         "params": {},
-        "wl_slot": watchlists.active_slot,
     }
 
     async def reader() -> None:
@@ -2408,14 +2170,11 @@ async def websocket_stream(websocket: WebSocket) -> None:
                 state["expiry"] = msg["expiry"]
             if "params" in msg and isinstance(msg["params"], dict):
                 state["params"] = msg["params"]
-            if "wl_slot" in msg and msg["wl_slot"] in (1, 2, 3, 4, 5):
-                state["wl_slot"] = int(msg["wl_slot"])
-                watchlists.set_active_slot(state["wl_slot"])
             # Immediate push on user interaction
             await ws_hub.refresh_active(state["index"], state["expiry"])
             await websocket.send_json(
                 await _build_payload(
-                    state["index"], state["params"], state["wl_slot"], active_hub=ws_hub, user=ws_user
+                    state["index"], state["params"], active_hub=ws_hub, user=ws_user
                 )
             )
 
@@ -2425,7 +2184,7 @@ async def websocket_stream(websocket: WebSocket) -> None:
         await ws_hub.refresh_active(state["index"], state["expiry"])
         await websocket.send_json(
             await _build_payload(
-                state["index"], state["params"], state["wl_slot"], active_hub=ws_hub, user=ws_user
+                state["index"], state["params"], active_hub=ws_hub, user=ws_user
             )
         )
 
@@ -2434,7 +2193,7 @@ async def websocket_stream(websocket: WebSocket) -> None:
             await ws_hub.refresh_active(state["index"], state["expiry"])
             await websocket.send_json(
                 await _build_payload(
-                    state["index"], state["params"], state["wl_slot"], active_hub=ws_hub, user=ws_user
+                    state["index"], state["params"], active_hub=ws_hub, user=ws_user
                 )
             )
     except WebSocketDisconnect:

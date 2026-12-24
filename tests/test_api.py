@@ -32,6 +32,26 @@ def test_health_and_html():
     home = client.get("/")
     assert home.status_code == 200
     assert "Quant" in home.text and "minds" in home.text
+    for kept in ("Data Sheets", "Paper Trade", "Live Trade", "Trading Journal"):
+        assert kept in home.text
+    for removed_id in (
+        "railToolsGroup",
+        "railOrderBlockBtn",
+        "railSectorsCard",
+        "railWatchlistBtn",
+        "railMoversBtn",
+        "railFiiDiiCard",
+    ):
+        assert removed_id not in home.text
+    for removed_api in (
+        "/api/tools/analytics",
+        "/api/order-block",
+        "/api/sectors",
+        "/api/watchlists",
+        "/api/movers",
+        "/api/fii-dii",
+    ):
+        assert client.get(removed_api).status_code == 404
 
     chart_pg = client.get("/chart?symbol=NSE:RELIANCE-EQ&label=RELIANCE")
     assert chart_pg.status_code == 200
@@ -93,78 +113,6 @@ def test_websocket_stream():
         msg2 = ws.receive_json()
         assert msg2["active_index"] == "BANKNIFTY"
         assert msg2["matrices"]["custom_butterfly"]["ratio"] == "1:3:2"
-        assert "custom_watchlist" in msg2
-        assert len(msg2["custom_watchlist"]["slots"]) == 5
-
-
-def test_watchlists_crud():
-    client = TestClient(app)
-    r1 = client.get("/api/watchlists")
-    assert r1.status_code == 200
-    wl = r1.json()
-    assert len(wl["slots"]) == 5
-    cat_keys = {c["key"] for c in wl["categories"]}
-    for expected in (
-        "INDIAN_INDEX",
-        "INDIAN_STOCK",
-        "GLOBAL_INDEX",
-        "GLOBAL_STOCK",
-        "COMMODITY",
-        "CRYPTO",
-        "FOREX",
-        "VOLATILITY",
-    ):
-        assert expected in cat_keys
-
-    r_cat = client.post("/api/watchlists/5/category?category=CRYPTO")
-    assert r_cat.status_code == 200
-    assert any(it["symbol"] == "BTCUSDT" for it in r_cat.json()["items"])
-
-    r_add = client.post("/api/watchlists/5/items", json={"symbol": "TATAPOWER"})
-    assert r_add.status_code == 200
-    items_added = r_add.json()["items"]
-    syms = [it["symbol"] for it in items_added]
-    assert "NSE:TATAPOWER-EQ" in syms
-
-    r_add_dup = client.post("/api/watchlists/5/items", json={"symbol": "nse:tatapower-eq"})
-    assert r_add_dup.status_code == 200
-    assert [it["symbol"] for it in r_add_dup.json()["items"]].count("NSE:TATAPOWER-EQ") == 1
-    tp_item = next(it for it in items_added if it["symbol"] == "NSE:TATAPOWER-EQ")
-    for field in ("ltp", "low", "high", "change", "change_pct", "full_name"):
-        assert field in tp_item
-
-    rev_syms = list(reversed(syms))
-    r_reord = client.put("/api/watchlists/5/reorder", json={"symbols": rev_syms})
-    assert r_reord.status_code == 200
-    assert [it["symbol"] for it in r_reord.json()["items"]] == rev_syms
-
-    r_del = client.delete("/api/watchlists/5/items?symbol=NSE:TATAPOWER-EQ")
-    assert r_del.status_code == 200
-    syms_after = [it["symbol"] for it in r_del.json()["items"]]
-    assert "NSE:TATAPOWER-EQ" not in syms_after
-
-
-def test_fii_dii_endpoint():
-    client = TestClient(app)
-    res = client.get("/api/fii-dii")
-    assert res.status_code == 200
-    body = res.json()
-    assert body["total_count"] >= 10
-    row = body["rows"][0]
-    for col in ("date", "fii_buy", "fii_sell", "fii_net", "in_market", "dii_net", "dii_buy", "dii_sell"):
-        assert col in row
-
-
-def test_sectors_endpoint():
-    client = TestClient(app)
-    res = client.get("/api/sectors")
-    assert res.status_code == 200
-    body = res.json()
-    assert body["total_sectors"] == 11
-    assert body["total_up"] + body["total_down"] + body["total_flat"] > 50
-    sec = body["sectors"][0]
-    assert sec["up"] + sec["down"] + sec["flat"] == sec["total"]
-    assert "score" in sec and "stocks" in sec
 
 
 def test_trading_journal_crud():
@@ -227,7 +175,7 @@ def test_chart_ohlcv_endpoint():
 
 
 def test_equities_and_futures_normalization():
-    from app.watchlist import normalize_symbol, infer_kind
+    from app.symbols import normalize_symbol, infer_kind
 
     nf = normalize_symbol("NIFTY FUTURES")
     assert nf.startswith("NSE:NIFTY") and nf.endswith("FUT")
