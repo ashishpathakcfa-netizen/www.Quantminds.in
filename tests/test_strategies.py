@@ -656,4 +656,13 @@ def test_position_payoff_curve_risk_reward_and_times(tmp_path):
     lrow = lsnap["combos"][0]
     assert lrow["entry_time"]
     assert len(lrow["curve"]) == 49
+    full_m = compute_all_matrices(make_test_chain(), {})
+    assert "1:3:3" in full_m["custom_butterfly"]["ratios"]
+    p133 = compute_payoff(make_test_chain(), "custom_butterfly", "CE", 25850, 50, "1:3:3", lots=1)
+    assert [(l["action"], l["qty"], l["strike"]) for l in p133["legs"]] == [
+        ("BUY", 1, 25850),
+        ("SELL", 3, 25900),
+        ("BUY", 3, 25950),
+    ]
+
     assert "risk_amount" in lrow and "reward_amount" in lrow

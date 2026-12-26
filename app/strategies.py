@@ -594,7 +594,7 @@ def compute_all_matrices(
         "custom_butterfly": {
             "title": "CUSTOM BUTTERFLY",
             "ratio": cb_ratio,
-            "ratios": ["1:2:1", "1:3:2", "1:4:3", "1:5:4", "2:5:3"],
+            "ratios": ["1:2:1", "1:3:2", "1:4:3", "1:5:4", "2:5:3", "1:3:3"],
             "min_w": cb_min,
             "max_w": cb_max,
             "call": compute_matrix(
