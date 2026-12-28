@@ -1009,7 +1009,7 @@ function _cellSetupKey(setup) {
 
 function _computeSheetNetPrice(strategy, netUnit, width, ratio) {
   const s = String(strategy || "").toLowerCase();
-  if (s === "calendar" || s === "diagonal" || s === "double_diagonal" || s === "broken_wing_butterfly") {
+  if (s === "calendar" || s === "diagonal" || s === "double_diagonal") {
     return -Number(netUnit || 0);
   }
   if (s === "iron_fly" && String(ratio || "").toLowerCase() === "risk") {

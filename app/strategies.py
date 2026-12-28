@@ -387,9 +387,9 @@ def compute_matrix(
                         continue
 
                 cash = net_cashflow(legs)
-                # Diagonal & Double Diagonal display Net Debit (Buy Far - Sell Near),
-                # while Broken Wing Butterfly also displays Net Debit (Buy - Sell) so negative = credit
-                if is_time_spread or strategy == "broken_wing_butterfly":
+                # Diagonal & Double Diagonal display Net Debit (Buy Far - Sell Near) so negative = credit;
+                # Broken Wing Butterfly follows Custom Butterfly Net Cashflow (negative = debit, positive = credit)
+                if is_time_spread:
                     val = round(-cash, 2)
                 elif strategy == "iron_fly":
                     # ratio_str == "credit" -> Net Credit; "risk" -> Net Credit - Width

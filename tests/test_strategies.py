@@ -125,11 +125,13 @@ def test_broken_wing_butterfly_and_calendar():
     chain = make_test_chain()
     # Broken Wing Butterfly with 3rd leg offset +50:
     # K=25850 (69.95), W=50 => 25900 (19.50), K+2W+50 = 26000 (0.10)
-    # Net debit = C(25850) - 2*C(25900) + C(26000) = 69.95 - 39.0 + 0.10 = 31.05
+    # Net cashflow (matching Custom Butterfly) = -C(25850) + 2*C(25900) - C(26000) = -69.95 + 39.0 - 0.10 = -31.05
     bwb = compute_matrix(
         chain, "broken_wing_butterfly", "CE", 50, 300, "1:2:1", third_leg_offset=50
     )
-    assert round(_cell(bwb, 25850, 50)["value"], 2) == 31.05
+    bwb_cell = _cell(bwb, 25850, 50)
+    assert round(bwb_cell["value"], 2) == -31.05
+    assert bwb_cell["highlight"] is True
 
     # Diagonal with Far = 2*Near simulated
     far_chain = make_test_chain()
