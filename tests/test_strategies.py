@@ -664,5 +664,14 @@ def test_position_payoff_curve_risk_reward_and_times(tmp_path):
         ("SELL", 3, 25900),
         ("BUY", 3, 25950),
     ]
+    assert "1:3:2" in full_m["broken_wing_butterfly"]["ratios"]
+    pbwb132 = compute_payoff(
+        make_test_chain(), "broken_wing_butterfly", "CE", 25850, 50, "1:3:2", third_leg_offset=50, lots=1
+    )
+    assert [(l["action"], l["qty"], l["strike"]) for l in pbwb132["legs"]] == [
+        ("BUY", 1, 25850),
+        ("SELL", 3, 25900),
+        ("BUY", 2, 26000),
+    ]
 
     assert "risk_amount" in lrow and "reward_amount" in lrow

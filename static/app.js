@@ -1988,7 +1988,7 @@ function setupEventHandlers() {
     sendWsUpdate();
   });
 
-  // Broken Wing Butterfly Ratio Pills (1:2:1, 1:1:1)
+  // Broken Wing Butterfly Ratio Pills (1:2:1, 1:1:1, 1:3:2)
   document.getElementById("bwbRatioPills").addEventListener("click", (e) => {
     const btn = e.target.closest(".ratio-pill");
     if (!btn) return;

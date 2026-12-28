@@ -607,7 +607,7 @@ def compute_all_matrices(
         "broken_wing_butterfly": {
             "title": "BROKEN WING BUTTERFLY",
             "ratio": bwb_ratio,
-            "ratios": ["1:2:1", "1:1:1"],
+            "ratios": ["1:2:1", "1:1:1", "1:3:2"],
             "min_w": bwb_min,
             "max_w": bwb_max,
             "third_leg_offset": bwb_3rd_off,
