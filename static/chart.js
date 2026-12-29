@@ -52,6 +52,9 @@ const ct = {
   pendingPt: null,
   brushDraft: null,
   hover: null,
+  pinnedCrosshair: null,
+  leg1Label: "",
+  leg1Ltp: 0,
   wlVisible: (isEmbeddedChart || chartMode === "strategy") ? false : localStorage.getItem("ql_chart_wl") !== "0",
   wlWidth: Math.max(220, Math.min(540, Number(localStorage.getItem("ql_chart_wl_width") || 295))),
   candles: [],
@@ -560,6 +563,8 @@ async function loadChartData(preserveOffset = false) {
   ct.candles = data.candles || [];
   ct.source = data.source || "simulated";
   ct.allowNegative = Boolean(data.allow_negative || ct.mode === "strategy");
+  ct.leg1Label = data.leg1_label || (Array.isArray(data.legs) && data.legs[0] ? `${data.legs[0].strike} ${data.legs[0].option_type}` : "");
+  ct.leg1Ltp = Number(data.first_leg_ltp || 0);
   ct.last = Number(data.last || 0);
   ct.change = Number(data.change || 0);
   ct.changePct = Number(data.change_pct || 0);
@@ -1161,11 +1166,21 @@ function drawChart() {
   });
 
   // Update OHLC & Indicator Chips
-  const refAbs = ct.hover && ct.hover.absIdx >= 0 && ct.hover.absIdx < total ? ct.hover.absIdx : total - 1;
+  const refCandIdx = ct.hover && ct.hover.absIdx >= 0 && ct.hover.absIdx < total
+    ? ct.hover.absIdx
+    : (ct.pinnedCrosshair && ct.pinnedCrosshair.absIdx >= 0 && ct.pinnedCrosshair.absIdx < total
+        ? ct.pinnedCrosshair.absIdx
+        : total - 1);
+  const refAbs = refCandIdx;
   const hc = dispCandles[refAbs];
   const ohlcEl = document.getElementById("ctOhlcLine");
   if (ohlcEl && hc) {
     let txt = `O${fmtNum(hc.open, dec)} H${fmtNum(hc.high, dec)} L${fmtNum(hc.low, dec)} C${fmtNum(hc.close, dec)}`;
+    if (ct.mode === "strategy") {
+      const l1 = Number.isFinite(Number(hc.leg1)) ? Number(hc.leg1) : Number(ct.leg1Ltp || 0);
+      const pct = Math.abs(l1) >= 0.01 ? `${((Number(hc.close) / l1) * 100).toFixed(2)}%` : "--";
+      txt += `   1stLeg:${fmtNum(l1, 2)} (${pct})`;
+    }
     if (ct.orderFlow && ct._ofStats?.[refAbs]) {
       const st = ct._ofStats[refAbs];
       txt += `   V ${fmtVol(st.totalVol)}   Δ ${fmtSignedVol(st.delta)}   CΔ ${fmtSignedVol(st.cumDelta)}`;
@@ -1188,40 +1203,113 @@ function drawChart() {
     chipBox.innerHTML = chips.join("");
   }
 
-  // Crosshair
-  if (ct.hover) {
-    const { x, y, absIdx } = ct.hover;
-    if (x >= padL && x <= W - padR && y >= padT && y <= H - padB) {
-      ctx.save();
-      ctx.strokeStyle = isLight ? "rgba(19,23,34,0.35)" : "rgba(255,255,255,0.35)";
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(x, padT);
-      ctx.lineTo(x, H - padB);
-      ctx.moveTo(padL, y);
-      ctx.lineTo(W - padR, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+  const drawCrosshairAndReadout = (ch, isPinned) => {
+    const { x, y, absIdx } = ch;
+    if (x < padL || x > W - padR || y < padT || y > H - padB) return;
+    ctx.save();
+    ctx.strokeStyle = isPinned
+      ? "#2563eb"
+      : (isLight ? "rgba(19,23,34,0.35)" : "rgba(255,255,255,0.35)");
+    ctx.lineWidth = isPinned ? 1.25 : 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, padT);
+    ctx.lineTo(x, H - padB);
+    ctx.moveTo(padL, y);
+    ctx.lineTo(W - padR, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-      if (y <= padT + priceH) {
-        const hp = yToPrice(y);
-        ctx.fillStyle = isLight ? "#131722" : "#2962ff";
-        ctx.fillRect(W - padR, y - 9, padR - 2, 18);
-        ctx.fillStyle = "#fff";
-        ctx.font = 'bold 10px "JetBrains Mono", monospace';
-        ctx.textAlign = "left";
-        ctx.fillText(fmtNum(hp, dec), W - padR + 5, y + 3.5);
-      }
-      if (absIdx >= 0 && absIdx < total) {
-        ctx.fillStyle = isLight ? "#131722" : "#2962ff";
-        ctx.fillRect(x - 42, H - padB, 84, 20);
-        ctx.fillStyle = "#fff";
-        ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
-        ctx.textAlign = "center";
-        ctx.fillText(dispCandles[absIdx].time, x, H - padB + 13);
-      }
-      ctx.restore();
+    if (isPinned) {
+      ctx.fillStyle = "#2563eb";
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
+
+    if (y <= padT + priceH) {
+      const hp = yToPrice(y);
+      ctx.fillStyle = isPinned ? "#2563eb" : (isLight ? "#131722" : "#2962ff");
+      ctx.fillRect(W - padR, y - 9, padR - 2, 18);
+      ctx.fillStyle = "#fff";
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.textAlign = "left";
+      ctx.fillText(fmtNum(hp, dec), W - padR + 5, y + 3.5);
+    }
+    if (absIdx >= 0 && absIdx < total) {
+      ctx.fillStyle = isPinned ? "#2563eb" : (isLight ? "#131722" : "#2962ff");
+      ctx.fillRect(x - 42, H - padB, 84, 20);
+      ctx.fillStyle = "#fff";
+      ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = "center";
+      ctx.fillText(dispCandles[absIdx].time, x, H - padB + 13);
+    }
+
+    if (ct.mode === "strategy" && total > 0 && (!ct.pinnedCrosshair || isPinned)) {
+      const bIdx = Math.max(0, Math.min(total - 1, absIdx));
+      const bar = dispCandles[bIdx];
+      const leg1Val = Number.isFinite(Number(bar.leg1)) ? Number(bar.leg1) : Number(ct.leg1Ltp || 0);
+      const stratVal = Number(bar.close);
+      const pctNum = Math.abs(leg1Val) >= 0.01 ? (stratVal / leg1Val) * 100 : null;
+      const pctStr = pctNum !== null ? `${pctNum >= 0 ? "+" : ""}${pctNum.toFixed(2)}%` : "--";
+      const leg1Title = ct.leg1Label ? `1st Leg (${ct.leg1Label})` : "1st Leg Value";
+
+      const boxW = 224;
+      const boxH = 82;
+      let bx = x + 14;
+      if (bx + boxW > W - padR - 6) bx = x - boxW - 14;
+      bx = Math.max(padL + 6, Math.min(W - padR - boxW - 6, bx));
+      let by = y - boxH - 12;
+      if (by < padT + 6) by = y + 14;
+      by = Math.max(padT + 6, Math.min(padT + priceH - boxH - 6, by));
+
+      ctx.fillStyle = isLight ? "rgba(255, 255, 255, 0.96)" : "rgba(19, 23, 34, 0.95)";
+      ctx.strokeStyle = isPinned ? "#2563eb" : (isLight ? "rgba(148, 163, 184, 0.65)" : "rgba(71, 85, 105, 0.8)");
+      ctx.lineWidth = isPinned ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "left";
+      ctx.font = '600 10px "Inter", sans-serif';
+      ctx.fillStyle = isLight ? "#64748b" : "#94a3b8";
+      ctx.fillText(`${bar.time}${isPinned ? " · Pinned" : ""}`, bx + 10, by + 16);
+
+      const drawRow = (rowY, lbl, valTxt, valColor) => {
+        ctx.textAlign = "left";
+        ctx.font = '600 10.5px "Inter", sans-serif';
+        ctx.fillStyle = isLight ? "#334155" : "#cbd5e1";
+        ctx.fillText(lbl, bx + 10, rowY);
+        ctx.textAlign = "right";
+        ctx.font = '700 11px "JetBrains Mono", monospace';
+        ctx.fillStyle = valColor;
+        ctx.fillText(valTxt, bx + boxW - 10, rowY);
+      };
+
+      const stratCol = stratVal <= 0 ? (isLight ? "#15803d" : "#4ade80") : (isLight ? "#1d4ed8" : "#60a5fa");
+      const pctCol = pctNum === null
+        ? (isLight ? "#64748b" : "#94a3b8")
+        : (pctNum <= 0 ? (isLight ? "#0f766e" : "#2dd4bf") : (isLight ? "#d97706" : "#fbbf24"));
+
+      drawRow(by + 35, leg1Title, `₹${fmtNum(leg1Val, 2)}`, isLight ? "#0f172a" : "#f8fafc");
+      drawRow(by + 53, "Strategy Value", fmtNum(stratVal, 2), stratCol);
+      drawRow(by + 71, "% of 1st Leg", pctStr, pctCol);
+    }
+    ctx.restore();
+  };
+
+  // Crosshair (live hover + optional click-pinned crosshair in strategy mode)
+  if (ct.hover) {
+    drawCrosshairAndReadout(ct.hover, false);
+  }
+  if (ct.pinnedCrosshair && ct.mode === "strategy") {
+    const px = xAtAbs(ct.pinnedCrosshair.absIdx);
+    const py = yPrice(ct.pinnedCrosshair.p);
+    drawCrosshairAndReadout({ x: px, y: py, absIdx: ct.pinnedCrosshair.absIdx }, true);
   }
 }
 
@@ -1442,6 +1530,7 @@ function setupCanvasEvents() {
     if (ct.tool === "crosshair" || ct.locked) {
       panDrag = true;
       dragStartX = ev.clientX;
+      dragStartY = ev.clientY;
       dragStartOff = ct.viewOffset;
       return;
     }
@@ -1521,9 +1610,30 @@ function setupCanvasEvents() {
     drawChart();
   });
 
-  window.addEventListener("mouseup", () => {
+  window.addEventListener("mouseup", (ev) => {
+    const wasPanDrag = panDrag;
     panDrag = false;
     yAxisDrag = false;
+    if (wasPanDrag && ct.mode === "strategy" && ct.tool === "crosshair" && ct._geo) {
+      const dist = Math.hypot(ev.clientX - dragStartX, ev.clientY - dragStartY);
+      if (dist <= 4) {
+        const pt = snapPt(ev);
+        const g = ct._geo;
+        if (pt && g.total > 0 && pt.x >= g.padL && pt.x <= g.W - g.padR && pt.y >= g.padT && pt.y <= g.padT + g.priceH) {
+          const clickedIdx = Math.max(0, Math.min(g.total - 1, pt.absIdx));
+          if (
+            ct.pinnedCrosshair &&
+            ct.pinnedCrosshair.absIdx === clickedIdx &&
+            Math.abs(pt.y - g.yPrice(ct.pinnedCrosshair.p)) <= 10
+          ) {
+            ct.pinnedCrosshair = null;
+          } else {
+            ct.pinnedCrosshair = { absIdx: clickedIdx, p: pt.p };
+          }
+          drawChart();
+        }
+      }
+    }
     if (brushDrag && ct.brushDraft) {
       if (!ct.drawings[ct.symbol]) ct.drawings[ct.symbol] = [];
       ct.drawings[ct.symbol].push(ct.brushDraft);
@@ -2093,6 +2203,11 @@ function init() {
       if (!indModal.classList.contains("hidden") || !symModal.classList.contains("hidden")) {
         indModal.classList.add("hidden");
         symModal.classList.add("hidden");
+        return;
+      }
+      if (ct.pinnedCrosshair) {
+        ct.pinnedCrosshair = null;
+        drawChart();
         return;
       }
       if (ct.tool !== "crosshair" || ct.pendingPt) {

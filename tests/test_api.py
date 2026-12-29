@@ -228,10 +228,13 @@ def test_strategy_chart_endpoint_and_popover_ui():
     body = r_bwb.json()
     assert body["kind"] == "STRATEGY"
     assert body["allow_negative"] is True
+    assert body["first_leg_ltp"] > 0
+    assert body["leg1_label"]
     assert len(body["legs"]) == 3
     assert len(body["candles"]) >= 50
     last_bar = body["candles"][-1]
     assert last_bar["close"] == body["last"]
+    assert last_bar["leg1"] == body["first_leg_ltp"]
     assert last_bar["low"] <= last_bar["close"] <= last_bar["high"]
 
     r_cb = client.get(
