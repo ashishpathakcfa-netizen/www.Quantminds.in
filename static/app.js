@@ -1129,6 +1129,7 @@ function _renderPopoverComparison(setup) {
   const l1El = document.getElementById("copLeg1Val");
   const stEl = document.getElementById("copStratVal");
   const pctEl = document.getElementById("copPctVal");
+  const ratioEl = document.getElementById("copRatioVal");
   if (!l1El || !stEl || !pctEl) return;
 
   const leg0 = Array.isArray(setup?.legs) && setup.legs.length ? setup.legs[0] : null;
@@ -1156,6 +1157,18 @@ function _renderPopoverComparison(setup) {
   } else {
     pctEl.textContent = "--";
     pctEl.classList.remove("neg", "pos");
+  }
+
+  if (ratioEl) {
+    if (leg0 && Number.isFinite(leg1Price) && Number.isFinite(stratPrice) && Math.abs(stratPrice) >= 0.01) {
+      const ratio = leg1Price / stratPrice;
+      ratioEl.textContent = `${ratio.toFixed(2)}x`;
+      ratioEl.classList.toggle("neg", ratio <= 0);
+      ratioEl.classList.toggle("pos", ratio > 0);
+    } else {
+      ratioEl.textContent = "--";
+      ratioEl.classList.remove("neg", "pos");
+    }
   }
 }
 

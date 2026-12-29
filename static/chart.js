@@ -1179,7 +1179,8 @@ function drawChart() {
     if (ct.mode === "strategy") {
       const l1 = Number.isFinite(Number(hc.leg1)) ? Number(hc.leg1) : Number(ct.leg1Ltp || 0);
       const pct = Math.abs(l1) >= 0.01 ? `${((Number(hc.close) / l1) * 100).toFixed(2)}%` : "--";
-      txt += `   1stLeg:${fmtNum(l1, 2)} (${pct})`;
+      const rat = Math.abs(Number(hc.close)) >= 0.01 ? `${(l1 / Number(hc.close)).toFixed(2)}x` : "--";
+      txt += `   1stLeg:${fmtNum(l1, 2)} (${pct} | ${rat})`;
     }
     if (ct.orderFlow && ct._ofStats?.[refAbs]) {
       const st = ct._ofStats[refAbs];
@@ -1255,9 +1256,11 @@ function drawChart() {
       const stratVal = Number(bar.close);
       const pctNum = Math.abs(leg1Val) >= 0.01 ? (stratVal / leg1Val) * 100 : null;
       const pctStr = pctNum !== null ? `${pctNum >= 0 ? "+" : ""}${pctNum.toFixed(2)}%` : "--";
+      const ratioNum = Math.abs(stratVal) >= 0.01 ? (leg1Val / stratVal) : null;
+      const ratioStr = ratioNum !== null ? `${ratioNum.toFixed(2)}x` : "--";
       const leg1Title = ct.leg1Label ? `1st Leg (${ct.leg1Label})` : "1st Leg Value";
 
-      const boxW = 224;
+      const boxW = 248;
       const boxH = 82;
       let bx = x + 14;
       if (bx + boxW > W - padR - 6) bx = x - boxW - 14;
@@ -1297,7 +1300,7 @@ function drawChart() {
 
       drawRow(by + 35, leg1Title, `₹${fmtNum(leg1Val, 2)}`, isLight ? "#0f172a" : "#f8fafc");
       drawRow(by + 53, "Strategy Value", fmtNum(stratVal, 2), stratCol);
-      drawRow(by + 71, "% of 1st Leg", pctStr, pctCol);
+      drawRow(by + 71, "% / 1st÷Strat", `${pctStr} (${ratioStr})`, pctCol);
     }
     ctx.restore();
   };

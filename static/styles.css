@@ -5379,7 +5379,7 @@ html[data-theme="dark"] .pm-logout-item {
 .cell-order-popover {
   position: fixed;
   z-index: 1200;
-  width: 282px;
+  width: 324px;
   background: var(--bg-card);
   color: var(--text-main);
   border: 1px solid var(--border);
@@ -5529,7 +5529,7 @@ html[data-theme="dark"] .cop-net-round {
 .cop-ratio-strip {
   padding: 7px 10px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1.15fr 0.9fr 1fr 0.95fr;
   gap: 6px;
   background: var(--bg-app);
   border-bottom: 1px solid var(--border-subtle);

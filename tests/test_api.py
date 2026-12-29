@@ -216,6 +216,7 @@ def test_strategy_chart_endpoint_and_popover_ui():
     assert 'id="copLeg1Val"' in home.text
     assert 'id="copStratVal"' in home.text
     assert 'id="copPctVal"' in home.text
+    assert 'id="copRatioVal"' in home.text
     assert 'id="fullScreenChartOverlay"' in home.text
     assert 'id="copCopyBtn"' not in home.text
     assert (
