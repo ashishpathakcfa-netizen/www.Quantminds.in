@@ -8,14 +8,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/chart.css?v=20261216g" />
+  <link rel="stylesheet" href="/static/chart.css?v=20261229a" />
 </head>
 <body>
   <div class="chart-app" id="chartApp">
     <!-- TOP TRADINGVIEW CONTROL BAR -->
     <header class="ct-topbar">
       <div class="ct-left">
-        <a href="/" class="ct-brand" title="Back to Quantminds Option Sheets">
+        <a href="/" id="ctBrandLink" class="ct-brand" title="Back to Quantminds Option Sheets">
           <svg viewBox="0 0 38 38" width="22" height="22" aria-hidden="true">
             <circle cx="17.5" cy="17.5" r="13.5" fill="#12151a" stroke="#10c96f" stroke-width="3.6" />
             <rect x="10.2" y="18.2" width="3.2" height="6.8" rx="1" fill="#ffffff" />
@@ -80,6 +80,7 @@
         <button id="ctThemeBtn" class="ct-btn" type="button" title="Toggle Light / Dark Theme">◐</button>
         <button id="ctFullBtn" class="ct-btn" type="button" title="Native Browser Fullscreen">⛶</button>
         <button id="ctWlToggleBtn" class="ct-btn ct-wl-btn active" type="button" title="Show / Hide Watchlist">📋 Watchlist</button>
+        <button id="ctCloseBtn" class="ct-btn ct-close-chart-btn hidden" type="button" title="Close Full-Screen Chart (Esc)">✕ Close</button>
       </div>
     </header>
 
@@ -257,6 +258,6 @@
     </div>
   </div>
 
-  <script src="/static/chart.js?v=20261216i"></script>
+  <script src="/static/chart.js?v=20261229a"></script>
 </body>
 </html>

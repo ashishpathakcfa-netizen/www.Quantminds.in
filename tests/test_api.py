@@ -205,3 +205,37 @@ def test_equities_and_futures_normalization():
     eq = normalize_symbol("BAJFINANCE")
     assert eq == "NSE:BAJFINANCE-EQ"
     assert infer_kind(eq) == "INDIAN_STOCK"
+
+
+def test_strategy_chart_endpoint_and_popover_ui():
+    client = TestClient(app)
+    home = client.get("/")
+    assert home.status_code == 200
+    assert 'id="copChartBtn"' in home.text
+    assert 'id="fullScreenChartOverlay"' in home.text
+    assert 'id="copCopyBtn"' not in home.text
+
+    chart_page = client.get("/chart?mode=strategy&embedded=1")
+    assert chart_page.status_code == 200
+    assert 'id="ctCloseBtn"' in chart_page.text
+
+    snap = main_mod.hub.get_snapshot("NIFTY")
+    atm = snap.atm_strike
+    r_bwb = client.get(
+        f"/api/chart/strategy-ohlcv?index=NIFTY&strategy=broken_wing_butterfly&side=PE&strike={atm}&width=100&ratio=1:3:2&third_leg_offset=0&interval=5m"
+    )
+    assert r_bwb.status_code == 200
+    body = r_bwb.json()
+    assert body["kind"] == "STRATEGY"
+    assert body["allow_negative"] is True
+    assert len(body["legs"]) == 3
+    assert len(body["candles"]) >= 50
+    last_bar = body["candles"][-1]
+    assert last_bar["close"] == body["last"]
+    assert last_bar["low"] <= last_bar["close"] <= last_bar["high"]
+
+    r_cb = client.get(
+        f"/api/chart/strategy-ohlcv?index=NIFTY&strategy=custom_butterfly&side=CE&strike={atm}&width=50&ratio=1:4:3&interval=15m"
+    )
+    assert r_cb.status_code == 200
+    assert len(r_cb.json()["candles"]) >= 50

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261224c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261229a" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -859,12 +859,13 @@
         <span class="cop-bolt">⚡</span>
         <span>Trade<br />Basket</span>
       </button>
-      <button type="button" id="copCopyBtn" class="cop-btn-sub" title="Copy strategy legs and price">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+      <button type="button" id="copChartBtn" class="cop-btn-sub cop-btn-chart" title="Open Full-Screen Strategy Chart">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#2563eb" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 3v18h18"></path>
+          <path d="M7 15l4-4 3 3 5-6"></path>
+          <circle cx="19" cy="8" r="1.2" fill="#2563eb"></circle>
         </svg>
-        <span id="copCopyLbl">Copy</span>
+        <span>Chart</span>
       </button>
       <button type="button" id="copAlertBtn" class="cop-btn-sub" title="Set live price alert for this combination">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1280,6 +1281,11 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261228a"></script>
+  <!-- FULL-SCREEN STRATEGY CHART OVERLAY -->
+  <div id="fullScreenChartOverlay" class="fs-chart-overlay hidden" role="dialog" aria-label="Full Screen Strategy Chart">
+    <iframe id="fsChartFrame" class="fs-chart-frame" src="about:blank" allowfullscreen></iframe>
+  </div>
+
+  <script src="/static/app.js?v=20261229a"></script>
 </body>
 </html>

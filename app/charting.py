@@ -333,3 +333,214 @@ async def fetch_ohlcv(
         "change_pct": chg_pct,
         "candles": candles,
     }
+
+
+_STRAT_LEG_CACHE: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+_STRAT_LEG_TTL_SECS = 45.0
+
+
+def _synth_strategy_ohlcv(
+    seed_key: str,
+    target_close: float,
+    price_scale: float,
+    interval: str,
+) -> list[dict[str, Any]]:
+    """Generate signed historical strategy candles ending cleanly at target_close."""
+    cfg = INTERVAL_CONFIG.get(interval, INTERVAL_CONFIG["5m"])
+    count = int(cfg["count"])
+    secs = int(cfg["secs"])
+    rng = random.Random(sum(ord(c) for c in seed_key.upper()) * 137 + secs)
+
+    now = datetime.now(IST)
+    timestamps: list[datetime] = []
+    if secs == 86400:
+        cur = now
+        while len(timestamps) < count:
+            if cur.weekday() < 5:
+                timestamps.append(cur)
+            cur -= timedelta(days=1)
+        timestamps.reverse()
+    elif secs >= 2592000:
+        timestamps = [now - timedelta(days=30 * (count - 1 - i)) for i in range(count)]
+    else:
+        timestamps = [now - timedelta(seconds=(count - 1 - i) * secs) for i in range(count)]
+
+    step_sigma = max(0.35, max(abs(target_close), price_scale, 8.0) * (0.009 if secs <= 300 else 0.018))
+    closes = [float(target_close)]
+    for _ in range(count - 1):
+        closes.append(closes[-1] - rng.gauss(0.0, step_sigma))
+    closes.reverse()
+
+    candles: list[dict[str, Any]] = []
+    for i in range(count):
+        ts = timestamps[i]
+        cl = round(closes[i], 2)
+        op = round(closes[i - 1] if i > 0 else cl - rng.gauss(0.0, step_sigma * 0.4), 2)
+        wick_up = abs(rng.gauss(0.0, step_sigma * 0.55))
+        wick_dn = abs(rng.gauss(0.0, step_sigma * 0.55))
+        hi = round(max(op, cl) + wick_up, 2)
+        lo = round(min(op, cl) - wick_dn, 2)
+        candles.append(
+            {
+                "ts": int(ts.timestamp()),
+                "time": ts.strftime("%d %b %y") if secs >= 86400 else ts.strftime("%d %b %H:%M"),
+                "open": op,
+                "high": hi,
+                "low": lo,
+                "close": cl,
+                "volume": int(rng.uniform(4500, 95000)),
+            }
+        )
+    return candles
+
+
+async def _fetch_option_leg_candles(
+    fyers_client: Any,
+    symbol: str,
+    interval: str,
+) -> list[dict[str, Any]]:
+    """Fetch option leg candles via Fyers history with short TTL cache to avoid rate limits."""
+    cfg = INTERVAL_CONFIG.get(interval, INTERVAL_CONFIG["5m"])
+    sym_u = symbol.strip().upper()
+    if fyers_client is None or not (sym_u.startswith("NSE:") or sym_u.startswith("BSE:")):
+        return []
+    key = (sym_u, interval)
+    cached = _STRAT_LEG_CACHE.get(key)
+    if cached and (time.time() - cached[0]) < _STRAT_LEG_TTL_SECS:
+        return [dict(c) for c in cached[1]]
+
+    is_daily_or_higher = cfg["fyers"] in ("D", "W", "M")
+    total_days = 90 if is_daily_or_higher else 15
+    chunk_days = 90 if is_daily_or_higher else 15
+    try:
+        rows = await asyncio.to_thread(
+            _fetch_fyers_chunks,
+            fyers_client,
+            sym_u,
+            cfg["fyers"],
+            int(cfg["secs"]),
+            total_days,
+            chunk_days,
+        )
+    except Exception:
+        rows = []
+    if rows:
+        _STRAT_LEG_CACHE[key] = (time.time(), [dict(c) for c in rows])
+    return rows
+
+
+async def fetch_strategy_ohlcv(
+    strategy_id: str,
+    strategy_label: str,
+    legs: list[dict[str, Any]],
+    live_net_price: float,
+    price_offset: float = 0.0,
+    is_time_spread: bool = False,
+    abs_price: bool = False,
+    interval: str = "5m",
+    fyers_client: Any = None,
+) -> dict[str, Any]:
+    """Build historical + live combined OHLCV candles for any multi-leg option strategy."""
+    cfg = INTERVAL_CONFIG.get(interval, INTERVAL_CONFIG["5m"])
+    unique_syms = list(dict.fromkeys(str(l.get("symbol") or "").strip().upper() for l in legs if l.get("symbol")))
+
+    leg_series_by_sym: dict[str, list[dict[str, Any]]] = {}
+    if fyers_client is not None and unique_syms:
+        fetched = await asyncio.gather(
+            *[_fetch_option_leg_candles(fyers_client, sym, interval) for sym in unique_syms]
+        )
+        for sym, series in zip(unique_syms, fetched):
+            if series:
+                leg_series_by_sym[sym] = series
+
+    candles: list[dict[str, Any]] = []
+    source = "simulated"
+
+    if unique_syms and all(sym in leg_series_by_sym and leg_series_by_sym[sym] for sym in unique_syms):
+        by_sym_ts: dict[str, dict[int, dict[str, Any]]] = {
+            sym: {int(c["ts"]): c for c in leg_series_by_sym[sym]} for sym in unique_syms
+        }
+        all_ts = sorted({ts for m in by_sym_ts.values() for ts in m.keys()})
+        # Start only once every leg has at least one bar so deep wings don't distort earlier prices
+        first_valid_ts = max(min(m.keys()) for m in by_sym_ts.values())
+        valid_ts = [ts for ts in all_ts if ts >= first_valid_ts]
+
+        last_known: dict[str, dict[str, Any]] = {}
+        for ts in valid_ts[-int(cfg["count"]):]:
+            o_sum = price_offset
+            c_sum = price_offset
+            h_sum = price_offset
+            l_sum = price_offset
+            vol_sum = 0
+            time_str = None
+            complete = True
+            for leg in legs:
+                sym = str(leg.get("symbol") or "").strip().upper()
+                bar = by_sym_ts.get(sym, {}).get(ts) or last_known.get(sym)
+                if bar is None:
+                    complete = False
+                    break
+                if sym in by_sym_ts and ts in by_sym_ts[sym]:
+                    last_known[sym] = bar
+                if time_str is None:
+                    time_str = bar["time"]
+                sq = float(leg.get("signed_qty") or 0.0)
+                w = sq if is_time_spread else -sq
+                o_sum += w * float(bar["open"])
+                c_sum += w * float(bar["close"])
+                h_sum += w * float(bar["high"])
+                l_sum += w * float(bar["low"])
+                vol_sum += int(abs(sq) * float(bar.get("volume") or 0))
+            if not complete or time_str is None:
+                continue
+            if abs_price:
+                o_val, c_val = round(abs(o_sum), 2), round(abs(c_sum), 2)
+                hi_cand, lo_cand = round(abs(h_sum), 2), round(abs(l_sum), 2)
+            else:
+                o_val, c_val = round(o_sum, 2), round(c_sum, 2)
+                hi_cand, lo_cand = round(h_sum, 2), round(l_sum, 2)
+            candles.append(
+                {
+                    "ts": ts,
+                    "time": time_str,
+                    "open": o_val,
+                    "high": round(max(o_val, c_val, hi_cand, lo_cand), 2),
+                    "low": round(min(o_val, c_val, hi_cand, lo_cand), 2),
+                    "close": c_val,
+                    "volume": max(0, vol_sum),
+                }
+            )
+        if len(candles) >= 3:
+            source = "fyers"
+        else:
+            candles = []
+
+    if not candles:
+        leg_scale = sum(abs(float(l.get("signed_qty") or 1)) * float(l.get("ltp") or 0.0) for l in legs) * 0.15
+        candles = _synth_strategy_ohlcv(strategy_id, float(live_net_price), leg_scale, interval)
+
+    if candles:
+        live_val = round(float(live_net_price), 2)
+        candles[-1]["close"] = live_val
+        candles[-1]["high"] = round(max(float(candles[-1]["high"]), live_val), 2)
+        candles[-1]["low"] = round(min(float(candles[-1]["low"]), live_val), 2)
+
+    last_c = candles[-1]
+    prev_c = candles[-2] if len(candles) >= 2 else last_c
+    chg = round(last_c["close"] - prev_c["close"], 2)
+    denom = abs(prev_c["close"]) if abs(prev_c["close"]) >= 0.05 else 0.0
+    chg_pct = round((chg / denom) * 100.0, 2) if denom else 0.0
+
+    return {
+        "symbol": strategy_id,
+        "label": strategy_label,
+        "kind": "STRATEGY",
+        "interval": interval,
+        "source": source,
+        "allow_negative": True,
+        "last": last_c["close"],
+        "change": chg,
+        "change_pct": chg_pct,
+        "legs": legs,
+        "candles": candles,
+    }

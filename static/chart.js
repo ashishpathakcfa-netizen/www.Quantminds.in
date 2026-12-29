@@ -3,6 +3,8 @@
 const qs = new URLSearchParams(window.location.search);
 const hasExplicitSlot = qs.has("slot");
 const hasExplicitSymbol = qs.has("symbol");
+const chartMode = qs.get("mode") || "symbol";
+const isEmbeddedChart = qs.get("embedded") === "1" || window.parent !== window;
 const WL_COLORS = ["#2962ff", "#089981", "#f59e0b", "#7c3aed", "#e11d48", "#0284c7", "#059669", "#db2777"];
 
 function avatarColor(name) {
@@ -13,10 +15,27 @@ function avatarColor(name) {
 }
 
 const ct = {
+  mode: chartMode,
+  embedded: isEmbeddedChart,
+  allowNegative: chartMode === "strategy",
+  strategyParams:
+    chartMode === "strategy"
+      ? {
+          index: qs.get("index") || "NIFTY",
+          strategy: qs.get("strategy") || "custom_butterfly",
+          side: qs.get("side") || "CE",
+          strike: qs.get("strike") || "25000",
+          width: qs.get("width") || "100",
+          ratio: qs.get("ratio") || "1:2:1",
+          third_leg_offset: qs.get("third_leg_offset") || "0",
+          near_expiry: qs.get("near_expiry") || "",
+          far_expiry: qs.get("far_expiry") || "",
+        }
+      : null,
   symbol: qs.get("symbol") || "NSE:RELIANCE-EQ",
   label: qs.get("label") || "RELIANCE",
   slot: Number(qs.get("slot") || 1),
-  interval: qs.get("interval") || "1D",
+  interval: qs.get("interval") || (chartMode === "strategy" ? "5m" : "1D"),
   chartType: "candles",
   orderFlow: false,
   orderFlowMode: "footprint",
@@ -33,7 +52,7 @@ const ct = {
   pendingPt: null,
   brushDraft: null,
   hover: null,
-  wlVisible: localStorage.getItem("ql_chart_wl") !== "0",
+  wlVisible: (isEmbeddedChart || chartMode === "strategy") ? false : localStorage.getItem("ql_chart_wl") !== "0",
   wlWidth: Math.max(220, Math.min(540, Number(localStorage.getItem("ql_chart_wl_width") || 295))),
   candles: [],
   replayCutIdx: null, // Index into candles when replay mode is active
@@ -524,31 +543,53 @@ function toHeikinAshi(candles) {
 
 /* ================= DATA LOADING & LIVE REFRESH ================= */
 async function loadChartData(preserveOffset = false) {
-  const url = `/api/chart/ohlcv?symbol=${encodeURIComponent(ct.symbol)}&interval=${encodeURIComponent(ct.interval)}`;
+  let url = `/api/chart/ohlcv?symbol=${encodeURIComponent(ct.symbol)}&interval=${encodeURIComponent(ct.interval)}`;
+  if (ct.mode === "strategy" && ct.strategyParams) {
+    const sqs = new URLSearchParams({
+      ...ct.strategyParams,
+      interval: ct.interval,
+      label: ct.label || "",
+    });
+    if (!ct.strategyParams.near_expiry) sqs.delete("near_expiry");
+    if (!ct.strategyParams.far_expiry) sqs.delete("far_expiry");
+    url = `/api/chart/strategy-ohlcv?${sqs.toString()}`;
+  }
   const res = await fetch(url);
   if (!res.ok) return;
   const data = await res.json();
   ct.candles = data.candles || [];
   ct.source = data.source || "simulated";
+  ct.allowNegative = Boolean(data.allow_negative || ct.mode === "strategy");
   ct.last = Number(data.last || 0);
   ct.change = Number(data.change || 0);
   ct.changePct = Number(data.change_pct || 0);
+  if (data.symbol && ct.mode === "strategy") ct.symbol = data.symbol;
   if (!ct.label || ct.label === ct.symbol) ct.label = data.label || ct.symbol;
   if (!preserveOffset) {
     ct.viewOffset = -14;
     ct.yManualSpan = null;
   }
 
-  document.title = `${ct.label} (${fmtNum(ct.last, ct.last < 10 ? 4 : 2)}) — Quantminds Charts`;
+  const titleDec = Math.abs(ct.last) > 0 && Math.abs(ct.last) < 10 ? 4 : 2;
+  document.title = `${ct.label} (${fmtNum(ct.last, titleDec)}) — Quantminds Charts`;
   document.getElementById("ctActiveLabel").textContent = ct.label;
-  document.getElementById("ctActiveSym").textContent = ct.symbol;
+  if (ct.mode === "strategy" && ct.strategyParams) {
+    const sp = ct.strategyParams;
+    const legStr = Array.isArray(data.legs) && data.legs.length
+      ? data.legs.map((l) => `${l.action} ${l.qty}x ${l.strike}${l.option_type}`).join(" | ")
+      : `${sp.index} · ${sp.strike} · W${sp.width}`;
+    document.getElementById("ctActiveSym").textContent = legStr;
+  } else {
+    document.getElementById("ctActiveSym").textContent = ct.symbol;
+  }
   document.getElementById("ctLegendTitle").textContent = `${ct.label} · ${ct.interval} · Quantminds`;
   updateSpreadAndStats();
   drawChart();
 }
 
 function updateSpreadAndStats() {
-  const dec = ct.last > 0 && ct.last < 10 ? 4 : 2;
+  const absLast = Math.abs(ct.last);
+  const dec = !ct.allowNegative && absLast > 0 && absLast < 10 ? 4 : 2;
   const isPos = ct.change >= 0;
   const sign = isPos ? "+" : "";
   const dEl = document.getElementById("ctLegDelta");
@@ -560,15 +601,17 @@ function updateSpreadAndStats() {
   if (srcEl) srcEl.textContent = ct.source === "fyers" ? "FYERS LIVE" : ct.source.toUpperCase();
 
   // Compute crisp Bid / Ask spread pill matching TradingView top-left box
-  const spread = ct.last < 10 ? 0.002 : ct.last < 500 ? 0.2 : ct.last < 3000 ? 0.5 : 1.0;
-  const bid = Math.max(0, ct.last - spread / 2);
+  const spread = ct.mode === "strategy"
+    ? 0.1
+    : (absLast < 10 ? 0.002 : absLast < 500 ? 0.2 : absLast < 3000 ? 0.5 : 1.0);
+  const bid = ct.allowNegative ? ct.last - spread / 2 : Math.max(0, ct.last - spread / 2);
   const ask = ct.last + spread / 2;
   const bidEl = document.getElementById("ctBidPx");
   const askEl = document.getElementById("ctAskPx");
   const sprEl = document.getElementById("ctSpreadVal");
   if (bidEl) bidEl.textContent = fmtNum(bid, dec);
   if (askEl) askEl.textContent = fmtNum(ask, dec);
-  if (sprEl) sprEl.textContent = fmtNum(spread, ct.last < 10 ? 3 : 1);
+  if (sprEl) sprEl.textContent = fmtNum(spread, ct.mode === "strategy" ? 1 : (absLast < 10 ? 3 : 1));
 }
 
 async function loadWatchlistSidebar() {
@@ -761,19 +804,21 @@ function drawChart() {
       loP = ct.last * 0.98 || 90;
     }
     const padFrac = ct.orderFlow ? 0.24 : 0.12;
-    const padRange = Math.max((hiP - loP) * padFrac, loP * 0.002);
+    const scaleMag = Math.max(Math.abs(hiP), Math.abs(loP), 1);
+    const padRange = Math.max((hiP - loP) * padFrac, scaleMag * 0.002);
     hiP += padRange;
-    loP = Math.max(0.0001, loP - padRange);
+    loP = ct.allowNegative ? (loP - padRange) : Math.max(0.0001, loP - padRange);
   }
 
+  const useLog = ct.logScale && loP > 0 && hiP > 0;
   const mapP = (p) => {
-    if (ct.logScale) {
+    if (useLog) {
       return (Math.log(Math.max(0.0001, p)) - Math.log(loP)) / Math.max(1e-9, Math.log(hiP) - Math.log(loP));
     }
     return (p - loP) / Math.max(1e-9, hiP - loP);
   };
   const invMapP = (frac) => {
-    if (ct.logScale) {
+    if (useLog) {
       return Math.exp(Math.log(loP) + frac * (Math.log(hiP) - Math.log(loP)));
     }
     return loP + frac * (hiP - loP);
@@ -791,7 +836,7 @@ function drawChart() {
   ctx.fillStyle = textCol;
   ctx.font = '10.5px "JetBrains Mono", monospace';
   ctx.textAlign = "left";
-  const dec = hiP < 10 ? 4 : 2;
+  const dec = !ct.allowNegative && Math.max(Math.abs(hiP), Math.abs(loP)) < 10 ? 4 : 2;
 
   for (let g = 0; g <= 7; g += 1) {
     const frac = g / 7;
@@ -802,6 +847,18 @@ function drawChart() {
     ctx.lineTo(W - padR, y);
     ctx.stroke();
     ctx.fillText(fmtNum(pVal, dec), W - padR + 6, y + 3.5);
+  }
+
+  if (loP < 0 && hiP > 0) {
+    const zeroY = yPrice(0);
+    ctx.save();
+    ctx.strokeStyle = isLight ? "rgba(100, 116, 139, 0.5)" : "rgba(148, 163, 184, 0.45)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(padL, zeroY);
+    ctx.lineTo(W - padR, zeroY);
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Time Axis grid lines & bottom labels
@@ -1440,7 +1497,7 @@ function setupCanvasEvents() {
       const factor = Math.exp(dy * 0.005);
       const mid = (startSpan[0] + startSpan[1]) / 2;
       const half = Math.max(0.0001, ((startSpan[1] - startSpan[0]) / 2) * factor);
-      ct.yManualSpan = [Math.max(0.0001, mid - half), mid + half];
+      ct.yManualSpan = ct.allowNegative ? [mid - half, mid + half] : [Math.max(0.0001, mid - half), mid + half];
       drawChart();
       return;
     }
@@ -1562,6 +1619,9 @@ function renderSymbolSearch(q) {
 }
 
 function switchSymbol(sym, lbl, opts = {}) {
+  ct.mode = "symbol";
+  ct.allowNegative = false;
+  ct.strategyParams = null;
   ct.symbol = sym;
   ct.label = lbl || sym;
   ct.pendingPt = null;
@@ -1670,10 +1730,10 @@ function init() {
 
   // Alert & Replay controls
   document.getElementById("ctAlertBtn").addEventListener("click", () => {
-    const cur = ct.last > 0 ? ct.last.toFixed(2) : "";
+    const cur = Number.isFinite(ct.last) ? ct.last.toFixed(2) : "";
     const raw = prompt(`Set Price Alert for ${ct.label}:`, cur);
     const val = Number(raw);
-    if (!Number.isFinite(val) || val <= 0) return;
+    if (!Number.isFinite(val) || (!ct.allowNegative && val <= 0)) return;
     if (!ct.alerts[ct.symbol]) ct.alerts[ct.symbol] = [];
     ct.alerts[ct.symbol].push(val);
     saveAlerts();
@@ -1809,22 +1869,42 @@ function init() {
   document.getElementById("ctUndoBtn").addEventListener("click", doUndo);
 
   // Watchlist sidebar toggle, add & row clicks
-  const syncWlVis = () => {
+  const syncWlVis = (persist = true) => {
     document.getElementById("ctWorkspace").classList.toggle("wl-hidden", !ct.wlVisible);
     document.getElementById("ctWlToggleBtn").classList.toggle("active", ct.wlVisible);
-    localStorage.setItem("ql_chart_wl", ct.wlVisible ? "1" : "0");
+    if (persist) localStorage.setItem("ql_chart_wl", ct.wlVisible ? "1" : "0");
     requestAnimationFrame(() => drawChart());
   };
-  syncWlVis();
+  syncWlVis(!(ct.embedded || ct.mode === "strategy"));
 
   document.getElementById("ctWlToggleBtn").addEventListener("click", () => {
     ct.wlVisible = !ct.wlVisible;
-    syncWlVis();
+    syncWlVis(true);
   });
   document.getElementById("ctWlHideBtn").addEventListener("click", () => {
     ct.wlVisible = false;
-    syncWlVis();
+    syncWlVis(true);
   });
+
+  const requestOverlayClose = () => {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "qm-close-chart" }, "*");
+    } else {
+      window.location.href = "/";
+    }
+  };
+  const closeChartBtn = document.getElementById("ctCloseBtn");
+  if (closeChartBtn && (ct.embedded || ct.mode === "strategy")) {
+    closeChartBtn.classList.remove("hidden");
+    closeChartBtn.addEventListener("click", requestOverlayClose);
+  }
+  const brandLink = document.getElementById("ctBrandLink");
+  if (brandLink && ct.embedded) {
+    brandLink.addEventListener("click", (e) => {
+      e.preventDefault();
+      requestOverlayClose();
+    });
+  }
 
   document.getElementById("ctWlAddToggle").addEventListener("click", () => {
     const box = document.getElementById("ctWlAddBox");
@@ -2010,12 +2090,21 @@ function init() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      indModal.classList.add("hidden");
-      symModal.classList.add("hidden");
-      ct.tool = "crosshair";
-      ct.pendingPt = null;
-      document.getElementById("ctDrawHint").classList.add("hidden");
-      document.querySelectorAll("#ctDrawRail .ct-draw-btn[data-tool]").forEach((x) => x.classList.toggle("active", x.dataset.tool === "crosshair"));
+      if (!indModal.classList.contains("hidden") || !symModal.classList.contains("hidden")) {
+        indModal.classList.add("hidden");
+        symModal.classList.add("hidden");
+        return;
+      }
+      if (ct.tool !== "crosshair" || ct.pendingPt) {
+        ct.tool = "crosshair";
+        ct.pendingPt = null;
+        document.getElementById("ctDrawHint").classList.add("hidden");
+        document.querySelectorAll("#ctDrawRail .ct-draw-btn[data-tool]").forEach((x) => x.classList.toggle("active", x.dataset.tool === "crosshair"));
+        return;
+      }
+      if (ct.embedded && window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "qm-close-chart" }, "*");
+      }
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       document.getElementById("symSearchBtn").click();
@@ -2041,9 +2130,14 @@ function init() {
 
   loadChartData();
   loadWatchlistSidebar().then(() => {
-    if (hasExplicitSymbol) ensureSymbolInWatchlist(ct.symbol, ct.label);
+    if (hasExplicitSymbol && ct.mode !== "strategy") ensureSymbolInWatchlist(ct.symbol, ct.label);
   });
   setInterval(loadWatchlistSidebar, 2500);
+  if (ct.mode === "strategy") {
+    setInterval(() => {
+      if (ct.replayCutIdx === null) loadChartData(true);
+    }, 3000);
+  }
 }
 
 init();

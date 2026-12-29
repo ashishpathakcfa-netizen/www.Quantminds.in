@@ -629,3 +629,16 @@ html[data-theme="dark"] .ct-ind-chip { background: rgba(19, 23, 34, 0.78); }
   text-align: left;
 }
 .ct-sym-item:hover { background: var(--ct-elev); }
+
+.ct-close-chart-btn {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #ef4444;
+  font-weight: 700;
+}
+.ct-close-chart-btn:hover {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+.hidden { display: none !important; }

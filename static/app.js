@@ -886,6 +886,45 @@ function openSymbolChart(symbol, label = null, interval = "1D") {
   window.open(`/chart?${qs.toString()}`, "_blank", "noopener");
 }
 
+function openStrategyChart(setup) {
+  if (!setup) return;
+  const overlay = document.getElementById("fullScreenChartOverlay");
+  const frame = document.getElementById("fsChartFrame");
+  const qs = new URLSearchParams({
+    mode: "strategy",
+    embedded: "1",
+    interval: "5m",
+    index: String(setup.index || state.activeIndex || "NIFTY"),
+    strategy: String(setup.strategy || ""),
+    side: String(setup.side || "CE"),
+    strike: String(setup.strike ?? 0),
+    width: String(setup.width ?? 0),
+    ratio: String(setup.ratio || "1:2:1"),
+    third_leg_offset: String(setup.third_leg_offset ?? 0),
+    label: String(setup.title || "Strategy Chart"),
+  });
+  if (setup.near_expiry) qs.set("near_expiry", setup.near_expiry);
+  if (setup.far_expiry) qs.set("far_expiry", setup.far_expiry);
+  const url = `/chart?${qs.toString()}`;
+  if (!overlay || !frame) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  frame.src = url;
+  overlay.classList.remove("hidden");
+  overlay.requestFullscreen?.().catch(() => {});
+}
+
+function closeStrategyChart() {
+  const overlay = document.getElementById("fullScreenChartOverlay");
+  const frame = document.getElementById("fsChartFrame");
+  if (overlay) overlay.classList.add("hidden");
+  if (frame && frame.src !== "about:blank") frame.src = "about:blank";
+  if (document.fullscreenElement) {
+    document.exitFullscreen?.().catch(() => {});
+  }
+}
+
 function sendWsUpdate() {
   if (state.ws && state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(
@@ -2134,40 +2173,11 @@ function setupEventHandlers() {
     );
   });
 
-  document.getElementById("copCopyBtn")?.addEventListener("click", async () => {
+  document.getElementById("copChartBtn")?.addEventListener("click", () => {
     const setup = _activeCellPopover;
     if (!setup) return;
-    const legLines = (setup.legs || []).map(
-      (l) => `${l.action} ${l.qty}x ${l.strike} ${l.option_type}  ₹${Number(l.ltp || 0).toFixed(2)}`
-    );
-    const exact = Number.isFinite(setup.netExact) ? setup.netExact.toFixed(2) : "—";
-    const rnd = setup.netDisplay || "—";
-    const text = [
-      `${setup.title} (${setup.index} | Strike: ${setup.strike})`,
-      ...legLines,
-      `NET STRATEGY PRICE: ${exact} (${rnd})`,
-    ].join("\n");
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-      }
-      const lbl = document.getElementById("copCopyLbl");
-      if (lbl) {
-        lbl.textContent = "Copied!";
-        setTimeout(() => {
-          lbl.textContent = "Copy";
-        }, 1500);
-      }
-    } catch {}
+    closeCellOrderPopover();
+    openStrategyChart(setup);
   });
 
   document.getElementById("copAlertBtn")?.addEventListener("click", () => {
@@ -2230,8 +2240,17 @@ function setupEventHandlers() {
     closeCellOrderPopover();
   });
 
+  window.addEventListener("message", (e) => {
+    if (e.data && e.data.type === "qm-close-chart") {
+      closeStrategyChart();
+    }
+  });
+
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && _activeCellPopover) {
+    const fsChart = document.getElementById("fullScreenChartOverlay");
+    if (e.key === "Escape" && fsChart && !fsChart.classList.contains("hidden")) {
+      closeStrategyChart();
+    } else if (e.key === "Escape" && _activeCellPopover) {
       closeCellOrderPopover();
     } else if (e.key === "Escape" && state.fullscreenCard) {
       state.fullscreenCard = null;

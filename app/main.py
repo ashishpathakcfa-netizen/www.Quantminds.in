@@ -15,12 +15,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app.charting import fetch_ohlcv
+from app.charting import fetch_ohlcv, fetch_strategy_ohlcv
 from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
 from app.data_hub import DataHub
 from app.journal import TradingJournalStore
 from app.positions import LiveComboStore, PaperPositionStore
-from app.strategies import compute_all_matrices, compute_payoff, scan_opportunities
+from app.strategies import build_legs, compute_all_matrices, compute_payoff, net_cashflow, scan_opportunities
 from app.symbols import POPULAR_STOCKS
 from app.users import (
     SESSION_COOKIE_NAME,
@@ -2117,6 +2117,81 @@ async def get_chart_ohlcv(
             live_spot = q[sym_u]["ltp"]
     fyers_client = use_hub.fyers._client if (use_hub.config.data_source == "fyers" and use_hub.fyers.is_configured) else None
     return await fetch_ohlcv(symbol=symbol, interval=interval, fyers_client=fyers_client, live_spot=live_spot)
+
+
+@app.get("/api/chart/strategy-ohlcv")
+async def get_strategy_chart_ohlcv(
+    request: Request,
+    index: str = Query("NIFTY"),
+    strategy: str = Query(...),
+    side: str = Query(...),
+    strike: int = Query(...),
+    width: int = Query(0),
+    ratio: str = Query("1:2:1"),
+    third_leg_offset: int = Query(0),
+    near_expiry: str | None = Query(None),
+    far_expiry: str | None = Query(None),
+    interval: str = Query("5m"),
+    label: str | None = Query(None),
+) -> dict[str, Any]:
+    idx = index.strip().upper()
+    if idx not in INDICES:
+        raise HTTPException(status_code=400, detail=f"Unsupported index: {index}")
+    user = _current_session_user(request)
+    use_hub = _hub_for_user(user)
+    snap = use_hub.get_snapshot(idx)
+    near_chain = await use_hub.get_expiry_chain(idx, near_expiry) if near_expiry else snap
+    far_chain = await use_hub.get_expiry_chain(idx, far_expiry) if far_expiry else (
+        await use_hub.get_expiry_chain(idx, snap.expiries[1].token)
+        if len(snap.expiries) > 1
+        else snap
+    )
+    strat_l = strategy.strip().lower()
+    side_u = side.strip().upper()
+    legs = build_legs(
+        strat_l,
+        side_u,
+        strike,
+        width,
+        ratio,
+        near_chain,
+        third_leg_offset=third_leg_offset,
+        far_chain=far_chain,
+    )
+    if not legs:
+        raise HTTPException(status_code=400, detail="One or more strategy legs are outside the current option chain")
+
+    cash = net_cashflow(legs)
+    is_time_spread = strat_l in ("calendar", "diagonal", "double_diagonal")
+    price_offset = -float(width) if (strat_l == "iron_fly" and str(ratio).strip().lower() == "risk") else 0.0
+    abs_price = strat_l in ("straddle", "strangle")
+    if is_time_spread:
+        live_price = round(-cash, 2)
+    elif strat_l == "iron_fly":
+        live_price = round(cash + price_offset, 2)
+    elif abs_price:
+        live_price = round(abs(cash), 2)
+    else:
+        live_price = round(cash, 2)
+
+    strat_id = f"STRAT:{idx}:{strat_l}:{side_u}:{strike}:{width}:{ratio}:{third_leg_offset}:{near_expiry or ''}:{far_expiry or ''}"
+    strat_label = (label or f"{idx} {side_u} {strat_l.replace('_', ' ').upper()} ({ratio}) @ {strike}").strip()
+    fyers_client = (
+        use_hub.fyers._client
+        if (use_hub.config.data_source == "fyers" and use_hub.fyers.is_configured and not use_hub.fyers.token_expiry_error())
+        else None
+    )
+    return await fetch_strategy_ohlcv(
+        strategy_id=strat_id,
+        strategy_label=strat_label,
+        legs=legs,
+        live_net_price=live_price,
+        price_offset=price_offset,
+        is_time_spread=is_time_spread,
+        abs_price=abs_price,
+        interval=interval,
+        fyers_client=fyers_client,
+    )
 
 
 @app.websocket("/ws/order-relay")
