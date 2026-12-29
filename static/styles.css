@@ -5526,6 +5526,43 @@ html[data-theme="dark"] .cop-net-round {
   color: #60a5fa;
 }
 
+.cop-ratio-strip {
+  padding: 7px 10px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  background: var(--bg-app);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.cop-ratio-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+  min-width: 0;
+}
+.cop-ratio-lbl {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.cop-ratio-val {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+.cop-ratio-val.neg { color: #0f766e; }
+.cop-ratio-val.pos { color: #d97706; }
+html[data-theme="dark"] .cop-ratio-val.neg { color: #2dd4bf; }
+html[data-theme="dark"] .cop-ratio-val.pos { color: #fbbf24; }
+
 .cop-actions {
   padding: 9px 10px 10px;
   display: grid;

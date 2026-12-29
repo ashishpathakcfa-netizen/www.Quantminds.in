@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261229a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261229b" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -854,6 +854,20 @@
         <div id="copNetRounded" class="cop-net-round">(-59)</div>
       </div>
     </div>
+    <div id="copRatioStrip" class="cop-ratio-strip">
+      <div class="cop-ratio-cell">
+        <span id="copLeg1Lbl" class="cop-ratio-lbl">1ST LEG</span>
+        <strong id="copLeg1Val" class="cop-ratio-val mono">--</strong>
+      </div>
+      <div class="cop-ratio-cell">
+        <span class="cop-ratio-lbl">STRATEGY</span>
+        <strong id="copStratVal" class="cop-ratio-val mono">--</strong>
+      </div>
+      <div class="cop-ratio-cell">
+        <span class="cop-ratio-lbl">% OF 1ST LEG</span>
+        <strong id="copPctVal" class="cop-ratio-val cop-pct-val mono">--</strong>
+      </div>
+    </div>
     <div class="cop-actions">
       <button type="button" id="copTradeBasketBtn" class="cop-btn-basket" title="Open full Trade Basket, Payoff, Margin &amp; Paper/Live Execution">
         <span class="cop-bolt">⚡</span>
@@ -1286,6 +1300,6 @@
     <iframe id="fsChartFrame" class="fs-chart-frame" src="about:blank" allowfullscreen></iframe>
   </div>
 
-  <script src="/static/app.js?v=20261229a"></script>
+  <script src="/static/app.js?v=20261229b"></script>
 </body>
 </html>

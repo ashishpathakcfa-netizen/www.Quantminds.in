@@ -212,6 +212,10 @@ def test_strategy_chart_endpoint_and_popover_ui():
     home = client.get("/")
     assert home.status_code == 200
     assert 'id="copChartBtn"' in home.text
+    assert 'id="copRatioStrip"' in home.text
+    assert 'id="copLeg1Val"' in home.text
+    assert 'id="copStratVal"' in home.text
+    assert 'id="copPctVal"' in home.text
     assert 'id="fullScreenChartOverlay"' in home.text
     assert 'id="copCopyBtn"' not in home.text
 

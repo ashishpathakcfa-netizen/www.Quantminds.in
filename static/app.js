@@ -1124,6 +1124,41 @@ function _renderPopoverAlertList() {
     .join("");
 }
 
+function _renderPopoverComparison(setup) {
+  const lblEl = document.getElementById("copLeg1Lbl");
+  const l1El = document.getElementById("copLeg1Val");
+  const stEl = document.getElementById("copStratVal");
+  const pctEl = document.getElementById("copPctVal");
+  if (!l1El || !stEl || !pctEl) return;
+
+  const leg0 = Array.isArray(setup?.legs) && setup.legs.length ? setup.legs[0] : null;
+  const leg1Price = leg0 ? Number(leg0.ltp || 0) : Number(setup?.leg1Ltp);
+  const stratPrice = Number(setup?.netExact);
+
+  if (lblEl) {
+    lblEl.textContent = leg0 ? `1ST LEG (${leg0.strike}${leg0.option_type})` : "1ST LEG";
+  }
+  l1El.textContent = Number.isFinite(leg1Price) && leg0 ? `₹${leg1Price.toFixed(2)}` : "--";
+  if (Number.isFinite(stratPrice)) {
+    stEl.textContent = stratPrice.toFixed(2);
+    stEl.classList.toggle("neg", stratPrice <= 0);
+    stEl.classList.toggle("pos", stratPrice > 0);
+  } else {
+    stEl.textContent = "--";
+    stEl.classList.remove("neg", "pos");
+  }
+
+  if (leg0 && Number.isFinite(leg1Price) && Math.abs(leg1Price) >= 0.01 && Number.isFinite(stratPrice)) {
+    const pct = (stratPrice / leg1Price) * 100;
+    pctEl.textContent = `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
+    pctEl.classList.toggle("neg", pct <= 0);
+    pctEl.classList.toggle("pos", pct > 0);
+  } else {
+    pctEl.textContent = "--";
+    pctEl.classList.remove("neg", "pos");
+  }
+}
+
 function closeCellOrderPopover() {
   const pop = document.getElementById("cellOrderPopover");
   if (pop) pop.classList.add("hidden");
@@ -1139,6 +1174,20 @@ function syncCellOrderPopoverLive(data) {
     closeCellOrderPopover();
     return;
   }
+  if (Array.isArray(_activeCellPopover.legs) && _activeCellPopover.legs.length && !_activeCellPopover.near_expiry) {
+    const chainRows = data?.option_chain || [];
+    const priceEls = document.querySelectorAll("#copLegsList .cop-leg-price");
+    _activeCellPopover.legs.forEach((leg, idx) => {
+      if (!leg || leg.expiry_tag === "Far") return;
+      const row = chainRows.find((r) => Number(r.strike) === Number(leg.strike));
+      if (!row) return;
+      const liveLtp = leg.option_type === "CE" ? Number(row.call_ltp) : Number(row.put_ltp);
+      if (Number.isFinite(liveLtp) && liveLtp > 0) {
+        leg.ltp = liveLtp;
+        if (priceEls[idx]) priceEls[idx].textContent = `₹${liveLtp.toFixed(2)}`;
+      }
+    });
+  }
   const activeCell = _highlightSelectedCell(_activeCellPopover);
   if (activeCell) {
     const rawVal = Number(activeCell.dataset.rawVal);
@@ -1151,6 +1200,7 @@ function syncCellOrderPopoverLive(data) {
       if (roundEl) roundEl.textContent = `(${activeCell.textContent.trim()})`;
     }
   }
+  _renderPopoverComparison(_activeCellPopover);
 }
 
 function _playAlertChime() {
@@ -1290,6 +1340,7 @@ async function openCellOrderPopover(cellEl) {
   }
   document.getElementById("copLegsList").innerHTML =
     `<div class="cop-leg-row"><span class="muted-lbl">Loading legs...</span></div>`;
+  _renderPopoverComparison(setup);
   _renderPopoverAlertList();
 
   pop.classList.remove("hidden");
@@ -1339,6 +1390,7 @@ async function openCellOrderPopover(cellEl) {
     setup.netDisplay = roundedStr;
     document.getElementById("copNetExact").textContent = netVal.toFixed(2);
     document.getElementById("copNetRounded").textContent = `(${roundedStr})`;
+    _renderPopoverComparison(setup);
     _positionCellPopover(pop, rect);
   } catch (err) {
     console.warn("Compact popover fetch failed", err);
