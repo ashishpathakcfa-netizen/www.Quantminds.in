@@ -218,6 +218,11 @@ def test_strategy_chart_endpoint_and_popover_ui():
     assert 'id="copPctVal"' in home.text
     assert 'id="fullScreenChartOverlay"' in home.text
     assert 'id="copCopyBtn"' not in home.text
+    assert (
+        home.text.index('data-card="broken_wing_butterfly"')
+        < home.text.index('data-card="custom_butterfly"')
+        < home.text.index('data-card="ratio"')
+    )
 
     chart_page = client.get("/chart?mode=strategy&embedded=1")
     assert chart_page.status_code == 200
