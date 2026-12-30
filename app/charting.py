@@ -345,6 +345,7 @@ def _synth_strategy_ohlcv(
     price_scale: float,
     interval: str,
     leg1_target: float = 0.0,
+    leg_targets: list[float] | None = None,
 ) -> list[dict[str, Any]]:
     """Generate signed historical strategy candles ending cleanly at target_close."""
     cfg = INTERVAL_CONFIG.get(interval, INTERVAL_CONFIG["5m"])
@@ -366,15 +367,18 @@ def _synth_strategy_ohlcv(
     else:
         timestamps = [now - timedelta(seconds=(count - 1 - i) * secs) for i in range(count)]
 
+    targets = list(leg_targets) if leg_targets else [float(leg1_target)]
     step_sigma = max(0.35, max(abs(target_close), price_scale, 8.0) * (0.009 if secs <= 300 else 0.018))
     closes = [float(target_close)]
-    leg1_series = [max(0.05, float(leg1_target))]
-    leg1_sigma = max(0.25, leg1_series[0] * (0.008 if secs <= 300 else 0.016))
+    leg_series_all = [[max(0.05, float(t))] for t in targets]
+    leg_sigmas = [max(0.15, s[0] * (0.008 if secs <= 300 else 0.016)) for s in leg_series_all]
     for _ in range(count - 1):
         closes.append(closes[-1] - rng.gauss(0.0, step_sigma))
-        leg1_series.append(max(0.05, leg1_series[-1] - rng.gauss(0.0, leg1_sigma)))
+        for k, s in enumerate(leg_series_all):
+            s.append(max(0.05, s[-1] - rng.gauss(0.0, leg_sigmas[k])))
     closes.reverse()
-    leg1_series.reverse()
+    for s in leg_series_all:
+        s.reverse()
 
     candles: list[dict[str, Any]] = []
     for i in range(count):
@@ -385,6 +389,7 @@ def _synth_strategy_ohlcv(
         wick_dn = abs(rng.gauss(0.0, step_sigma * 0.55))
         hi = round(max(op, cl) + wick_up, 2)
         lo = round(min(op, cl) - wick_dn, 2)
+        lp = [round(s[i], 2) for s in leg_series_all]
         candles.append(
             {
                 "ts": int(ts.timestamp()),
@@ -393,7 +398,8 @@ def _synth_strategy_ohlcv(
                 "high": hi,
                 "low": lo,
                 "close": cl,
-                "leg1": round(leg1_series[i], 2),
+                "leg1": lp[0] if lp else 0.0,
+                "leg_prices": lp,
                 "volume": int(rng.uniform(4500, 95000)),
             }
         )
@@ -472,7 +478,6 @@ async def fetch_strategy_ohlcv(
         valid_ts = [ts for ts in all_ts if ts >= first_valid_ts]
 
         last_known: dict[str, dict[str, Any]] = {}
-        first_sym = str(legs[0].get("symbol") or "").strip().upper() if legs else ""
         for ts in valid_ts[-int(cfg["count"]):]:
             o_sum = price_offset
             c_sum = price_offset
@@ -480,9 +485,9 @@ async def fetch_strategy_ohlcv(
             l_sum = price_offset
             vol_sum = 0
             time_str = None
-            leg1_close = None
+            bar_leg_prices: list[float] = []
             complete = True
-            for leg_idx, leg in enumerate(legs):
+            for leg in legs:
                 sym = str(leg.get("symbol") or "").strip().upper()
                 bar = by_sym_ts.get(sym, {}).get(ts) or last_known.get(sym)
                 if bar is None:
@@ -492,8 +497,7 @@ async def fetch_strategy_ohlcv(
                     last_known[sym] = bar
                 if time_str is None:
                     time_str = bar["time"]
-                if leg_idx == 0 or (leg1_close is None and sym == first_sym):
-                    leg1_close = round(float(bar["close"]), 2)
+                bar_leg_prices.append(round(float(bar["close"]), 2))
                 sq = float(leg.get("signed_qty") or 0.0)
                 w = sq if is_time_spread else -sq
                 o_sum += w * float(bar["open"])
@@ -517,7 +521,8 @@ async def fetch_strategy_ohlcv(
                     "high": round(max(o_val, c_val, hi_cand, lo_cand), 2),
                     "low": round(min(o_val, c_val, hi_cand, lo_cand), 2),
                     "close": c_val,
-                    "leg1": leg1_close if leg1_close is not None else 0.0,
+                    "leg1": bar_leg_prices[0] if bar_leg_prices else 0.0,
+                    "leg_prices": bar_leg_prices,
                     "volume": max(0, vol_sum),
                 }
             )
@@ -526,7 +531,8 @@ async def fetch_strategy_ohlcv(
         else:
             candles = []
 
-    leg1_live = round(float(legs[0].get("ltp") or 0.0), 2) if legs else 0.0
+    live_leg_prices = [round(float(l.get("ltp") or 0.0), 2) for l in legs]
+    leg1_live = live_leg_prices[0] if live_leg_prices else 0.0
     leg1_label = (
         f"{legs[0].get('strike', '')} {legs[0].get('option_type', '')}".strip()
         if legs
@@ -541,6 +547,7 @@ async def fetch_strategy_ohlcv(
             leg_scale,
             interval,
             leg1_target=leg1_live,
+            leg_targets=live_leg_prices,
         )
 
     if candles:
@@ -550,6 +557,8 @@ async def fetch_strategy_ohlcv(
         candles[-1]["low"] = round(min(float(candles[-1]["low"]), live_val), 2)
         if leg1_live > 0:
             candles[-1]["leg1"] = leg1_live
+        if any(p > 0 for p in live_leg_prices):
+            candles[-1]["leg_prices"] = live_leg_prices
 
     last_c = candles[-1]
     prev_c = candles[-2] if len(candles) >= 2 else last_c

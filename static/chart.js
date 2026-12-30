@@ -565,6 +565,7 @@ async function loadChartData(preserveOffset = false) {
   ct.allowNegative = Boolean(data.allow_negative || ct.mode === "strategy");
   ct.leg1Label = data.leg1_label || (Array.isArray(data.legs) && data.legs[0] ? `${data.legs[0].strike} ${data.legs[0].option_type}` : "");
   ct.leg1Ltp = Number(data.first_leg_ltp || 0);
+  ct.strategyLegs = Array.isArray(data.legs) ? data.legs : [];
   ct.last = Number(data.last || 0);
   ct.change = Number(data.change || 0);
   ct.changePct = Number(data.change_pct || 0);
@@ -1252,16 +1253,43 @@ function drawChart() {
     if (ct.mode === "strategy" && total > 0 && (!ct.pinnedCrosshair || isPinned)) {
       const bIdx = Math.max(0, Math.min(total - 1, absIdx));
       const bar = dispCandles[bIdx];
-      const leg1Val = Number.isFinite(Number(bar.leg1)) ? Number(bar.leg1) : Number(ct.leg1Ltp || 0);
+      const barLegPrices = Array.isArray(bar.leg_prices) ? bar.leg_prices : [];
+      const legsMeta = Array.isArray(ct.strategyLegs) ? ct.strategyLegs : [];
+      const legRows = [];
+      if (legsMeta.length && barLegPrices.length) {
+        legsMeta.forEach((leg, idx) => {
+          const pVal = Number(barLegPrices[idx]);
+          if (!Number.isFinite(pVal)) return;
+          const isBuy = String(leg.action || "").toUpperCase() === "BUY";
+          legRows.push({
+            label: `${leg.action} ${leg.qty}x ${leg.strike} ${leg.option_type}`,
+            value: `₹${fmtNum(pVal, 2)}`,
+            lblColor: isBuy ? (isLight ? "#15803d" : "#34d399") : (isLight ? "#dc2626" : "#f87171"),
+            valColor: isLight ? "#0f172a" : "#f8fafc",
+          });
+        });
+      }
+      const leg1Val = Number.isFinite(Number(barLegPrices[0]))
+        ? Number(barLegPrices[0])
+        : (Number.isFinite(Number(bar.leg1)) ? Number(bar.leg1) : Number(ct.leg1Ltp || 0));
+      if (!legRows.length) {
+        legRows.push({
+          label: ct.leg1Label ? `1st Leg (${ct.leg1Label})` : "1st Leg Value",
+          value: `₹${fmtNum(leg1Val, 2)}`,
+          lblColor: isLight ? "#334155" : "#cbd5e1",
+          valColor: isLight ? "#0f172a" : "#f8fafc",
+        });
+      }
+
       const stratVal = Number(bar.close);
       const pctNum = Math.abs(leg1Val) >= 0.01 ? (stratVal / leg1Val) * 100 : null;
       const pctStr = pctNum !== null ? `${pctNum >= 0 ? "+" : ""}${pctNum.toFixed(2)}%` : "--";
       const ratioNum = Math.abs(stratVal) >= 0.01 ? (leg1Val / stratVal) : null;
       const ratioStr = ratioNum !== null ? `${ratioNum.toFixed(2)}x` : "--";
-      const leg1Title = ct.leg1Label ? `1st Leg (${ct.leg1Label})` : "1st Leg Value";
 
-      const boxW = 248;
-      const boxH = 82;
+      const rowH = 18;
+      const boxW = 264;
+      const boxH = 26 + legRows.length * rowH + 8 + 36 + 6;
       let bx = x + 14;
       if (bx + boxW > W - padR - 6) bx = x - boxW - 14;
       bx = Math.max(padL + 6, Math.min(W - padR - boxW - 6, bx));
@@ -1282,10 +1310,10 @@ function drawChart() {
       ctx.fillStyle = isLight ? "#64748b" : "#94a3b8";
       ctx.fillText(`${bar.time}${isPinned ? " · Pinned" : ""}`, bx + 10, by + 16);
 
-      const drawRow = (rowY, lbl, valTxt, valColor) => {
+      const drawRow = (rowY, lbl, valTxt, lblColor, valColor) => {
         ctx.textAlign = "left";
-        ctx.font = '600 10.5px "Inter", sans-serif';
-        ctx.fillStyle = isLight ? "#334155" : "#cbd5e1";
+        ctx.font = '700 10.5px "Inter", sans-serif';
+        ctx.fillStyle = lblColor;
         ctx.fillText(lbl, bx + 10, rowY);
         ctx.textAlign = "right";
         ctx.font = '700 11px "JetBrains Mono", monospace';
@@ -1293,14 +1321,29 @@ function drawChart() {
         ctx.fillText(valTxt, bx + boxW - 10, rowY);
       };
 
+      let curY = by + 34;
+      for (const r of legRows) {
+        drawRow(curY, r.label, r.value, r.lblColor, r.valColor);
+        curY += rowH;
+      }
+
+      const sepY = curY - 10;
+      ctx.strokeStyle = isLight ? "rgba(148, 163, 184, 0.35)" : "rgba(71, 85, 105, 0.5)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(bx + 10, sepY);
+      ctx.lineTo(bx + boxW - 10, sepY);
+      ctx.stroke();
+
+      curY += 6;
+      const baseLblCol = isLight ? "#334155" : "#cbd5e1";
       const stratCol = stratVal <= 0 ? (isLight ? "#15803d" : "#4ade80") : (isLight ? "#1d4ed8" : "#60a5fa");
       const pctCol = pctNum === null
         ? (isLight ? "#64748b" : "#94a3b8")
         : (pctNum <= 0 ? (isLight ? "#0f766e" : "#2dd4bf") : (isLight ? "#d97706" : "#fbbf24"));
 
-      drawRow(by + 35, leg1Title, `₹${fmtNum(leg1Val, 2)}`, isLight ? "#0f172a" : "#f8fafc");
-      drawRow(by + 53, "Strategy Value", fmtNum(stratVal, 2), stratCol);
-      drawRow(by + 71, "% / 1st÷Strat", `${pctStr} (${ratioStr})`, pctCol);
+      drawRow(curY, "Strategy Value", fmtNum(stratVal, 2), baseLblCol, stratCol);
+      drawRow(curY + rowH, "% / 1st÷Strat", `${pctStr} (${ratioStr})`, baseLblCol, pctCol);
     }
     ctx.restore();
   };

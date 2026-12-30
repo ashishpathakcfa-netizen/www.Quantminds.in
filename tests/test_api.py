@@ -245,6 +245,8 @@ def test_strategy_chart_endpoint_and_popover_ui():
     last_bar = body["candles"][-1]
     assert last_bar["close"] == body["last"]
     assert last_bar["leg1"] == body["first_leg_ltp"]
+    assert len(last_bar["leg_prices"]) == 3
+    assert last_bar["leg_prices"][0] == body["first_leg_ltp"]
     assert last_bar["low"] <= last_bar["close"] <= last_bar["high"]
 
     r_cb = client.get(
