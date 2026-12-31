@@ -714,6 +714,12 @@ def test_position_payoff_curve_risk_reward_and_times(tmp_path):
     assert "Complete Expenses" in app_js
     assert "Expense Breakup" in app_js
     assert "Strategy Details" not in app_js
+    paper_kpi_block = (
+        app_js.split('const kpiRow = document.getElementById("posKpisRow");')[1]
+        .split('if (mode === "paper") {')[1]
+        .split('else if (mode === "expenses")')[0]
+    )
+    assert paper_kpi_block.index("Realized P&L") < paper_kpi_block.index("Trading Expense") < paper_kpi_block.index("Net P&L")
 
     cons = consolidate_trade_expenses([row, lrow])
     assert cons["trades_count"] == 2

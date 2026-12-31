@@ -5022,6 +5022,19 @@ html[data-theme="dark"] .mov-drv-bar-track { background: #1e293b; }
   gap: 8px;
   margin-bottom: 12px;
 }
+.pos-kpis.pos-kpis-7 {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.kpi-box.kpi-clickable {
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+.kpi-box.kpi-clickable:hover {
+  border-color: #0f766e;
+}
+@media (max-width: 1180px) {
+  .pos-kpis.pos-kpis-7 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @media (max-width: 900px) {
   .pos-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

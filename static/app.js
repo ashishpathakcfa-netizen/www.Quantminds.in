@@ -3196,7 +3196,10 @@ function applyOpenPositionHighlights() {
   });
 }
 
+let _positionsLoading = false;
 async function loadPositions() {
+  if (_positionsLoading) return;
+  _positionsLoading = true;
   try {
     const res = await fetch("/api/positions", { headers: adminHeaders() });
     if (!res.ok) return;
@@ -3219,6 +3222,8 @@ async function loadPositions() {
     }
   } catch (err) {
     console.warn("Positions load error", err);
+  } finally {
+    _positionsLoading = false;
   }
 }
 
@@ -3306,19 +3311,24 @@ function renderPositionsView() {
   const consStatutory = Number(consExp.statutory_total ?? Math.max(0, consTotalExp - Number(consExp.brokerage || 0)));
   const consNetPnl = Number(consExp.net_pnl ?? Number(consExp.gross_pnl || 0) - consTotalExp);
 
-  // Top 5 KPIs tailored to Paper / Live / Consolidated Trading Expense mode
+  // Top KPIs tailored to Paper (7) / Live (7) / Consolidated Trading Expense (5) mode
   const kpiRow = document.getElementById("posKpisRow");
   if (kpiRow) {
+    kpiRow.classList.toggle("pos-kpis-7", mode !== "expenses");
     if (mode === "paper") {
+      const paperExp = Number(paper.total_expenses ?? data.consolidated_expenses?.paper?.total_expenses ?? 0);
+      const paperNet = Number(paper.total_pnl || 0) - paperExp;
       const kpis = [
         { lbl: "Total Paper P&L", val: fmtPnl(paper.total_pnl), cls: pnlCls(paper.total_pnl) },
         { lbl: "Unrealized MTM", val: fmtPnl(paper.unrealized_pnl), cls: pnlCls(paper.unrealized_pnl) },
         { lbl: "Realized P&L", val: fmtPnl(paper.realized_pnl), cls: pnlCls(paper.realized_pnl) },
+        { lbl: "Trading Expense", val: `₹${fmtNum(paperExp, 2)}`, cls: "neg-txt", action: "open-paper-exp" },
+        { lbl: "Net P&L", val: fmtPnl(paperNet), cls: pnlCls(paperNet) },
         { lbl: "Margin Deployed", val: `₹${fmtInt(paper.margin_deployed || 0)}`, cls: "" },
         { lbl: "Open Combinations", val: `${paper.open_count || 0} / ${paper.total_count || 0}`, cls: "" },
       ];
       kpiRow.innerHTML = kpis
-        .map((k) => `<div class="kpi-box"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
+        .map((k) => `<div class="kpi-box${k.action ? " kpi-clickable" : ""}"${k.action ? ` data-kpi-action="${k.action}" title="Click to inspect Trading Expense breakup"` : ""}><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
         .join("");
     } else if (mode === "expenses") {
       const kpis = [
@@ -3333,10 +3343,14 @@ function renderPositionsView() {
         .join("");
     } else {
       const ov = live.overall || {};
+      const liveExp = Number(live.combos_summary?.total_expenses ?? data.consolidated_expenses?.live?.total_expenses ?? 0);
+      const liveNet = Number(ov.total_pnl || 0) - liveExp;
       const kpis = [
         { lbl: "Live Total P&L", val: fmtPnl(ov.total_pnl), cls: pnlCls(ov.total_pnl) },
         { lbl: "Unrealized MTM", val: fmtPnl(ov.unrealized_pnl), cls: pnlCls(ov.unrealized_pnl) },
         { lbl: "Realized P&L", val: fmtPnl(ov.realized_pnl), cls: pnlCls(ov.realized_pnl) },
+        { lbl: "Trading Expense", val: `₹${fmtNum(liveExp, 2)}`, cls: "neg-txt", action: "open-live-exp" },
+        { lbl: "Net P&L", val: fmtPnl(liveNet), cls: pnlCls(liveNet) },
         {
           lbl: "Available Margin",
           val: data.available_margin !== null && data.available_margin !== undefined ? `₹${fmtInt(data.available_margin)}` : "Not Connected",
@@ -3345,7 +3359,7 @@ function renderPositionsView() {
         { lbl: "Open Fyers Legs", val: String(ov.open_count || 0), cls: "" },
       ];
       kpiRow.innerHTML = kpis
-        .map((k) => `<div class="kpi-box"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
+        .map((k) => `<div class="kpi-box${k.action ? " kpi-clickable" : ""}"${k.action ? ` data-kpi-action="${k.action}" title="Click to inspect Trading Expense breakup"` : ""}><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
         .join("");
     }
   }
@@ -3663,6 +3677,16 @@ function setupPositionsEventHandlers() {
       renderPositionsView();
     });
   });
+  document.getElementById("posKpisRow")?.addEventListener("click", (e) => {
+    const act = e.target.closest("[data-kpi-action]")?.dataset.kpiAction;
+    if (act === "open-paper-exp") {
+      state.expensesFilter = "paper";
+      switchPositionsMode("expenses");
+    } else if (act === "open-live-exp") {
+      state.expensesFilter = "live";
+      switchPositionsMode("expenses");
+    }
+  });
   document.getElementById("posRefreshBtn")?.addEventListener("click", () => loadPositions());
 
   document.getElementById("posPaperList")?.addEventListener("click", async (e) => {
@@ -3760,7 +3784,7 @@ function setupPositionsEventHandlers() {
 
   setInterval(() => {
     if (state.activeView === "positions") loadPositions();
-  }, 5000);
+  }, 2000);
   setInterval(() => {
     if (state.activeView === "sheets" && (state.activeHighlights || []).length > 0) loadPositions();
   }, 12000);
