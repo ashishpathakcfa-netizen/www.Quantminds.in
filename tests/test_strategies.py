@@ -677,7 +677,7 @@ def test_position_payoff_curve_risk_reward_and_times(tmp_path):
     ]
 
     assert "risk_amount" in lrow and "reward_amount" in lrow
-    from app.positions import compute_trade_expenses
+    from app.positions import compute_trade_expenses, consolidate_trade_expenses
     import pathlib
 
     exp = row["expenses"]
@@ -714,3 +714,9 @@ def test_position_payoff_curve_risk_reward_and_times(tmp_path):
     assert "Complete Expenses" in app_js
     assert "Expense Breakup" in app_js
     assert "Strategy Details" not in app_js
+
+    cons = consolidate_trade_expenses([row, lrow])
+    assert cons["trades_count"] == 2
+    assert cons["orders_count"] == exp["orders_count"] + lrow["expenses"]["orders_count"]
+    assert cons["brokerage"] == round(exp["brokerage"] + lrow["expenses"]["brokerage"], 2)
+    assert cons["total_expenses"] == round(exp["total_expenses"] + lrow["total_expenses"], 2)

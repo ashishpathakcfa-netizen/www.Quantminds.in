@@ -19,7 +19,7 @@ from app.charting import fetch_ohlcv, fetch_strategy_ohlcv
 from app.config import BASE_DIR, INDEX_ORDER, INDICES, RuntimeConfig
 from app.data_hub import DataHub
 from app.journal import TradingJournalStore
-from app.positions import LiveComboStore, PaperPositionStore
+from app.positions import LiveComboStore, PaperPositionStore, consolidate_trade_expenses
 from app.strategies import build_legs, compute_all_matrices, compute_payoff, net_cashflow, scan_opportunities
 from app.symbols import POPULAR_STOCKS
 from app.users import (
@@ -1357,11 +1357,18 @@ async def get_positions(request: Request) -> dict[str, Any]:
             "margin_deployed": 0.0,
         }
 
+    paper_rows = paper_data.get("positions", [])
+    live_rows = live_data.get("combos", [])
     return {
         "paper": paper_data,
         "live": live_data,
         "available_margin": round(avail_m, 2) if avail_m is not None else None,
         "active_highlights": active_highlights,
+        "consolidated_expenses": {
+            "paper": consolidate_trade_expenses(paper_rows),
+            "live": consolidate_trade_expenses(live_rows),
+            "all": consolidate_trade_expenses(paper_rows + live_rows),
+        },
     }
 
 

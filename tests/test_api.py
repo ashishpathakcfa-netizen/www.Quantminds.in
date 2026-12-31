@@ -219,6 +219,14 @@ def test_strategy_chart_endpoint_and_popover_ui():
     assert 'id="copRatioVal"' in home.text
     assert 'id="fullScreenChartOverlay"' in home.text
     assert 'id="copCopyBtn"' not in home.text
+    assert 'id="posTabExpensesBtn"' in home.text
+    assert 'id="posExpensesPane"' in home.text
+    assert home.text.index('id="posRefreshBtn"') < home.text.index('id="posTabExpensesBtn"')
+
+    r_pos = client.get("/api/positions")
+    assert r_pos.status_code == 200
+    assert "consolidated_expenses" in r_pos.json()
+    assert set(r_pos.json()["consolidated_expenses"].keys()) == {"paper", "live", "all"}
     assert (
         home.text.index('data-card="broken_wing_butterfly"')
         < home.text.index('data-card="custom_butterfly"')

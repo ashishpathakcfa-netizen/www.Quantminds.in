@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261231a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261231b" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -776,6 +776,7 @@
             </div>
             <button type="button" id="posExitAllBtn" class="btn btn-outline pos-exit-all hidden">Exit All Live</button>
             <button type="button" id="posRefreshBtn" class="btn btn-outline">⟳ Refresh</button>
+            <button type="button" id="posTabExpensesBtn" class="btn btn-outline pos-mode-tab pos-expense-tab-btn" data-pos-mode="expenses">🧾 Trading Expense</button>
           </div>
         </div>
 
@@ -831,6 +832,47 @@
               </thead>
               <tbody id="posLiveOrdersBody"></tbody>
             </table>
+          </div>
+        </div>
+
+        <!-- Consolidated Trading Expense Container -->
+        <div id="posExpensesPane" class="pos-pane">
+          <div class="pos-exp-toolbar">
+            <div class="pos-exp-filters">
+              <button type="button" class="pos-exp-filter-btn active" data-exp-filter="all">All Trades</button>
+              <button type="button" class="pos-exp-filter-btn" data-exp-filter="paper">Paper Trades</button>
+              <button type="button" class="pos-exp-filter-btn" data-exp-filter="live">Live Trades</button>
+            </div>
+            <span class="muted-lbl" id="posExpScopeNote">Consolidated across all Paper &amp; Live trades (India Taxes · ₹20/Order per Leg)</span>
+          </div>
+          <div id="posExpensesEmpty" class="pos-empty hidden">
+            No trades logged yet. Place a Paper Trade or Live Trade to see consolidated trading expenses here.
+          </div>
+          <div id="posExpensesContent">
+            <div id="posExpensesSummaryCard" class="pos-exp-ledger"></div>
+            <h3 class="pos-sec-title">Trade-Wise Consolidated Expenses</h3>
+            <div class="oc-table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Mode</th>
+                    <th>Strategy</th>
+                    <th>Status</th>
+                    <th>Orders</th>
+                    <th>Turnover</th>
+                    <th>Brokerage</th>
+                    <th>STT</th>
+                    <th>Exch Txn</th>
+                    <th>IGST</th>
+                    <th>Stamp / SEBI / IPFT</th>
+                    <th>Total Expense</th>
+                    <th>Gross MTM</th>
+                    <th>Net P&amp;L</th>
+                  </tr>
+                </thead>
+                <tbody id="posExpensesTableBody"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
@@ -1304,6 +1346,6 @@
     <iframe id="fsChartFrame" class="fs-chart-frame" src="about:blank" allowfullscreen></iframe>
   </div>
 
-  <script src="/static/app.js?v=20261231a"></script>
+  <script src="/static/app.js?v=20261231b"></script>
 </body>
 </html>

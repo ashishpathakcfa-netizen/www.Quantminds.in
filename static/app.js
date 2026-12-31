@@ -46,6 +46,7 @@ const state = {
   ws: null,
   activeView: "sheets",
   positionsMode: "paper",
+  expensesFilter: "all",
   positionsData: null,
   activeHighlights: [],
   expandedPaperIds: {},
@@ -3130,7 +3131,7 @@ function setupEventHandlers() {
    POSITION — PAPER TRADE & LIVE TRADE MANAGER
    ===================================================================== */
 function switchPositionsMode(mode) {
-  state.positionsMode = mode === "live" ? "live" : "paper";
+  state.positionsMode = mode === "live" ? "live" : mode === "expenses" ? "expenses" : "paper";
   document.querySelectorAll(".rail-pos-subitem").forEach((b) => {
     b.classList.toggle("active", state.activeView === "positions" && b.dataset.posMode === state.positionsMode);
   });
@@ -3139,8 +3140,16 @@ function switchPositionsMode(mode) {
   });
   document.getElementById("posPaperPane")?.classList.toggle("active", state.positionsMode === "paper");
   document.getElementById("posLivePane")?.classList.toggle("active", state.positionsMode === "live");
+  document.getElementById("posExpensesPane")?.classList.toggle("active", state.positionsMode === "expenses");
   const head = document.getElementById("posViewHeading");
-  if (head) head.textContent = state.positionsMode === "live" ? "Positions — Live Trade (FYERS)" : "Positions — Paper Trade";
+  if (head) {
+    head.textContent =
+      state.positionsMode === "live"
+        ? "Positions — Live Trade (FYERS)"
+        : state.positionsMode === "expenses"
+          ? "Positions — Trading Expense"
+          : "Positions — Paper Trade";
+  }
   renderPositionsView();
 }
 
@@ -3222,6 +3231,7 @@ function renderPositionsView() {
 
   document.getElementById("posPaperPane")?.classList.toggle("active", mode === "paper");
   document.getElementById("posLivePane")?.classList.toggle("active", mode === "live");
+  document.getElementById("posExpensesPane")?.classList.toggle("active", mode === "expenses");
   document.querySelectorAll(".pos-mode-tab").forEach((b) => {
     b.classList.toggle("active", b.dataset.posMode === mode);
   });
@@ -3237,7 +3247,66 @@ function renderPositionsView() {
   };
   const pnlCls = (v) => (Number(v || 0) > 0 ? "pos-txt" : Number(v || 0) < 0 ? "neg-txt" : "");
 
-  // Top 5 KPIs tailored to Paper vs Live mode
+  const _expenseChargeRowsHtml = (exp, ordersCnt, exchNote, totalExpVal) => {
+    const exchSuffix = exchNote ? ` (${exchNote})` : "";
+    return `
+      <div class="pos-exp-subhead">Charges</div>
+      <div class="pos-exp-row"><span>Brokerage (₹20 × ${ordersCnt} Single Orders)</span><span class="mono">₹${fmtNum(exp.brokerage || 0, 2)}</span></div>
+      <div class="pos-exp-subhead">Statutory charges (Levied by the government and exchanges)</div>
+      <div class="pos-exp-row"><span>Exchange Transaction Charges${exchSuffix}</span><span class="mono">₹${fmtNum(exp.exchange_txn_charges || 0, 2)}</span></div>
+      <div class="pos-exp-row"><span>Clearing Charges</span><span class="mono">₹${fmtNum(exp.clearing_charges || 0, 2)}</span></div>
+      <div class="pos-exp-row"><span>Central GST</span><span class="mono">₹${fmtNum(exp.central_gst || 0, 2)}</span></div>
+      <div class="pos-exp-row"><span>State GST</span><span class="mono">₹${fmtNum(exp.state_gst || 0, 2)}</span></div>
+      <div class="pos-exp-row"><span>Integrated GST (18%)</span><span class="mono">₹${fmtNum(exp.integrated_gst || 0, 2)}</span></div>
+      <div class="pos-exp-row"><span>Securities Transaction Tax (STT 0.15% Sell)</span><span class="mono">₹${fmtNum(exp.stt || 0, 2)}</span></div>
+      <div class="pos-exp-row"><span>SEBI Turnover Fees (₹10/Cr)</span><span class="mono">₹${fmtNum(exp.sebi_charges || 0, 2)}</span></div>
+      <div class="pos-exp-row"><span>Stamp Duty (0.003% Buy)</span><span class="mono">₹${fmtNum(exp.stamp_duty || 0, 2)}</span></div>
+      <div class="pos-exp-row"><span>${exp.exchange || "NSE"} Investor Protection Trust Fund</span><span class="mono">₹${fmtNum(exp.ipft_charges || 0, 2)}</span></div>
+      <div class="pos-exp-total">
+        <span>Total Complete Expenses <span class="muted-lbl">(Buy ₹${fmtInt(exp.buy_turnover || 0)} · Sell ₹${fmtInt(exp.sell_turnover || 0)})</span></span>
+        <strong class="mono neg-txt">₹${fmtNum(totalExpVal, 2)}</strong>
+      </div>
+    `;
+  };
+
+  // Build consolidated trade list for Trading Expense tab
+  const expFilter = state.expensesFilter || "all";
+  const allTaggedRows = [
+    ...(paper.positions || []).map((r) => ({ ...r, _tradeMode: "PAPER" })),
+    ...(live.combos || []).map((r) => ({ ...r, _tradeMode: "LIVE" })),
+  ];
+  const expFilteredRows =
+    expFilter === "paper"
+      ? allTaggedRows.filter((r) => r._tradeMode === "PAPER")
+      : expFilter === "live"
+        ? allTaggedRows.filter((r) => r._tradeMode === "LIVE")
+        : allTaggedRows;
+
+  const consFromApi = data.consolidated_expenses?.[expFilter];
+  const consExp = consFromApi || {
+    trades_count: expFilteredRows.length,
+    orders_count: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.orders_count || (r.legs || []).length * 2), 0),
+    buy_turnover: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.buy_turnover || 0), 0),
+    sell_turnover: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.sell_turnover || 0), 0),
+    total_turnover: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.total_turnover || 0), 0),
+    brokerage: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.brokerage || 0), 0),
+    exchange_txn_charges: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.exchange_txn_charges || 0), 0),
+    clearing_charges: 0,
+    central_gst: 0,
+    state_gst: 0,
+    integrated_gst: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.integrated_gst || 0), 0),
+    stt: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.stt || 0), 0),
+    sebi_charges: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.sebi_charges || 0), 0),
+    stamp_duty: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.stamp_duty || 0), 0),
+    ipft_charges: expFilteredRows.reduce((s, r) => s + Number(r.expenses?.ipft_charges || 0), 0),
+    total_expenses: expFilteredRows.reduce((s, r) => s + Number(r.total_expenses || r.expenses?.total_expenses || 0), 0),
+    gross_pnl: expFilteredRows.reduce((s, r) => s + Number(r.pnl || 0), 0),
+  };
+  const consTotalExp = Number(consExp.total_expenses || 0);
+  const consStatutory = Number(consExp.statutory_total ?? Math.max(0, consTotalExp - Number(consExp.brokerage || 0)));
+  const consNetPnl = Number(consExp.net_pnl ?? Number(consExp.gross_pnl || 0) - consTotalExp);
+
+  // Top 5 KPIs tailored to Paper / Live / Consolidated Trading Expense mode
   const kpiRow = document.getElementById("posKpisRow");
   if (kpiRow) {
     if (mode === "paper") {
@@ -3247,6 +3316,17 @@ function renderPositionsView() {
         { lbl: "Realized P&L", val: fmtPnl(paper.realized_pnl), cls: pnlCls(paper.realized_pnl) },
         { lbl: "Margin Deployed", val: `₹${fmtInt(paper.margin_deployed || 0)}`, cls: "" },
         { lbl: "Open Combinations", val: `${paper.open_count || 0} / ${paper.total_count || 0}`, cls: "" },
+      ];
+      kpiRow.innerHTML = kpis
+        .map((k) => `<div class="kpi-box"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
+        .join("");
+    } else if (mode === "expenses") {
+      const kpis = [
+        { lbl: "Trades & Orders", val: `${consExp.trades_count || 0} Trades · ${consExp.orders_count || 0} Ord`, cls: "" },
+        { lbl: "Brokerage (₹20/Ord)", val: `₹${fmtNum(consExp.brokerage || 0, 2)}`, cls: "" },
+        { lbl: "Statutory Taxes", val: `₹${fmtNum(consStatutory, 2)}`, cls: "" },
+        { lbl: "Consolidated Expense", val: `₹${fmtNum(consTotalExp, 2)}`, cls: "neg-txt" },
+        { lbl: "Net P&L (After Exp)", val: fmtPnl(consNetPnl), cls: pnlCls(consNetPnl) },
       ];
       kpiRow.innerHTML = kpis
         .map((k) => `<div class="kpi-box"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
@@ -3407,22 +3487,7 @@ function renderPositionsView() {
                       <span class="mono"><strong>₹${fmtNum(totalExp, 2)}</strong> · Net P&amp;L <strong class="${pnlCls(netPnl)}">${fmtPnl(netPnl)}</strong></span>
                     </summary>
                     <div class="pos-exp-body">
-                      <div class="pos-exp-subhead">Charges</div>
-                      <div class="pos-exp-row"><span>Brokerage (₹20 × ${ordersCnt} Single Orders)</span><span class="mono">₹${fmtNum(exp.brokerage || 0, 2)}</span></div>
-                      <div class="pos-exp-subhead">Statutory charges (Levied by the government and exchanges)</div>
-                      <div class="pos-exp-row"><span>Exchange Transaction Charges (${exchLbl} ${exchRateTxt})</span><span class="mono">₹${fmtNum(exp.exchange_txn_charges || 0, 2)}</span></div>
-                      <div class="pos-exp-row"><span>Clearing Charges</span><span class="mono">₹${fmtNum(exp.clearing_charges || 0, 2)}</span></div>
-                      <div class="pos-exp-row"><span>Central GST</span><span class="mono">₹${fmtNum(exp.central_gst || 0, 2)}</span></div>
-                      <div class="pos-exp-row"><span>State GST</span><span class="mono">₹${fmtNum(exp.state_gst || 0, 2)}</span></div>
-                      <div class="pos-exp-row"><span>Integrated GST (18%)</span><span class="mono">₹${fmtNum(exp.integrated_gst || 0, 2)}</span></div>
-                      <div class="pos-exp-row"><span>Securities Transaction Tax (STT 0.15% Sell)</span><span class="mono">₹${fmtNum(exp.stt || 0, 2)}</span></div>
-                      <div class="pos-exp-row"><span>SEBI Turnover Fees (₹10/Cr)</span><span class="mono">₹${fmtNum(exp.sebi_charges || 0, 2)}</span></div>
-                      <div class="pos-exp-row"><span>Stamp Duty (0.003% Buy)</span><span class="mono">₹${fmtNum(exp.stamp_duty || 0, 2)}</span></div>
-                      <div class="pos-exp-row"><span>${exchLbl} Investor Protection Trust Fund</span><span class="mono">₹${fmtNum(exp.ipft_charges || 0, 2)}</span></div>
-                      <div class="pos-exp-total">
-                        <span>Total Complete Expenses <span class="muted-lbl">(Buy ₹${fmtInt(exp.buy_turnover || 0)} · Sell ₹${fmtInt(exp.sell_turnover || 0)})</span></span>
-                        <strong class="mono neg-txt">₹${fmtNum(totalExp, 2)}</strong>
-                      </div>
+                      ${_expenseChargeRowsHtml(exp, ordersCnt, `${exchLbl} ${exchRateTxt}`, totalExp)}
                     </div>
                   </details>
                 </div>
@@ -3531,12 +3596,71 @@ function renderPositionsView() {
           .join("")
       : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:12px;">No FYERS orders placed today.</td></tr>`;
   }
+
+  // Render Consolidated Trading Expense Tab
+  document.querySelectorAll(".pos-exp-filter-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.expFilter === expFilter);
+  });
+  const expEmpty = document.getElementById("posExpensesEmpty");
+  const expContent = document.getElementById("posExpensesContent");
+  const expCard = document.getElementById("posExpensesSummaryCard");
+  const expTbody = document.getElementById("posExpensesTableBody");
+  if (expEmpty && expContent) {
+    expEmpty.classList.toggle("hidden", expFilteredRows.length > 0);
+    expContent.classList.toggle("hidden", expFilteredRows.length === 0);
+  }
+  if (expCard && expFilteredRows.length) {
+    expCard.innerHTML = `
+      <div class="pos-exp-ledger-head">
+        <span>Consolidated Trading Charges (${consExp.trades_count || 0} Trades · ${consExp.orders_count || 0} Single Orders @ ₹20)</span>
+        <span class="mono">Gross MTM <strong class="${pnlCls(consExp.gross_pnl)}">${fmtPnl(consExp.gross_pnl)}</strong> → Net P&amp;L <strong class="${pnlCls(consNetPnl)}">${fmtPnl(consNetPnl)}</strong></span>
+      </div>
+      <div class="pos-exp-body">
+        ${_expenseChargeRowsHtml({ ...consExp, exchange: "NSE/BSE" }, consExp.orders_count || 0, "NSE 0.03503% / BSE 0.0325%", consTotalExp)}
+      </div>
+    `;
+  }
+  if (expTbody) {
+    expTbody.innerHTML = expFilteredRows.length
+      ? expFilteredRows
+          .map((r) => {
+            const e = r.expenses || {};
+            const totE = Number(r.total_expenses ?? e.total_expenses ?? 0);
+            const netP = Number(r.net_pnl ?? Number(r.pnl || 0) - totE);
+            const otherStat = Number(e.stamp_duty || 0) + Number(e.sebi_charges || 0) + Number(e.ipft_charges || 0);
+            return `
+              <tr>
+                <td><span class="pos-pill ${r._tradeMode === "LIVE" ? "open" : "closed"}">${r._tradeMode}</span></td>
+                <td><strong>${r.index_key} ${r.side} ${String(r.strategy || "").replace(/_/g, " ").toUpperCase()} (${r.ratio}) @ ${r.strike}</strong></td>
+                <td><span class="pos-pill ${r.status === "OPEN" ? "open" : "closed"}">${r.status}</span></td>
+                <td class="mono">${e.orders_count || (r.legs || []).length * 2}</td>
+                <td class="mono">₹${fmtInt(e.total_turnover || 0)}</td>
+                <td class="mono">₹${fmtNum(e.brokerage || 0, 2)}</td>
+                <td class="mono">₹${fmtNum(e.stt || 0, 2)}</td>
+                <td class="mono">₹${fmtNum(e.exchange_txn_charges || 0, 2)}</td>
+                <td class="mono">₹${fmtNum(e.integrated_gst || 0, 2)}</td>
+                <td class="mono">₹${fmtNum(otherStat, 2)}</td>
+                <td class="mono neg-txt"><strong>₹${fmtNum(totE, 2)}</strong></td>
+                <td class="mono ${pnlCls(r.pnl)}">${fmtPnl(r.pnl)}</td>
+                <td class="mono ${pnlCls(netP)}"><strong>${fmtPnl(netP)}</strong></td>
+              </tr>
+            `;
+          })
+          .join("")
+      : "";
+  }
 }
 
 function setupPositionsEventHandlers() {
   document.querySelectorAll(".pos-mode-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       switchPositionsMode(btn.dataset.posMode || "paper");
+    });
+  });
+  document.querySelectorAll(".pos-exp-filter-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.expensesFilter = btn.dataset.expFilter || "all";
+      renderPositionsView();
     });
   });
   document.getElementById("posRefreshBtn")?.addEventListener("click", () => loadPositions());

@@ -242,6 +242,47 @@ def compute_trade_expenses(
     }
 
 
+def consolidate_trade_expenses(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Consolidate brokerage and all Indian statutory charges across multiple trades."""
+    keys = (
+        "orders_count",
+        "buy_turnover",
+        "sell_turnover",
+        "total_turnover",
+        "brokerage",
+        "exchange_txn_charges",
+        "clearing_charges",
+        "central_gst",
+        "state_gst",
+        "integrated_gst",
+        "stt",
+        "sebi_charges",
+        "stamp_duty",
+        "ipft_charges",
+        "total_expenses",
+    )
+    totals: dict[str, float] = {k: 0.0 for k in keys}
+    gross_pnl = 0.0
+    for r in rows:
+        exp = r.get("expenses") or {}
+        for k in keys:
+            totals[k] += float(exp.get(k) or 0.0)
+        gross_pnl += float(r.get("pnl") or 0.0)
+
+    out: dict[str, Any] = {
+        "trades_count": len(rows),
+        "orders_count": int(round(totals["orders_count"])),
+    }
+    for k in keys:
+        if k == "orders_count":
+            continue
+        out[k] = round(totals[k], 2)
+    out["statutory_total"] = round(out["total_expenses"] - out["brokerage"], 2)
+    out["gross_pnl"] = round(gross_pnl, 2)
+    out["net_pnl"] = round(gross_pnl - out["total_expenses"], 2)
+    return out
+
+
 @dataclass
 class PaperLeg:
     symbol: str
