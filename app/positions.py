@@ -150,6 +150,98 @@ def compute_legs_payoff_summary(
     }
 
 
+def compute_trade_expenses(
+    index_key: str,
+    legs: list[dict[str, Any]],
+    *,
+    brokerage_per_order: float = 20.0,
+) -> dict[str, Any]:
+    """Calculate complete round-trip (Entry + Exit) Indian equity option charges.
+
+    - Brokerage: ₹20 per single executed order for every strategy leg
+      (1 entry order + 1 exit order per leg => ₹40 per leg for a complete trade).
+    - STT: 0.15% on sell-side option premium turnover.
+    - Exchange Transaction Charges: NSE 0.03503% | BSE 0.0325% on total turnover.
+    - SEBI Turnover Fees: ₹10 per crore (0.0001%) on total turnover.
+    - Stamp Duty: 0.003% (₹300 per crore) on buy-side turnover.
+    - NSE IPFT: ₹0.01 per crore on NSE options total turnover (0 on BSE).
+    - Integrated GST: 18% on (Brokerage + Exchange Txn + Clearing + SEBI + IPFT).
+    """
+    buy_turnover = 0.0
+    sell_turnover = 0.0
+    for lg in legs:
+        tot_q = abs(int(lg.get("total_qty") or 0))
+        if tot_q <= 0:
+            continue
+        entry_p = max(0.0, float(lg.get("entry_ltp") or 0.0))
+        exit_p = max(0.0, float(lg.get("current_ltp") or lg.get("exit_ltp") or entry_p))
+        act = str(lg.get("action") or "BUY").upper()
+        if act == "BUY":
+            buy_turnover += tot_q * entry_p
+            sell_turnover += tot_q * exit_p
+        else:
+            sell_turnover += tot_q * entry_p
+            buy_turnover += tot_q * exit_p
+
+    buy_turnover = round(buy_turnover, 2)
+    sell_turnover = round(sell_turnover, 2)
+    total_turnover = round(buy_turnover + sell_turnover, 2)
+
+    leg_count = len(legs)
+    orders_count = leg_count * 2
+    brokerage = round(float(brokerage_per_order) * orders_count, 2)
+
+    exchange = "BSE" if str(index_key or "").upper() in ("SENSEX", "BANKEX") else "NSE"
+    exch_rate = 0.000325 if exchange == "BSE" else 0.0003503
+    exchange_txn_charges = round(total_turnover * exch_rate, 2)
+    clearing_charges = 0.0
+    central_gst = 0.0
+    state_gst = 0.0
+    sebi_charges = round(total_turnover * 0.000001, 2)
+    ipft_charges = round(total_turnover * (0.000000001 if exchange == "NSE" else 0.0), 2)
+    integrated_gst = round(
+        (brokerage + exchange_txn_charges + clearing_charges + sebi_charges + ipft_charges) * 0.18,
+        2,
+    )
+    stt = round(sell_turnover * 0.0015, 2)
+    stamp_duty = round(buy_turnover * 0.00003, 2)
+
+    total_expenses = round(
+        brokerage
+        + exchange_txn_charges
+        + clearing_charges
+        + central_gst
+        + state_gst
+        + integrated_gst
+        + stt
+        + sebi_charges
+        + stamp_duty
+        + ipft_charges,
+        2,
+    )
+
+    return {
+        "exchange": exchange,
+        "leg_count": leg_count,
+        "orders_count": orders_count,
+        "brokerage_per_order": round(float(brokerage_per_order), 2),
+        "buy_turnover": buy_turnover,
+        "sell_turnover": sell_turnover,
+        "total_turnover": total_turnover,
+        "brokerage": brokerage,
+        "exchange_txn_charges": exchange_txn_charges,
+        "clearing_charges": clearing_charges,
+        "central_gst": central_gst,
+        "state_gst": state_gst,
+        "integrated_gst": integrated_gst,
+        "stt": stt,
+        "sebi_charges": sebi_charges,
+        "stamp_duty": stamp_duty,
+        "ipft_charges": ipft_charges,
+        "total_expenses": total_expenses,
+    }
+
+
 @dataclass
 class PaperLeg:
     symbol: str
@@ -338,6 +430,7 @@ class PaperPositionStore:
 
             spot_val = (spots_by_index or {}).get(p.index_key)
             payoff_meta = compute_legs_payoff_summary(legs_out, current_spot=spot_val)
+            expenses = compute_trade_expenses(p.index_key, legs_out)
             rows.append(
                 {
                     "id": p.id,
@@ -364,6 +457,9 @@ class PaperPositionStore:
                     "breakevens": payoff_meta["breakevens"],
                     "spot": payoff_meta["spot"],
                     "curve": payoff_meta["curve"],
+                    "expenses": expenses,
+                    "total_expenses": expenses["total_expenses"],
+                    "net_pnl": round(pos_mtm - expenses["total_expenses"], 2),
                     "status": p.status,
                     "pnl": pos_mtm,
                     "opened_at": p.opened_at,
@@ -380,6 +476,7 @@ class PaperPositionStore:
             "unrealized_pnl": round(unrealized_total, 2),
             "realized_pnl": round(realized_total, 2),
             "total_pnl": round(unrealized_total + realized_total, 2),
+            "total_expenses": round(sum(float(r.get("total_expenses") or 0.0) for r in rows), 2),
             "margin_deployed": round(margin_deployed, 2),
             "positions": rows,
         }
@@ -610,6 +707,7 @@ class LiveComboStore:
             closed_at = str(c.get("closed_at") or "")
             idx_k = str(c.get("index_key") or "NIFTY")
             payoff_meta = compute_legs_payoff_summary(legs_out, current_spot=(spots_by_index or {}).get(idx_k))
+            expenses = compute_trade_expenses(idx_k, legs_out)
             saved_rr = str(c.get("risk_reward_text") or "")
             rows.append(
                 {
@@ -638,6 +736,9 @@ class LiveComboStore:
                     "breakevens": payoff_meta["breakevens"],
                     "spot": payoff_meta["spot"],
                     "curve": payoff_meta["curve"],
+                    "expenses": expenses,
+                    "total_expenses": expenses["total_expenses"],
+                    "net_pnl": round(pos_mtm - expenses["total_expenses"], 2),
                     "status": status,
                     "pnl": pos_mtm,
                     "opened_at": opened_at,
@@ -654,6 +755,7 @@ class LiveComboStore:
             "unrealized_pnl": round(unrealized_total, 2),
             "realized_pnl": round(realized_total, 2),
             "total_pnl": round(unrealized_total + realized_total, 2),
+            "total_expenses": round(sum(float(r.get("total_expenses") or 0.0) for r in rows), 2),
             "margin_deployed": round(margin_deployed, 2),
             "combos": rows,
         }

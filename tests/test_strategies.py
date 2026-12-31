@@ -677,3 +677,40 @@ def test_position_payoff_curve_risk_reward_and_times(tmp_path):
     ]
 
     assert "risk_amount" in lrow and "reward_amount" in lrow
+    from app.positions import compute_trade_expenses
+    import pathlib
+
+    exp = row["expenses"]
+    # 3-leg strategy complete trade => 3 entry + 3 exit = 6 orders * Rs 20 = Rs 120
+    assert exp["orders_count"] == 6
+    assert exp["brokerage"] == 120.0
+    assert exp["clearing_charges"] == 0.0
+    assert exp["central_gst"] == 0.0
+    assert exp["state_gst"] == 0.0
+    assert exp["integrated_gst"] == round(
+        (exp["brokerage"] + exp["exchange_txn_charges"] + exp["sebi_charges"] + exp["ipft_charges"]) * 0.18,
+        2,
+    )
+    assert exp["total_expenses"] == round(
+        exp["brokerage"]
+        + exp["exchange_txn_charges"]
+        + exp["clearing_charges"]
+        + exp["central_gst"]
+        + exp["state_gst"]
+        + exp["integrated_gst"]
+        + exp["stt"]
+        + exp["sebi_charges"]
+        + exp["stamp_duty"]
+        + exp["ipft_charges"],
+        2,
+    )
+    assert row["total_expenses"] == exp["total_expenses"]
+    assert lrow["total_expenses"] == lrow["expenses"]["total_expenses"]
+    bse_exp = compute_trade_expenses("SENSEX", row["legs"])
+    assert bse_exp["exchange"] == "BSE"
+    assert bse_exp["ipft_charges"] == 0.0
+
+    app_js = pathlib.Path("static/app.js").read_text(encoding="utf-8")
+    assert "Complete Expenses" in app_js
+    assert "Expense Breakup" in app_js
+    assert "Strategy Details" not in app_js

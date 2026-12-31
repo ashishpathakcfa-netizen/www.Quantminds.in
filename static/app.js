@@ -3310,6 +3310,12 @@ function renderPositionsView() {
         const fullPayoffSvgHtml = curveArr.length
           ? `<svg class="pos-payoff-svg" viewBox="0 0 420 155" preserveAspectRatio="xMidYMid meet">${buildPayoffSvgInner(curveArr, p.spot, p.breakevens, { w: 420, h: 155, clipId: `f_${kind}_${p.id}` })}</svg>`
           : `<div class="muted-lbl" style="padding:20px;text-align:center;">Payoff curve unavailable</div>`;
+        const exp = p.expenses || {};
+        const totalExp = Number(p.total_expenses ?? exp.total_expenses ?? 0);
+        const netPnl = Number(p.net_pnl ?? (Number(p.pnl || 0) - totalExp));
+        const exchLbl = exp.exchange || "NSE";
+        const exchRateTxt = exchLbl === "BSE" ? "0.0325%" : "0.03503%";
+        const ordersCnt = Number(exp.orders_count || (p.legs || []).length * 2);
         const legsRows = (p.legs || [])
           .map(
             (l) => `
@@ -3373,9 +3379,9 @@ function renderPositionsView() {
                   <span class="pcm-lbl">Exit Time</span>
                   <span class="pcm-val" style="font-size:11px;">${exitStr}</span>
                 </div>
-                <div class="pcm-cell">
-                  <span class="pcm-lbl">Strategy Details</span>
-                  <span class="pcm-val muted-lbl" style="font-size:11px;">${(p.legs || []).length} Legs · ${isExp ? "Hide ▴" : "Payoff &amp; Legs ▾"}</span>
+                <div class="pcm-cell pcm-exp-cell" title="Complete Trade Expenses (India Taxes) — Click for Breakup">
+                  <span class="pcm-lbl">Complete Expenses</span>
+                  <span class="pcm-val neg-txt">₹${fmtNum(totalExp, 2)} <span class="muted-lbl" style="font-size:10px;font-weight:600;">${isExp ? "Hide ▴" : "Breakup ▾"}</span></span>
                 </div>
               </div>
             </div>
@@ -3395,6 +3401,30 @@ function renderPositionsView() {
                     <span>Max Reward: <strong class="pos-txt mono">${maxRewardTxt}</strong></span>
                     <span>Max R:R: <strong class="mono">${p.risk_reward_text || "—"}</strong></span>
                   </div>
+                  <details class="pos-expense-details" open>
+                    <summary class="pos-exp-summary">
+                      <span>🧾 Expense Breakup (${ordersCnt} Orders · India Taxes &amp; ₹20/Order)</span>
+                      <span class="mono"><strong>₹${fmtNum(totalExp, 2)}</strong> · Net P&amp;L <strong class="${pnlCls(netPnl)}">${fmtPnl(netPnl)}</strong></span>
+                    </summary>
+                    <div class="pos-exp-body">
+                      <div class="pos-exp-subhead">Charges</div>
+                      <div class="pos-exp-row"><span>Brokerage (₹20 × ${ordersCnt} Single Orders)</span><span class="mono">₹${fmtNum(exp.brokerage || 0, 2)}</span></div>
+                      <div class="pos-exp-subhead">Statutory charges (Levied by the government and exchanges)</div>
+                      <div class="pos-exp-row"><span>Exchange Transaction Charges (${exchLbl} ${exchRateTxt})</span><span class="mono">₹${fmtNum(exp.exchange_txn_charges || 0, 2)}</span></div>
+                      <div class="pos-exp-row"><span>Clearing Charges</span><span class="mono">₹${fmtNum(exp.clearing_charges || 0, 2)}</span></div>
+                      <div class="pos-exp-row"><span>Central GST</span><span class="mono">₹${fmtNum(exp.central_gst || 0, 2)}</span></div>
+                      <div class="pos-exp-row"><span>State GST</span><span class="mono">₹${fmtNum(exp.state_gst || 0, 2)}</span></div>
+                      <div class="pos-exp-row"><span>Integrated GST (18%)</span><span class="mono">₹${fmtNum(exp.integrated_gst || 0, 2)}</span></div>
+                      <div class="pos-exp-row"><span>Securities Transaction Tax (STT 0.15% Sell)</span><span class="mono">₹${fmtNum(exp.stt || 0, 2)}</span></div>
+                      <div class="pos-exp-row"><span>SEBI Turnover Fees (₹10/Cr)</span><span class="mono">₹${fmtNum(exp.sebi_charges || 0, 2)}</span></div>
+                      <div class="pos-exp-row"><span>Stamp Duty (0.003% Buy)</span><span class="mono">₹${fmtNum(exp.stamp_duty || 0, 2)}</span></div>
+                      <div class="pos-exp-row"><span>${exchLbl} Investor Protection Trust Fund</span><span class="mono">₹${fmtNum(exp.ipft_charges || 0, 2)}</span></div>
+                      <div class="pos-exp-total">
+                        <span>Total Complete Expenses <span class="muted-lbl">(Buy ₹${fmtInt(exp.buy_turnover || 0)} · Sell ₹${fmtInt(exp.sell_turnover || 0)})</span></span>
+                        <strong class="mono neg-txt">₹${fmtNum(totalExp, 2)}</strong>
+                      </div>
+                    </div>
+                  </details>
                 </div>
                 <div class="pos-drawer-payoff">
                   <div class="pos-payoff-head">
